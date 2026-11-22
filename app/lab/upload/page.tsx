@@ -186,7 +186,7 @@ export default function LabUploadPage() {
         toast.error(data.error ?? "Unable to save test results.");
         return;
       }
-      toast.success(`${data.updatedTests.join(", ")} saved for ${entryReceipt.patient.name} (${entryReceipt.patient.mrNumber}).`);
+      toast.success(`${data.updatedTests.join(", ")} saved for ${entryReceipt.patient.name} (${entryReceipt.patient.mrNumber || "walk-in"}).`);
       setEntryReceipt(null);
       setDraftResults({});
       await load();
@@ -363,7 +363,7 @@ value={rangeEnd}
                       </Table.Cell>
                       <Table.Cell>
                         <Text fontWeight="700" fontSize="sm">{r.patient.name}</Text>
-                        <Text fontSize="xs" color="#77908b">MR: {r.patient.mrNumber}</Text>
+                        <Text fontSize="xs" color="#77908b">{r.patient.mrNumber ? `MR: ${r.patient.mrNumber}` : "Walk-in (no MR)"}</Text>
                       </Table.Cell>
                       <Table.Cell fontSize="xs" color="#556e68" maxW="220px">
                         {r.items.map((item) => item.name).join(", ")}
@@ -449,7 +449,12 @@ value={rangeEnd}
                 <Box>
                   <Heading size="sm">Enter Test Results</Heading>
                   <Text fontSize="xs" color="#a8c5bd">
-                    {entryReceipt.receiptNumber} · {entryReceipt.patient.name} ({entryReceipt.patient.mrNumber}) · {entryReceipt.patient.gender} · Referred by {entryReceipt.doctor.name}
+                    {[
+                      entryReceipt.receiptNumber,
+                      `${entryReceipt.patient.name} (${entryReceipt.patient.mrNumber || "walk-in"})`,
+                      entryReceipt.patient.gender,
+                      `Referred by ${entryReceipt.doctor.name}`,
+                    ].filter(Boolean).join(" · ")}
                   </Text>
                 </Box>
               </HStack>

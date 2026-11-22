@@ -159,7 +159,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       for (const item of results) {
         if (!notifiedResultIdsRef.current.has(item.id)) {
           notifiedResultIdsRef.current.add(item.id);
-          toast.info(`${item.testName} result uploaded for ${item.patient.name} (MR ${item.patient.mrNumber})`);
+          toast.info(`${item.testName} result uploaded for ${item.patient.name} (${item.patient.mrNumber ? `MR ${item.patient.mrNumber}` : "walk-in"})`);
         }
       }
     } catch { /* ignore */ }

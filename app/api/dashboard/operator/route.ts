@@ -7,6 +7,7 @@ import { isItemDone } from "../../../../lib/lab-results";
 import { paymentInclude, paymentSource, serviceLabels } from "../../../../lib/payment-source";
 import { ACTIVE_STATUSES } from "../../../../lib/admission";
 import { doctorSchedule, isDoctorAvailable } from "../../../../lib/doctor-availability";
+import { receiptPatient } from "../../../../lib/walk-in";
 
 // The front desk's view of today: counts of what came through the counter, what is still
 // waiting (lab results, discharges, open OT cases) and the money the desk took. It deliberately
@@ -56,6 +57,7 @@ export async function GET() {
         createdAt: true,
         printedAt: true,
         admissionId: true,
+        walkInName: true,
         patient: { select: { name: true, mrNumber: true } },
         items: { select: { nameAtSale: true, result: true, resultValues: { select: { kind: true, value: true } } } },
       },
@@ -164,7 +166,7 @@ export async function GET() {
   // A short running log of the day, newest first.
   const activity = [
     ...visits.map((v) => ({ kind: "OPD", at: v.createdAt, patient: v.patient.name, mrNumber: v.patient.mrNumber, detail: `Token ${v.dailyToken} · ${v.doctor.name}` })),
-    ...receipts.map((r) => ({ kind: "TEST", at: r.createdAt, patient: r.patient.name, mrNumber: r.patient.mrNumber, detail: `${serviceLabels[r.module] ?? r.module}: ${r.items.map((i) => i.nameAtSale).join(", ")}${r.admissionId ? " (in-patient)" : ""}` })),
+    ...receipts.map((r) => ({ kind: "TEST", at: r.createdAt, patient: receiptPatient(r).name, mrNumber: receiptPatient(r).mrNumber, detail: `${serviceLabels[r.module] ?? r.module}: ${r.items.map((i) => i.nameAtSale).join(", ")}${r.admissionId ? " (in-patient)" : ""}` })),
     ...emergencies.map((e) => ({ kind: "EMERGENCY", at: e.createdAt, patient: e.patient.name, mrNumber: e.patient.mrNumber, detail: e.reason })),
     ...admittedToday.map((a) => ({ kind: "ADMISSION", at: a.admittedAt, patient: a.patient.name, mrNumber: a.patient.mrNumber, detail: `${a.admissionNumber} · ${a.roomLabel}` })),
     ...otNewToday.map((o) => ({ kind: "OT", at: o.createdAt, patient: o.patient.name, mrNumber: o.patient.mrNumber, detail: `${o.caseNumber}${o.procedureName ? ` · ${o.procedureName}` : ""}` })),

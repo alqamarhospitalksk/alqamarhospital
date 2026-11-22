@@ -2,11 +2,19 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
-import { WALK_IN_DOCTOR_LABEL } from "../../../../lib/walk-in";
+import { WALK_IN_DOCTOR_LABEL, receiptPatient } from "../../../../lib/walk-in";
 import { serializeResultItem } from "../../../../lib/lab-catalog";
 
 function money(value: { toString(): string }) {
   return value.toString();
+}
+
+// "YYYY-MM-DD" -> local (Asia/Karachi) midnight of that day, or null when it is not a real date.
+function parseDay(value: string | null) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? "");
+  if (!match) return null;
+  const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(day.getTime()) ? null : day;
 }
 
 export async function GET(request: Request) {
@@ -17,14 +25,27 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams;
   const moduleFilter = params.get("module")?.trim().toUpperCase();
+  // walkIn=true: the walk-in record (no OPD visit, no admission) for the days from..to (YYYY-MM-DD, clinic time).
+  const walkInOnly = params.get("walkIn") === "true";
+  let createdAt: { gte: Date; lt: Date } | undefined;
+  if (walkInOnly) {
+    const from = parseDay(params.get("from"));
+    const to = parseDay(params.get("to"));
+    if (!from || !to || to < from) {
+      return NextResponse.json({ error: "Choose a valid date range." }, { status: 400 });
+    }
+    createdAt = { gte: from, lt: new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1) };
+  }
 
   const receipts = await db.diagnosticReceipt.findMany({
     where: {
       status: { not: "CANCELLED" },
       ...(moduleFilter ? { module: moduleFilter } : {}),
+      ...(walkInOnly ? { opdVisitId: null, admissionId: null, createdAt } : {}),
     },
     orderBy: { id: "desc" },
-    take: 200,
+    // The working list only needs recent receipts; the walk-in record covers a whole chosen range.
+    take: walkInOnly ? 2000 : 200,
     include: {
       patient: true,
       doctor: true,
@@ -44,7 +65,6 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     receipts: receipts
-      .filter((r) => r.patient != null)
       .map((r) => {
         const items = r.items.map((item) => ({
           ...serializeResultItem(item),
@@ -67,7 +87,7 @@ export async function GET(request: Request) {
           roomLabel: r.admission?.roomLabel ?? null,
           printedAt: r.printedAt,
           printedBy: r.printedBy?.username ?? null,
-          patient: { name: r.patient!.name, mrNumber: r.patient!.mrNumber, gender: r.patient!.gender },
+          patient: receiptPatient(r),
           doctor: { name: r.doctor?.name ?? WALK_IN_DOCTOR_LABEL },
           items,
           payments: r.payments.map((p) => ({ amount: money(p.amount), method: p.method, status: p.status })),

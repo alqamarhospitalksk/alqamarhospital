@@ -4,7 +4,7 @@ import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { runTransaction } from "../../../lib/transaction";
 import { toDateColumnBoundary } from "../../../lib/date-range";
-import { WALK_IN_DOCTOR_LABEL } from "../../../lib/walk-in";
+import { WALK_IN_DOCTOR_LABEL, WALK_IN_NAME_MAX, receiptPatient } from "../../../lib/walk-in";
 
 const modules = ["LABORATORY", "ECO", "X-RAY", "ECG", "ULTRASOUND"] as const;
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"] as const;
@@ -39,7 +39,7 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json({
-      receipts: receipts.filter((r) => r.patient != null).map((r) => ({
+      receipts: receipts.map((r) => ({
         id: r.id,
         receiptNumber: r.receiptNumber,
         module: r.module,
@@ -53,38 +53,13 @@ export async function GET(request: Request) {
         result: r.result,
         createdAt: r.createdAt,
         opdNumber: r.opdVisit?.opdNumber ?? null,
-        patient: {
-          name: r.patient.name,
-          mrNumber: r.patient.mrNumber,
-          fatherName: r.patient.fatherName,
-          gender: r.patient.gender,
-        },
+        patient: receiptPatient(r),
         doctor: {
           name: r.doctor?.name ?? WALK_IN_DOCTOR_LABEL,
           specialization: r.doctor?.specialization ?? "",
         },
         items: r.items.map((i) => ({ name: i.nameAtSale, price: money(i.priceAtSale) })),
       })),
-    });
-  }
-
-  // Walk-in box: any registered patient, found by name, MR number, mobile or CNIC. No OPD visit is involved.
-  const patientSearch = text(params.get("patientSearch"));
-  if (patientSearch) {
-    const matches = await db.patient.findMany({
-      where: {
-        OR: [
-          { name: { contains: patientSearch } },
-          { mrNumber: { contains: patientSearch } },
-          { mobile: { contains: patientSearch } },
-          { cnic: { contains: patientSearch } },
-        ],
-      },
-      orderBy: { id: "desc" },
-      take: 10,
-    });
-    return NextResponse.json({
-      patients: matches.map((p) => ({ id: p.id, name: p.name, mrNumber: p.mrNumber, fatherName: p.fatherName, mobile: p.mobile, gender: p.gender })),
     });
   }
 
@@ -163,32 +138,30 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const serviceModule = text(body?.module).toUpperCase();
   const opdNumber = text(body?.opdNumber);
-  // Walk-in: a registered patient who came only for tests (no OPD visit, no referring doctor).
-  const walkInPatientId = Number(body?.patientId);
-  const isWalkIn = !opdNumber && Number.isInteger(walkInPatientId) && walkInPatientId > 0;
+  // Walk-in: someone who came only for tests, entered by name only (no patient record, OPD visit or referring doctor).
+  const walkInName = text(body?.walkInName).replace(/\s+/g, " ");
+  const isWalkIn = !opdNumber && walkInName.length > 0;
   const itemIds = Array.isArray(body?.itemIds) ? body.itemIds.map(Number).filter(Number.isInteger) : [];
   const paymentMethod = text(body?.paymentMethod) || "CASH";
   const discount = Number(body?.discount ?? 0);
   const discountReason = text(body?.discountReason) || null;
 
   if (!modules.includes(serviceModule as (typeof modules)[number]) || (!opdNumber && !isWalkIn) || itemIds.length === 0 || !methods.includes(paymentMethod as (typeof methods)[number])) {
-    return NextResponse.json({ error: "Select an OPD number or a walk-in patient, tests, and a valid payment method." }, { status: 400 });
+    return NextResponse.json({ error: "Select an OPD number or enter the walk-in patient's name, tests, and a valid payment method." }, { status: 400 });
+  }
+  if (walkInName.length > WALK_IN_NAME_MAX) {
+    return NextResponse.json({ error: `The patient name can be at most ${WALK_IN_NAME_MAX} characters.` }, { status: 400 });
   }
   if (!Number.isFinite(discount) || discount < 0 || (!discountReason && discount > 0)) {
     return NextResponse.json({ error: "A valid discount amount and reason note are required for discounts." }, { status: 400 });
   }
 
   const receipt = await runTransaction(async (transaction) => {
-    // Either an OPD visit (patient and doctor come from it) or a walk-in (patient picked, no doctor).
+    // Either an OPD visit (patient and doctor come from it) or a walk-in (typed name only, no doctor).
     let visit: { id: number; opdNumber: string } | null = null;
-    let patient: { id: number; name: string; mrNumber: string };
-    let doctor: { id: number; name: string } | null;
-    if (isWalkIn) {
-      const found = await transaction.patient.findUnique({ where: { id: walkInPatientId } });
-      if (!found) throw new Error("Patient not found.");
-      patient = found;
-      doctor = null;
-    } else {
+    let patient: { id: number; name: string; mrNumber: string } | null = null;
+    let doctor: { id: number; name: string } | null = null;
+    if (!isWalkIn) {
       const found = await transaction.opdVisit.findUnique({ where: { opdNumber }, include: { patient: true, doctor: true } });
       if (!found) throw new Error("OPD number not found.");
       if (!found.patient || !found.doctor) throw new Error("OPD visit is missing associated patient or doctor record.");
@@ -215,7 +188,8 @@ export async function POST(request: Request) {
         module: serviceModule,
         moduleToken,
         opdVisitId: visit?.id ?? null,
-        patientId: patient.id,
+        patientId: patient?.id ?? null,
+        walkInName: isWalkIn ? walkInName : null,
         doctorId: doctor?.id ?? null,
         subtotal,
         discount,
@@ -237,7 +211,7 @@ export async function POST(request: Request) {
       entityId: String(receipt.created.id),
       userId: user.id,
       reason: discountReason,
-      afterJson: JSON.stringify({ receiptNumber: receipt.created.receiptNumber, module: serviceModule, total: receipt.created.total.toString(), discount, walkIn: isWalkIn }),
+      afterJson: JSON.stringify({ receiptNumber: receipt.created.receiptNumber, module: serviceModule, total: receipt.created.total.toString(), discount, walkIn: isWalkIn, ...(isWalkIn ? { walkInName } : {}) }),
     },
   });
 
@@ -255,7 +229,7 @@ export async function POST(request: Request) {
         paymentMethod: receipt.created.payments[0]?.method ?? paymentMethod,
         status: receipt.created.status,
         opdNumber: receipt.visit?.opdNumber ?? null,
-        patient: { name: receipt.patient.name, mrNumber: receipt.patient.mrNumber },
+        patient: receiptPatient({ patient: receipt.patient, walkInName: receipt.created.walkInName }),
         doctor: { name: receipt.doctor?.name ?? WALK_IN_DOCTOR_LABEL },
         items: receipt.created.items.map((item) => ({ name: item.nameAtSale, price: money(item.priceAtSale) })),
       },

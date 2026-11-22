@@ -385,7 +385,7 @@ export default function OperatorDashboard() {
                           {row.patient}
                         </Text>
                         <Text fontSize="xs" color={ink.muted} flexShrink="0">
-                          {row.mrNumber}
+                          {row.mrNumber || "Walk-in"}
                         </Text>
                       </Flex>
                       <Text fontSize="xs" color={ink.secondary} lineClamp={1}>

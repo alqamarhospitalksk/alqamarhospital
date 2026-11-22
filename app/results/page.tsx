@@ -18,9 +18,10 @@ import {
   VStack,
 } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faClockRotateLeft, faEye, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faClockRotateLeft, faEye, faPersonWalking, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { TablePagination } from "../table-pagination";
 import { qualitativeLabel } from "../../lib/lab-results";
 
 type ResultValue = {
@@ -104,6 +105,14 @@ export default function ResultsPage() {
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  // Walk-in record card: lab customers who came only for tests (no OPD visit, no admission).
+  const [walkIns, setWalkIns] = useState<ResultReceipt[]>([]);
+  const [walkInsLoading, setWalkInsLoading] = useState(true);
+  const [walkInFrom, setWalkInFrom] = useState(() => toDateStr(new Date()));
+  const [walkInTo, setWalkInTo] = useState(() => toDateStr(new Date()));
+  const [walkInSearch, setWalkInSearch] = useState("");
+  const [walkInPage, setWalkInPage] = useState(1);
+  const [walkInPageSize, setWalkInPageSize] = useState(10);
 
   function changePeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
     const range = periodRange(next);
@@ -135,6 +144,23 @@ export default function ResultsPage() {
     }
   }
 
+  async function loadWalkIns(silent = false, from = walkInFrom, to = walkInTo) {
+    // A half-typed date is "", so wait until both ends are real dates.
+    if (!from || !to) return;
+    if (!silent) setWalkInsLoading(true);
+    try {
+      const query = new URLSearchParams({ module: "LABORATORY", walkIn: "true", from, to });
+      const res = await fetch(`/api/diagnostics/results?${query}`);
+      const data = await res.json();
+      if (res.ok) setWalkIns(data.receipts ?? []);
+      else if (!silent) toast.error(data.error ?? "Unable to load walk-in customers.");
+    } catch {
+      if (!silent) toast.error("Unable to reach the clinic server.");
+    } finally {
+      if (!silent) setWalkInsLoading(false);
+    }
+  }
+
   async function loadHospitalSettings() {
     try {
       const res = await fetch("/api/hospital-settings");
@@ -146,11 +172,21 @@ export default function ResultsPage() {
 
   useEffect(() => {
     void load();
+    void loadWalkIns();
     void loadHospitalSettings();
+    // Mount only: later walk-in loads come from changeWalkInRange and the poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Checks every 15s whether any result changed and only then reloads the list; pauses while the tab is hidden.
-  useResultsPolling(() => load(true));
+  function changeWalkInRange(from: string, to: string) {
+    setWalkInFrom(from);
+    setWalkInTo(to);
+    setWalkInPage(1);
+    void loadWalkIns(false, from, to);
+  }
+
+  // Checks every 15s whether any result changed and only then reloads the lists; pauses while the tab is hidden.
+  useResultsPolling(() => Promise.all([load(true), loadWalkIns(true)]));
 
   // Prints the filled-in template(s) laid out like the clinic's old result form: patient block,
   // then Test | Result | Units | Reference Range per test, section headings, and the remarks line.
@@ -227,9 +263,9 @@ export default function ResultsPage() {
       <div class="center subtitle">Laboratory - Test Result</div>
       <div class="rule"></div>
       <div class="grid">
-        <span><strong>Name:</strong> ${escapeHtml(r.patient.name)} (MR # ${escapeHtml(r.patient.mrNumber)})</span>
+        <span><strong>Name:</strong> ${escapeHtml(r.patient.name)}${r.patient.mrNumber ? ` (MR # ${escapeHtml(r.patient.mrNumber)})` : " (Walk-in)"}</span>
         <span><strong>Date/Time:</strong> ${escapeHtml(stamp)}</span>
-        <span><strong>Sex:</strong> ${escapeHtml(r.patient.gender)}</span>
+        <span><strong>Sex:</strong> ${escapeHtml(r.patient.gender || "-")}</span>
         <span><strong>Referred By:</strong> ${escapeHtml(r.doctor.name)}</span>
         <span><strong>Receipt #:</strong> ${escapeHtml(r.receiptNumber)}</span>
         <span><strong>Lab No:</strong> ${escapeHtml(String(r.moduleToken))}</span>
@@ -249,7 +285,9 @@ export default function ResultsPage() {
       const res = await fetch(`/api/diagnostics/${r.id}/print`, { method: "PATCH" });
       if (res.ok) {
         const data = await res.json();
-        setReceipts((prev) => prev.map((item) => (item.id === r.id ? { ...item, printedAt: data.receipt.printedAt } : item)));
+        const markPrinted = (list: ResultReceipt[]) => list.map((item) => (item.id === r.id ? { ...item, printedAt: data.receipt.printedAt } : item));
+        setReceipts(markPrinted);
+        setWalkIns(markPrinted);
       }
     } catch {
       /* non-critical: printed marker is best-effort */
@@ -285,6 +323,19 @@ export default function ResultsPage() {
   const firstRecord = filtered.length === 0 ? 0 : (page - 1) * pageSize + 1;
   const lastRecord = Math.min(page * pageSize, filtered.length);
 
+  const walkInQuery = walkInSearch.trim().toLowerCase();
+  const filteredWalkIns = walkInQuery
+    ? walkIns.filter(
+        (r) =>
+          r.patient.name.toLowerCase().includes(walkInQuery) ||
+          r.receiptNumber.toLowerCase().includes(walkInQuery) ||
+          r.items.some((item) => item.name.toLowerCase().includes(walkInQuery)),
+      )
+    : walkIns;
+  const visibleWalkIns = filteredWalkIns.slice((walkInPage - 1) * walkInPageSize, walkInPage * walkInPageSize);
+  const walkInCollected = filteredWalkIns.reduce((sum, r) => sum + Number(r.total), 0);
+  const walkInPending = filteredWalkIns.filter((r) => r.resultStatus !== "DONE").length;
+
   return (
     <Box minH="100vh" bg="#eef2f0" color="#0e2420">
       <Flex as="header" className="page-header" position="sticky" top="0" zIndex="40" minH={{ base: "60px", md: "72px" }} py="3" gap="3" flexWrap="wrap" align="center" justify="space-between" px={{ base: "16px", md: "24px", xl: "32px" }} bg="rgba(255,255,255,0.92)" borderBottom="1px solid rgba(14,36,32,0.08)" boxShadow="0 1px 2px rgba(14,36,32,0.04)" style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
@@ -298,7 +349,7 @@ export default function ResultsPage() {
             </Heading>
           </Box>
         </HStack>
-        <RefreshButton onRefresh={() => load()} />
+        <RefreshButton onRefresh={() => Promise.all([load(), loadWalkIns()])} />
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
@@ -437,6 +488,9 @@ value={customEnd}
                         {r.admissionNumber && (
                           <Badge display="block" w="fit-content" mt="1" colorPalette="blue" borderRadius="full" fontSize="10px">In-patient {r.admissionNumber}</Badge>
                         )}
+                        {!r.admissionNumber && !r.opdNumber && (
+                          <Badge display="block" w="fit-content" mt="1" colorPalette="purple" borderRadius="full" fontSize="10px">Walk-in</Badge>
+                        )}
                       </Table.Cell>
                       <Table.Cell>
                         <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="2">
@@ -448,7 +502,7 @@ value={customEnd}
                           {r.patient.name}
                         </Text>
                         <Text fontSize="xs" color="#77908b">
-                          MR: {r.patient.mrNumber}
+                          {r.patient.mrNumber ? `MR: ${r.patient.mrNumber}` : "No MR (walk-in)"}
                         </Text>
                       </Table.Cell>
                       <Table.Cell fontSize="xs" color="#556e68" maxW="220px">
@@ -541,6 +595,146 @@ value={customEnd}
             </HStack>
           </Flex>
         </Box>
+
+        {/* Record of walk-in lab customers: entered at the tests counter by name only, with no OPD visit or admission. */}
+        <Box mt="6" bg="white" border="1px solid #e1e9e6" borderRadius="14px" boxShadow="0 2px 12px rgba(14,36,32,0.04)" overflow="hidden">
+          <Box p="5" borderBottom="1px solid #edf2f0">
+            <Flex justify="space-between" align={{ base: "stretch", md: "center" }} direction={{ base: "column", md: "row" }} gap="4">
+              <HStack gap="3">
+                <Flex w="34px" h="34px" bg="#f1ecfb" color="#6b46c1" borderRadius="9px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faPersonWalking} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">Walk-in Lab Customers</Heading>
+                  <Text fontSize="xs" color="#607d76">
+                    {filteredWalkIns.length} customer{filteredWalkIns.length === 1 ? "" : "s"} · PKR {walkInCollected.toLocaleString("en-PK")} collected · {walkInPending} pending result{walkInPending === 1 ? "" : "s"}
+                  </Text>
+                </Box>
+              </HStack>
+
+              <HStack gap="2" flexWrap="wrap">
+                <DateInput
+                  size="sm"
+                  value={walkInFrom}
+                  onChange={(event) => changeWalkInRange(event.target.value, walkInTo)}
+                  w="150px"
+                />
+                <Text fontSize="sm" color="#77908b">to</Text>
+                <DateInput
+                  size="sm"
+                  value={walkInTo}
+                  onChange={(event) => changeWalkInRange(walkInFrom, event.target.value)}
+                  w="150px"
+                />
+                <Input
+                  placeholder="Search name, receipt # or test..."
+                  value={walkInSearch}
+                  onChange={(event) => {
+                    setWalkInSearch(event.target.value);
+                    setWalkInPage(1);
+                  }}
+                  maxW="260px"
+                  size="sm"
+                  borderRadius="8px"
+                />
+              </HStack>
+            </Flex>
+          </Box>
+
+          <Box overflowX="auto">
+            <Table.Root size="sm">
+              <Table.Header>
+                <Table.Row bg="#fafcfb">
+                  <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader>Receipt #</Table.ColumnHeader>
+                  <Table.ColumnHeader>Token #</Table.ColumnHeader>
+                  <Table.ColumnHeader>Patient name</Table.ColumnHeader>
+                  <Table.ColumnHeader>Tests</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Amount</Table.ColumnHeader>
+                  <Table.ColumnHeader>Result</Table.ColumnHeader>
+                  <Table.ColumnHeader>Print</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Action</Table.ColumnHeader>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {walkInsLoading ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={9}>
+                      <Text py="8" textAlign="center" color="#77908b">Loading walk-in customers...</Text>
+                    </Table.Cell>
+                  </Table.Row>
+                ) : visibleWalkIns.length === 0 ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={9}>
+                      <Text py="8" textAlign="center" color="#77908b">No walk-in lab customers for these dates.</Text>
+                    </Table.Cell>
+                  </Table.Row>
+                ) : (
+                  visibleWalkIns.map((r) => (
+                    <Table.Row key={r.id} _hover={{ bg: "#f9fbfa" }}>
+                      <Table.Cell fontSize="xs" whiteSpace="nowrap">{new Date(r.createdAt).toLocaleString("en-GB", { hour12: true })}</Table.Cell>
+                      <Table.Cell fontWeight="800" color="#126b68">{r.receiptNumber}</Table.Cell>
+                      <Table.Cell>
+                        <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="2">
+                          #{r.moduleToken}
+                        </Badge>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Text fontWeight="700" fontSize="sm">{r.patient.name}</Text>
+                        {r.patient.mrNumber && <Text fontSize="xs" color="#77908b">MR: {r.patient.mrNumber}</Text>}
+                      </Table.Cell>
+                      <Table.Cell fontSize="xs" color="#556e68" maxW="220px">
+                        {r.items.map((item) => item.name).join(", ")}
+                      </Table.Cell>
+                      <Table.Cell textAlign="right" fontWeight="700" whiteSpace="nowrap">PKR {Number(r.total).toLocaleString("en-PK")}</Table.Cell>
+                      <Table.Cell>
+                        <Badge colorPalette={r.resultStatus === "DONE" ? "green" : "orange"} borderRadius="full">
+                          {r.resultStatus === "DONE" ? "Done" : "Pending"}
+                        </Badge>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Badge colorPalette={r.printedAt ? "blue" : "gray"} borderRadius="full">
+                          {r.printedAt ? "Printed" : "Unprinted"}
+                        </Badge>
+                      </Table.Cell>
+                      <Table.Cell textAlign="right">
+                        <HStack justify="flex-end" gap="2">
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setViewReceipt(r)}>
+                            <FontAwesomeIcon icon={faEye} />
+                            &nbsp; View
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            borderColor="#c8dad5"
+                            color="#126b68"
+                            loading={printingId === r.id}
+                            disabled={r.resultStatus !== "DONE"}
+                            onClick={() => void handlePrint(r)}
+                          >
+                            <FontAwesomeIcon icon={faPrint} />
+                            &nbsp; Print
+                          </Button>
+                        </HStack>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))
+                )}
+              </Table.Body>
+            </Table.Root>
+          </Box>
+
+          <TablePagination
+            total={filteredWalkIns.length}
+            page={walkInPage}
+            pageSize={walkInPageSize}
+            onPageChange={setWalkInPage}
+            onPageSizeChange={(size) => {
+              setWalkInPageSize(size);
+              setWalkInPage(1);
+            }}
+          />
+        </Box>
       </Box>
 
       {/* View Result Modal */}
@@ -555,7 +749,7 @@ value={customEnd}
                 <Box>
                   <Heading size="sm">Test Results</Heading>
                   <Text fontSize="xs" color="#a8c5bd">
-                    {viewReceipt.receiptNumber} · {viewReceipt.patient.name} ({viewReceipt.patient.mrNumber})
+                    {viewReceipt.receiptNumber} · {viewReceipt.patient.name} ({viewReceipt.patient.mrNumber || "walk-in"})
                   </Text>
                 </Box>
               </HStack>

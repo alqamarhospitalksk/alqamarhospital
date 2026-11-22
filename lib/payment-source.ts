@@ -35,7 +35,7 @@ export const paymentInclude = {
 type Party = { name: string; mrNumber: string } | null | undefined;
 type PaymentLike = {
   opdVisit?: { patient?: Party; doctor?: { name: string } | null } | null;
-  receipt?: { module: string; patient?: Party; doctor?: { name: string } | null } | null;
+  receipt?: { module: string; patient?: Party; walkInName?: string | null; doctor?: { name: string } | null } | null;
   otCase?: { patient?: Party; doctor?: { name: string } | null } | null;
   emergencyVisit?: { patient?: Party } | null;
   medicineSale?: { patient?: Party; customerName?: string | null } | null;
@@ -57,7 +57,7 @@ export function describePaymentParty(payment: PaymentLike) {
   const patient = payment.opdVisit?.patient ?? payment.receipt?.patient ?? payment.otCase?.patient ?? payment.emergencyVisit?.patient ?? payment.medicineSale?.patient ?? payment.admission?.patient;
   const doctor = payment.opdVisit?.doctor ?? payment.receipt?.doctor ?? payment.otCase?.doctor ?? payment.admission?.doctor;
   return {
-    patientName: patient?.name ?? payment.medicineSale?.customerName ?? "Unknown patient",
+    patientName: patient?.name ?? payment.medicineSale?.customerName ?? payment.receipt?.walkInName ?? "Unknown patient",
     mrNumber: patient?.mrNumber ?? "",
     doctorName: doctor?.name ?? "",
   };

@@ -269,6 +269,20 @@ const updates = [
       await conn.query("ALTER TABLE `hospital_settings` ADD COLUMN `whatsapp` VARCHAR(100) NULL");
     },
   },
+  // Same statements as prisma/migrations/20261122120000_walkin_name_only/migration.sql.
+  // A walk-in at the tests counter is entered by name only, with no patient record. Existing receipts keep their patient.
+  {
+    name: "walk-in test receipts by name only",
+    needed: async (conn) =>
+      !(await columnExists(conn, "diagnostic_receipts", "walk_in_name")) ||
+      (await conn.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'diagnostic_receipts' AND column_name = 'patient_id' AND is_nullable = 'NO'")).length > 0,
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `diagnostic_receipts` MODIFY `patient_id` INTEGER NULL");
+      if (!(await columnExists(conn, "diagnostic_receipts", "walk_in_name"))) {
+        await conn.query("ALTER TABLE `diagnostic_receipts` ADD COLUMN `walk_in_name` VARCHAR(150) NULL");
+      }
+    },
+  },
 ];
 
 async function connect(ssl) {
