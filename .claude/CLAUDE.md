@@ -154,8 +154,11 @@ and **`prisma migrate` is not used**. A schema change therefore has to go into a
 3. `scripts/apply-db-updates.cjs`, as an idempotent, check-first step. It runs after `npm run build` (postbuild), with `npm run db:update`, and again when the server starts (`instrumentation.ts` spawns it before the app serves requests, because GoDaddy Node.js Hosting has no terminal and an unbuilt preview never reaches postbuild). It runs on Linux or anywhere when `AUTO_DB_UPDATES=true` (`false` turns it off) and never touches existing data.
 4. `deploy/schema.sql` (for fresh installs)
 
-Run `npx prisma generate` after editing the schema. `scripts/ensure-deps.cjs` repairs a broken
-`node_modules` on the host and generates the Prisma client when it is missing.
+Run `npx prisma generate` after editing the schema. `scripts/ensure-deps.cjs` (predev/prestart) repairs a broken
+`node_modules` on the host and generates the Prisma client when it is missing **or older than `prisma/schema.prisma`**
+(a stale client fails with "Unknown field ..."). On a Windows dev PC, `apply-db-updates` only runs with
+`AUTO_DB_UPDATES=true` (and `DB_NAME`) in `.env.local`; Node does not read `.env.local` itself, so a manual
+`npm run db:update` needs those set in the shell.
 
 ## Environment (`.env`, gitignored)
 

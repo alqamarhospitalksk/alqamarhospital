@@ -97,10 +97,28 @@ function npm(args) {
 // repaired node_modules does not have it until someone generates it, and without it every page that
 // touches the database fails with "Cannot find module '.prisma/client/default'". The build step
 // generates it, but the preview server (next dev) does not, so it is checked here.
+//
+// It must also be CURRENT. Prisma keeps a copy of the schema it generated from; if prisma/schema.prisma
+// has changed since (a pull, an upload, a new column), the old client rejects the new fields at run time
+// ("Unknown field ..." / "Argument ... is missing"). So a client built from a different schema is regenerated.
+function schemaText(file) {
+  // Prisma re-aligns the columns in its copy, so compare with all whitespace collapsed.
+  try {
+    return fs.readFileSync(file, "utf8").replace(/\s+/g, " ").trim();
+  } catch {
+    return null;
+  }
+}
+
 function ensurePrismaClient() {
   const generated = path.join(root, "node_modules", ".prisma", "client", "default.js");
-  if (fs.existsSync(generated)) return;
-  console.log("[ensure-deps] database client not generated - running prisma generate");
+  const current = schemaText(path.join(root, "prisma", "schema.prisma"));
+  const built = schemaText(path.join(root, "node_modules", ".prisma", "client", "schema.prisma"));
+  const stale = current !== null && built !== null && current !== built;
+  if (fs.existsSync(generated) && !stale) return;
+  console.log(
+    stale ? "[ensure-deps] database client is older than prisma/schema.prisma - running prisma generate" : "[ensure-deps] database client not generated - running prisma generate",
+  );
   const cache = path.join(os.tmpdir(), "careledger-npm-cache");
   const status = spawnSync("npx prisma generate", {
     cwd: root,
