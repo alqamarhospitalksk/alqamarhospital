@@ -111,22 +111,47 @@ function schemaText(file) {
 }
 
 function ensurePrismaClient() {
-  const generated = path.join(root, "node_modules", ".prisma", "client", "default.js");
-  const current = schemaText(path.join(root, "prisma", "schema.prisma"));
-  const built = schemaText(path.join(root, "node_modules", ".prisma", "client", "schema.prisma"));
-  const stale = current !== null && built !== null && current !== built;
-  if (fs.existsSync(generated) && !stale) return;
+  const clientDir = path.join(root, "node_modules", ".prisma", "client");
+  const generated = path.join(clientDir, "default.js");
+  const schemaFile = path.join(root, "prisma", "schema.prisma");
+  const state = () => {
+    const current = schemaText(schemaFile);
+    const built = schemaText(path.join(clientDir, "schema.prisma"));
+    return { missing: !fs.existsSync(generated), stale: current !== null && built !== null && current !== built };
+  };
+  let now = state();
+  if (!now.missing && !now.stale) return;
   console.log(
-    stale ? "[ensure-deps] database client is older than prisma/schema.prisma - running prisma generate" : "[ensure-deps] database client not generated - running prisma generate",
+    now.stale ? "[ensure-deps] database client is older than prisma/schema.prisma - running prisma generate" : "[ensure-deps] database client not generated - running prisma generate",
   );
+
+  // Say so plainly when the host will not let us write there: that is the one thing a re-run cannot fix.
+  try {
+    fs.accessSync(fs.existsSync(clientDir) ? clientDir : path.join(root, "node_modules"), fs.constants.W_OK);
+  } catch (error) {
+    console.log(`[ensure-deps] WARNING: no write permission for node_modules/.prisma (${error.code}); prisma generate will probably fail`);
+  }
+
   const cache = path.join(os.tmpdir(), "careledger-npm-cache");
-  const status = spawnSync("npx prisma generate", {
-    cwd: root,
-    stdio: "inherit",
-    shell: true,
-    env: { ...process.env, npm_config_cache: cache },
-  }).status;
-  console.log(fs.existsSync(generated) ? "[ensure-deps] database client generated" : `[ensure-deps] prisma generate did not complete (exit ${status})`);
+  const env = { ...process.env, npm_config_cache: cache };
+  // First through npx; if that fails (no network, read-only npm cache), run the installed CLI directly.
+  const attempts = [
+    ["npx prisma generate", () => spawnSync("npx prisma generate", { cwd: root, stdio: "inherit", shell: true, env }).status],
+    [
+      "node_modules/prisma/build/index.js generate",
+      () => spawnSync(process.execPath, [path.join(root, "node_modules", "prisma", "build", "index.js"), "generate"], { cwd: root, stdio: "inherit", env }).status,
+    ],
+  ];
+  for (const [label, run] of attempts) {
+    const status = run();
+    now = state();
+    if (!now.missing && !now.stale) {
+      console.log(`[ensure-deps] database client generated (${label})`);
+      return;
+    }
+    console.log(`[ensure-deps] ${label} did not produce a current client (exit ${status})`);
+  }
+  console.log(`[ensure-deps] ERROR: the database client is still ${now.missing ? "missing" : "older than the schema"}. Run npx prisma generate on the server, then restart.`);
 }
 
 try {
