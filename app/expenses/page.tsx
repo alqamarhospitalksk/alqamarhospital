@@ -144,7 +144,7 @@ export default function ExpensesPage() {
         toast.error(data.error ?? "Unable to change the expense.");
         return;
       }
-      toast.success("Expense updated.");
+      toast.success(data.unchanged ? "Amount confirmed as recorded. Your reason was saved in the audit log." : "Expense updated.");
       setEditing(null);
       await load();
     } catch {
@@ -257,7 +257,9 @@ export default function ExpensesPage() {
                             color="#b45309"
                             title={expense.edits.map((edit) => `${formatDate(edit.at)} · ${edit.by}: ${edit.reason ?? ""} (PKR ${edit.before?.amount ?? "?"} → PKR ${edit.after?.amount ?? "?"})`).join("\n")}
                           >
-                            Edited · was PKR {expense.edits[expense.edits.length - 1].before?.amount ?? "?"}
+                            {Number(expense.edits[expense.edits.length - 1].before?.amount) === Number(expense.amount) && expense.edits.every((edit) => edit.before?.amount === edit.after?.amount)
+                              ? "Checked · amount confirmed"
+                              : `Edited · was PKR ${expense.edits[expense.edits.length - 1].before?.amount ?? "?"}`}
                           </Text>
                         )}
                       </Table.Cell>

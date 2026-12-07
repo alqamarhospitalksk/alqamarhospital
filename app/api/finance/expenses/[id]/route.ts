@@ -56,9 +56,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   });
   const before = snapshot({ category: existing.category, amount: Number(existing.amount), method: existing.method, expenseDate: existing.expenseDate, note: existing.note });
   const after = snapshot({ category, amount: newAmount, method, expenseDate: newDate, note: newNote });
-  if (JSON.stringify(before) === JSON.stringify(after)) {
-    return NextResponse.json({ error: "Nothing was changed." }, { status: 400 });
-  }
+  // Saving the same values is allowed: management confirms the recorded amount is right and the reason goes
+  // into the audit log, so the ledger shows it was checked.
+  const unchanged = JSON.stringify(before) === JSON.stringify(after);
 
   const updated = await db.$transaction(async (tx) => {
     const row = await tx.expense.update({
@@ -71,5 +71,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return row;
   });
 
-  return NextResponse.json({ expense: { ...updated, amount: updated.amount.toString(), expenseDate: updated.expenseDate.toISOString() } });
+  return NextResponse.json({ unchanged, expense: { ...updated, amount: updated.amount.toString(), expenseDate: updated.expenseDate.toISOString() } });
 }
