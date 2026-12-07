@@ -135,12 +135,21 @@ try {
     process.exit(0);
   }
 
+  // A short code version, printed so the host's log shows WHICH code was deployed. It is the same on every
+  // machine for the same commit; compare it with `node scripts/ensure-build.cjs --version` on your PC.
+  const version = fingerprint.slice(0, 12);
+  if (process.argv.includes("--version")) {
+    console.log(`[ensure-build] code version ${version} (${files} source files)`);
+    process.exit(0);
+  }
+
   if (process.env.ENSURE_BUILD === "false") process.exit(0);
   const built = hasBuild(distDir) ? readStamp(distDir) : null;
   if (built === fingerprint) {
-    console.log(`[ensure-build] build is current (${files} source files checked)`);
+    console.log(`[ensure-build] build is current - code version ${version} (${files} source files checked)`);
     process.exit(0);
   }
+  console.log(`[ensure-build] code version ${version}`);
   console.log(
     !hasBuild(distDir)
       ? "[ensure-build] no build found - building the app now (this takes a few minutes)"

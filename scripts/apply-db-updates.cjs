@@ -351,7 +351,13 @@ async function connect(ssl) {
       await update.run(conn);
       applied += 1;
     }
-    console.log(applied === 0 ? "[db-updates] database is up to date" : `[db-updates] done (${applied} update${applied === 1 ? "" : "s"} applied)`);
+    // The newest step's name shows in the host's log which version of this script (and so of the code) ran.
+    const latest = updates[updates.length - 1]?.name ?? "none";
+    console.log(
+      applied === 0
+        ? `[db-updates] database is up to date (${updates.length} checks, newest: ${latest})`
+        : `[db-updates] done (${applied} update${applied === 1 ? "" : "s"} applied; newest check: ${latest})`,
+    );
   } catch (error) {
     console.log(`[db-updates] skipped: ${error && (error.code || error.message) ? `${error.code ?? ""} ${String(error.message ?? "").split("\n")[0]}`.trim() : error}`);
   } finally {

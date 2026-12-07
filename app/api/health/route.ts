@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { NextResponse } from "next/server";
 import { db } from "../../../lib/db";
 import { prismaClientStatus } from "../../../lib/prisma-status";
@@ -21,6 +23,19 @@ const FEATURES = [
   "day-closing-suppliers",
 ];
 
+// The code version this build was made from (written by scripts/ensure-build.cjs). Compare it with
+// `node scripts/ensure-build.cjs --version` on the PC to see whether the host runs your latest code.
+function codeVersion() {
+  // The preview runs `next dev`; a stamp lying in .next there belongs to an older production build.
+  if (process.env.NODE_ENV !== "production") return "development";
+  try {
+    const stamp = JSON.parse(readFileSync(join(process.cwd(), process.env.NEXT_DIST_DIR || ".next", "source-stamp.json"), "utf8"));
+    return typeof stamp.fingerprint === "string" ? stamp.fingerprint.slice(0, 12) : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 // Used by uptime monitors / the hosting panel: 200 when the app and its database are reachable.
 // "build" is when this code was built and "started" when this server process started: together they show
 // whether a deployment really runs new code. The failure response is deliberately plain; the real error
@@ -31,6 +46,7 @@ export async function GET() {
     return NextResponse.json({
       status: "ok",
       build: process.env.BUILD_TIME ?? "unknown",
+      codeVersion: codeVersion(),
       started: new Date(Date.now() - process.uptime() * 1000).toISOString(),
       features: FEATURES,
       // "stale" = the database client was generated from an older schema; walk-in and other new fields will fail.

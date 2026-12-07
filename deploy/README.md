@@ -116,6 +116,16 @@ build and starts it as it is. `npm start` therefore checks first (`scripts/ensur
 build matches the code. If it does not, it builds again before the site starts, which adds a few minutes. The
 log shows `[ensure-build] ...`. Open `/api/health` afterwards: `build` is the time of the build that is running.
 
+Before you click Publish, check that the preview has your latest push:
+
+1. On your PC, after committing, run `node scripts/ensure-build.cjs --version`. It prints the code version, e.g. `159f896200dc`.
+2. Open the **preview** address + `/api/health` and check that `features` contains your newest feature word. On the preview, `codeVersion` shows `development`, because the preview is not a production build.
+3. Publish. The log line `[ensure-build] ... code version XXXX` must show the same version as step 1, and
+   `[db-updates] ... newest: ...` names the newest database step this code knows.
+
+If the version in the log is different, GoDaddy published old code: the preview had not taken your GitHub push yet.
+Get the preview onto the latest code and publish again. Restarting the live app does not help, because it restarts the same old copy.
+
 ## If you want the data from your computer
 
 Read this first: your computer's database contains a few leftover test records pointing to deleted
