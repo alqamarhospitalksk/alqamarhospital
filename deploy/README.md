@@ -111,6 +111,11 @@ your PC (`npm run build`), upload the `.next` folder, and skip the build command
 4. If an update includes a new `.sql` file, import it in phpMyAdmin.
 5. Click **Restart**.
 
+**GoDaddy Node.js Hosting (preview → publish, no terminal):** the publish copies the preview's old `.next`
+build and starts it as it is. `npm start` therefore checks first (`scripts/ensure-build.cjs`) whether that
+build matches the code. If it does not, it builds again before the site starts, which adds a few minutes. The
+log shows `[ensure-build] ...`. Open `/api/health` afterwards: `build` is the time of the build that is running.
+
 ## If you want the data from your computer
 
 Read this first: your computer's database contains a few leftover test records pointing to deleted

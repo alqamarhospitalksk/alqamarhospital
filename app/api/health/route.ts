@@ -15,6 +15,8 @@ const FEATURES = [
   "walk-in-name-only",
   "opd-discount-return",
   "expense-edit",
+  "slip-time",
+  "build-check-on-start",
 ];
 
 // Used by uptime monitors / the hosting panel: 200 when the app and its database are reachable.

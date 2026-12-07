@@ -180,6 +180,7 @@ restore, wipe ("clean") the database and create a MANAGEMENT login. Its own HMAC
 ## Hosting
 
 - `deploy/server.js` is the cPanel start file (production mode, TZ default).
+- GoDaddy Node.js Hosting publishes the preview's stale `.next` and serves it as is. `prestart` runs `scripts/ensure-build.cjs`, which compares a source fingerprint (`.next/source-stamp.json`, written by `postbuild --stamp`) and rebuilds into `.next-rebuild` before swapping it in when the code changed.
 - HTTPS is required because the session cookie is `secure` in production.
 - `next.config.ts` sets security headers, `allowedDevOrigins` for GoDaddy's preview, and an optional `distDir`.
 - Update process: see `deploy/README.md` ("Updating the app later").
