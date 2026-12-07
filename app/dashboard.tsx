@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, Flex, Grid, HStack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -25,6 +25,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { toast } from "react-toastify";
 import { DateInput } from "./date-input";
 import { RefreshButton } from "./refresh-button";
+import { usePolling } from "./use-polling";
 import { formatDate } from "../lib/format-date";
 import {
   ChartBox,
@@ -206,6 +207,26 @@ export default function Dashboard() {
   async function loadSummary() {
     show(await fetchSummary(start, end), `${start}|${end}`);
   }
+
+  // Keeps the figures current while the dashboard stays open, so a change made elsewhere (an expense edited
+  // or a slip returned on another screen) shows up without pressing Refresh. Silent: no toast on a failed poll.
+  const currentRange = useRef("");
+  useEffect(() => {
+    currentRange.current = `${start}|${end}`;
+  }, [start, end]);
+  usePolling(
+    async () => {
+      if (!start || !end) return;
+      const range = `${start}|${end}`;
+      const response = await fetch(`/api/dashboard?start=${start}&end=${end}`);
+      if (!response.ok) throw new Error("load failed"); // lets usePolling slow down after a failure
+      const data = await response.json();
+      // The picker may have moved on while this was in flight: drop the old range's answer.
+      if (currentRange.current === range) show({ ...emptySummary, ...data }, range);
+    },
+    60000,
+    { runNow: false }
+  );
 
   useEffect(() => {
     if (!start || !end) return;
