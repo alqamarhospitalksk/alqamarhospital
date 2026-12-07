@@ -237,6 +237,7 @@ export async function POST(request: Request) {
         total: money(receipt.created.total),
         paymentMethod: receipt.created.payments[0]?.method ?? paymentMethod,
         status: receipt.created.status,
+        createdAt: receipt.created.createdAt,
         opdNumber: receipt.visit?.opdNumber ?? null,
         patient: receiptPatient({ patient: receipt.patient, walkInName: receipt.created.walkInName }),
         doctor: { name: receipt.doctor?.name ?? WALK_IN_DOCTOR_LABEL },

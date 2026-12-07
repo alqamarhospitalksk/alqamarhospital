@@ -1,5 +1,5 @@
 "use client";
-import { formatDate } from "../../lib/format-date";
+import { formatDate, formatTime } from "../../lib/format-date";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -118,6 +118,7 @@ export default function DiagnosticsPage() {
 
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
     const date = receipt.createdAt ? formatDate(receipt.createdAt) : new Date().toLocaleDateString("en-GB");
+    const time = formatTime(receipt.createdAt);
     const moduleLabel = moduleCopyLabels[receipt.module] ?? receipt.module;
     const copyLabel = copyType === "DEPARTMENT" ? `${moduleLabel} Copy` : "Patient Copy";
     const tests = receipt.items.map((item) => `<div class="row"><span>${escapeHtml(item.name)}</span><strong>PKR ${escapeHtml(item.price)}</strong></div>`).join("");
@@ -156,7 +157,7 @@ export default function DiagnosticsPage() {
       <div class="center clinic">${escapeHtml(clinicName.toUpperCase())}</div>
       <div class="center subtitle">${escapeHtml(receipt.module)} DEPARTMENT RECEIPT</div>
       <div class="center copy-label">${escapeHtml(copyLabel.toUpperCase())}</div>
-      <div class="meta">Receipt #: ${escapeHtml(receipt.receiptNumber)}<br>Date: ${escapeHtml(date)}<br>OPD #: ${escapeHtml(receipt.opdNumber ?? "Walk-in")}</div>
+      <div class="meta">Receipt #: ${escapeHtml(receipt.receiptNumber)}<br>Date: ${escapeHtml(date)}<br>Time: ${escapeHtml(time)}<br>OPD #: ${escapeHtml(receipt.opdNumber ?? "Walk-in")}</div>
       <div class="rule"></div>
       <div class="token">TOKEN #${escapeHtml(String(receipt.moduleToken))}</div>
       <div class="patient"><strong>Patient:</strong> ${escapeHtml(receipt.patient.name)}${receipt.patient.mrNumber ? `<br><strong>MR #:</strong> ${escapeHtml(receipt.patient.mrNumber)}` : ""}<br><strong>Doctor:</strong> ${escapeHtml(receipt.doctor.name)}</div>
@@ -934,7 +935,7 @@ export default function DiagnosticsPage() {
                       Receipt #: {receipt.receiptNumber}
                     </Text>
                     <Text fontSize="10px" color="#77908b">
-                      Date: {receipt.createdAt ? formatDate(receipt.createdAt) : new Date().toLocaleDateString("en-GB")}
+                      Date: {receipt.createdAt ? formatDate(receipt.createdAt) : new Date().toLocaleDateString("en-GB")} · Time: {formatTime(receipt.createdAt)}
                     </Text>
                   </Box>
                 </Flex>

@@ -33,6 +33,7 @@ import {
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { type DaySchedule, formatScheduleLines } from "../../lib/doctor-availability";
+import { formatTime } from "../../lib/format-date";
 
 type Patient = {
   id: number;
@@ -313,7 +314,9 @@ export default function OpdPage() {
       value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
 
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
-    const date = new Date().toLocaleDateString("en-GB");
+    // Same registration date and time as the slip itself, not the moment of printing.
+    const slipDate = visit.createdAt && !isNaN(new Date(visit.createdAt).getTime()) ? new Date(visit.createdAt).toLocaleDateString("en-GB") : new Date().toLocaleDateString("en-GB");
+    const slipTime = formatTime(visit.createdAt);
     const age = computeAge(visit.patient.dateOfBirth);
     const copyLabel = copyType === "DOCTOR" ? "Doctor Copy" : "Patient Copy";
     const availability = availabilityLines(visit.doctor);
@@ -366,7 +369,7 @@ export default function OpdPage() {
       <div class="center clinic">${escapeHtml(clinicName.toUpperCase())}</div>
       <div class="center subtitle">OPD CONSULTATION SLIP</div>
       <div class="center copy-label">${escapeHtml(copyLabel.toUpperCase())}</div>
-      <div class="meta">OPD No: ${escapeHtml(visit.opdNumber)}<br>Date: ${escapeHtml(date)}</div>
+      <div class="meta">OPD No: ${escapeHtml(visit.opdNumber)}<br>Date: ${escapeHtml(slipDate)}<br>Time: ${escapeHtml(slipTime)}</div>
       <div class="rule"></div>
       <div class="token">TOKEN #${escapeHtml(String(visit.dailyToken))}</div>
       <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>Father Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}</div>
