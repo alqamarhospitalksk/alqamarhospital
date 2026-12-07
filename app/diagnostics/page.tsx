@@ -89,6 +89,9 @@ export default function DiagnosticsPage() {
   const [catalog, setCatalog] = useState<Item[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [testSearch, setTestSearch] = useState("");
+  // Once a test is ticked the list shrinks to the ticked tests, so the bill and the Generate Receipt button
+  // sit right below them instead of 26 tests down. This lets the operator open the full list again.
+  const [showAllTests, setShowAllTests] = useState(false);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [discount, setDiscount] = useState("");
@@ -181,6 +184,7 @@ export default function DiagnosticsPage() {
       setVisit(data.visit);
       setTodayVisits(data.todayVisits ?? []);
       setSelected([]);
+      setShowAllTests(false);
       setTestSearch("");
     } catch {
       toast.error("Unable to connect to clinic server.");
@@ -282,6 +286,7 @@ export default function DiagnosticsPage() {
       setShowReceiptModal(true);
       toast.success(`Receipt ${data.receipt.receiptNumber} generated.`);
       setSelected([]);
+      setShowAllTests(false);
       setDiscount("");
       setDiscountReason("");
       // The next walk-in is a different person, so the name box starts empty again.
@@ -360,7 +365,14 @@ export default function DiagnosticsPage() {
   // Filters the test list as you type (any part of the name, any case). Ticked tests stay ticked
   // and counted in the bill even while the search hides them.
   const testQuery = testSearch.trim().toLowerCase();
-  const filteredCatalog = testQuery ? catalog.filter((item) => item.name.toLowerCase().includes(testQuery)) : catalog;
+  // While a search is typed the matches show (ticked ones included). Otherwise, once something is ticked, only the
+  // ticked tests show until the operator asks for the full list again.
+  const collapsed = selected.length > 0 && !testQuery && !showAllTests;
+  const filteredCatalog = testQuery
+    ? catalog.filter((item) => item.name.toLowerCase().includes(testQuery))
+    : collapsed
+      ? catalog.filter((item) => selected.includes(item.id))
+      : catalog;
   const title = serviceModule === "LABORATORY" ? "laboratory" : serviceModule.toLowerCase();
 
   const filteredHistory = receiptsHistory.filter((r) => {
@@ -581,10 +593,15 @@ export default function DiagnosticsPage() {
                     Clear
                   </Button>
                 )}
+                {selected.length > 0 && !testQuery && (
+                  <Button size="sm" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setShowAllTests(!showAllTests)}>
+                    {collapsed ? `Add more tests (${catalog.length - selected.length} more)` : "Show selected only"}
+                  </Button>
+                )}
               </Flex>
               <Text fontSize="xs" color="#607d76" mt="2">
-                {testQuery ? `Showing ${filteredCatalog.length} of ${catalog.length} tests` : `${catalog.length} tests`}
-                {selected.length > 0 ? ` · ${selected.length} selected` : ""}
+                {testQuery ? `Showing ${filteredCatalog.length} of ${catalog.length} tests` : collapsed ? `Showing only your ${selected.length} selected test${selected.length === 1 ? "" : "s"} (of ${catalog.length})` : `${catalog.length} tests`}
+                {selected.length > 0 && !collapsed ? ` · ${selected.length} selected` : ""}
               </Text>
             </Box>
           )}
@@ -602,11 +619,11 @@ export default function DiagnosticsPage() {
                 <Checkbox.Root
                   key={item.id}
                   checked={selected.includes(item.id)}
-                  onCheckedChange={(details) =>
-                    setSelected(
-                      details.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id)
-                    )
-                  }
+                  onCheckedChange={(details) => {
+                    const next = details.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id);
+                    setSelected(next);
+                    if (next.length === 0) setShowAllTests(false);
+                  }}
                   p="3"
                   border="1px solid #e1e9e6"
                   borderRadius="8px"
