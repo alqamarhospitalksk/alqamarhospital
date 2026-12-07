@@ -38,6 +38,13 @@ const notoNastaliqUrdu = localFont({
   display: "swap",
 });
 
+// Every screen is rendered fresh on each request instead of being prerendered at build time. Prerendered
+// pages are sent with "Cache-Control: s-maxage=31536000" (cache for a year), so a cache in front of the app
+// (the hosting platform's edge/proxy) kept handing out the OLD pages, which load the OLD screen code, after
+// every update, while the API (never cached) was already new. Fresh pages are sent as "no-store" instead.
+// The pages are thin client shells, so the extra server work is negligible.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Al Qamar General Hospital",
   description: "Clinic operations and cash management workspace",

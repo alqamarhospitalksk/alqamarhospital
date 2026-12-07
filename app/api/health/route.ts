@@ -17,6 +17,7 @@ const FEATURES = [
   "expense-edit",
   "slip-time",
   "build-check-on-start",
+  "no-page-cache",
 ];
 
 // Used by uptime monitors / the hosting panel: 200 when the app and its database are reachable.
