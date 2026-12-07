@@ -77,6 +77,8 @@ type Summary = {
   supplierRefunds: number;
   netRevenue: number;
   patientsSeen: number;
+  opdReturns: { count: number; amount: number };
+  opdDiscounts: { count: number; amount: number };
   patientCount: number;
   doctorCount: number;
   labTestCount: number;
@@ -99,6 +101,8 @@ const emptySummary: Summary = {
   supplierRefunds: 0,
   netRevenue: 0,
   patientsSeen: 0,
+  opdReturns: { count: 0, amount: 0 },
+  opdDiscounts: { count: 0, amount: 0 },
   patientCount: 0,
   doctorCount: 0,
   labTestCount: 0,
@@ -432,6 +436,14 @@ export default function Dashboard() {
             <StatLine strong label="Net effect" value={<Text as="span" color={storeNet < 0 ? status.critical : storeNet > 0 ? status.good : ink.primary}>{money(storeNet)}</Text>} />
             <Text fontSize="xs" color={ink.muted} mt="3">
               Cash cut for damaged or expired stock, against money suppliers paid back.
+            </Text>
+          </Panel>
+
+          <Panel title="OPD discounts and returns" icon={faHandHoldingDollar} iconColor={series.orange}>
+            <StatLine label={`Slips discounted (${summary.opdDiscounts.count})`} value={<Text as="span" color={summary.opdDiscounts.amount > 0 ? status.critical : ink.primary}>{summary.opdDiscounts.amount > 0 ? "− " : ""}{money(summary.opdDiscounts.amount)}</Text>} />
+            <StatLine label={`Slips returned (${summary.opdReturns.count})`} value={<Text as="span" color={summary.opdReturns.amount > 0 ? status.critical : ink.primary}>{summary.opdReturns.amount > 0 ? "− " : ""}{money(summary.opdReturns.amount)}</Text>} />
+            <Text fontSize="xs" color={ink.muted} mt="3">
+              Fees the front desk waived at the counter, and fees handed back when a patient did not see the doctor. Returned fees are already out of Collected.
             </Text>
           </Panel>
 

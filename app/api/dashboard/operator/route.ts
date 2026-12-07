@@ -32,7 +32,7 @@ export async function GET() {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
-  const [visits, newPatients, receipts, emergencies, inHouse, awaitingDischarge, admittedToday, dischargedToday, otOpen, otNewToday, otDischargedToday, payments, doctors] = await Promise.all([
+  const [allVisits, returnedVisits, newPatients, receipts, emergencies, inHouse, awaitingDischarge, admittedToday, dischargedToday, otOpen, otNewToday, otDischargedToday, payments, doctors] = await Promise.all([
     db.opdVisit.findMany({
       where: { visitDate: { gte: dateColStart, lt: dateColEnd } },
       orderBy: { createdAt: "asc" },
@@ -41,11 +41,15 @@ export async function GET() {
         createdAt: true,
         dailyToken: true,
         doctorId: true,
+        status: true,
+        discountAmount: true,
         patient: { select: { name: true, mrNumber: true, createdAt: true } },
         doctor: { select: { name: true } },
         payments: { orderBy: { id: "asc" }, take: 1, select: { method: true } },
       },
     }),
+    // Slips taken back today (whatever day they were issued): the cash handed back at the counter.
+    db.opdVisit.findMany({ where: { status: "RETURNED", returnedAt: { gte: start, lt: end } }, select: { consultationFee: true } }),
     db.patient.count({ where: { createdAt: { gte: start, lt: end } } }),
     db.diagnosticReceipt.findMany({
       where: { createdAt: { gte: start, lt: end }, status: { not: "CANCELLED" } },
@@ -85,6 +89,10 @@ export async function GET() {
       select: { id: true, name: true, specialization: true, availability: true, availabilityDays: true, availabilityFrom: true, availabilityTo: true, availabilitySchedule: true },
     }),
   ]);
+
+  // A returned slip is not a patient seen: it is counted on its own line below.
+  const visits = allVisits.filter((visit) => visit.status === "ACTIVE");
+  const discountedVisits = visits.filter((visit) => amount(visit.discountAmount) > 0);
 
   // Front-desk activity per hour of the day.
   const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, opd: 0, tests: 0, emergency: 0 }));
@@ -177,7 +185,17 @@ export async function GET() {
   return NextResponse.json({
     generatedAt: now.toISOString(),
     user: { name: user.name || user.username },
-    opd: { visits: visits.length, uniquePatients: new Set(visits.map((v) => v.patient.mrNumber)).size, freeVisits, newPatientVisits, newPatients },
+    opd: {
+      visits: visits.length,
+      uniquePatients: new Set(visits.map((v) => v.patient.mrNumber)).size,
+      freeVisits,
+      newPatientVisits,
+      newPatients,
+      returned: returnedVisits.length,
+      returnedAmount: returnedVisits.reduce((sum, visit) => sum + amount(visit.consultationFee), 0),
+      discounted: discountedVisits.length,
+      discountedAmount: discountedVisits.reduce((sum, visit) => sum + amount(visit.discountAmount), 0),
+    },
     doctors: doctorList,
     hourly,
     tests,

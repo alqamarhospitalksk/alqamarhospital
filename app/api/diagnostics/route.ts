@@ -68,6 +68,8 @@ export async function GET(request: Request) {
   if (search) {
     const matches = await db.opdVisit.findMany({
       where: {
+        // A returned slip (refunded, patient did not see the doctor) cannot be billed tests.
+        status: "ACTIVE",
         OR: [
           { opdNumber: { contains: search } },
           { patient: { name: { contains: search } } },
@@ -97,14 +99,14 @@ export async function GET(request: Request) {
 
   const [catalog, visit] = await Promise.all([
     db.diagnosticCatalogItem.findMany({ where: { module: serviceModule, active: true }, orderBy: { name: "asc" } }),
-    opdNumber ? db.opdVisit.findUnique({ where: { opdNumber }, include: { patient: true, doctor: true } }) : null,
+    opdNumber ? db.opdVisit.findFirst({ where: { opdNumber, status: "ACTIVE" }, include: { patient: true, doctor: true } }) : null,
   ]);
 
   const today = new Date();
   const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const startOfTomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   const todayVisits = await db.opdVisit.findMany({
-    where: { visitDate: { gte: toDateColumnBoundary(startOfToday), lt: toDateColumnBoundary(startOfTomorrow) } },
+    where: { status: "ACTIVE", visitDate: { gte: toDateColumnBoundary(startOfToday), lt: toDateColumnBoundary(startOfTomorrow) } },
     orderBy: { id: "desc" },
     include: { patient: true, doctor: true },
   });
@@ -149,6 +151,12 @@ export async function POST(request: Request) {
   if (!modules.includes(serviceModule as (typeof modules)[number]) || (!opdNumber && !isWalkIn) || itemIds.length === 0 || !methods.includes(paymentMethod as (typeof methods)[number])) {
     return NextResponse.json({ error: "Select an OPD number or enter the walk-in patient's name, tests, and a valid payment method." }, { status: 400 });
   }
+  if (opdNumber) {
+    const slip = await db.opdVisit.findUnique({ where: { opdNumber }, select: { status: true } });
+    if (slip?.status === "RETURNED") {
+      return NextResponse.json({ error: "This OPD slip was returned, so tests cannot be billed on it." }, { status: 409 });
+    }
+  }
   if (walkInName.length > WALK_IN_NAME_MAX) {
     return NextResponse.json({ error: `The patient name can be at most ${WALK_IN_NAME_MAX} characters.` }, { status: 400 });
   }
@@ -164,6 +172,7 @@ export async function POST(request: Request) {
     if (!isWalkIn) {
       const found = await transaction.opdVisit.findUnique({ where: { opdNumber }, include: { patient: true, doctor: true } });
       if (!found) throw new Error("OPD number not found.");
+      if (found.status === "RETURNED") throw new Error("This OPD slip was returned, so tests cannot be billed on it.");
       if (!found.patient || !found.doctor) throw new Error("OPD visit is missing associated patient or doctor record.");
       visit = found;
       patient = found.patient;

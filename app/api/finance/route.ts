@@ -134,6 +134,22 @@ export async function GET(request: Request) {
 
   const lastSalaryPayoutByEmployee = await getLastSalaryPayoutMap(employees.map((e) => e.id));
 
+  // Corrections made to these expenses (Expenses page "Edit"), newest first, so the list can show what changed.
+  const editRows = ledger === "expenses" && expenses.length > 0
+    ? await db.auditLog.findMany({
+        where: { entity: "Expense", action: "UPDATE", entityId: { in: expenses.map((expense) => String(expense.id)) } },
+        orderBy: { id: "desc" },
+        include: { user: { select: { name: true, username: true } } },
+      })
+    : [];
+  const parseJson = (value: string | null) => {
+    try {
+      return value ? JSON.parse(value) : null;
+    } catch {
+      return null;
+    }
+  };
+
   return NextResponse.json({
     employees: employees.map((employee) => serializeEmployee(employee, lastSalaryPayoutByEmployee.get(employee.id) ?? null)),
     doctors: rawDoctors.map((d) => ({ id: d.id, name: d.name })),
@@ -148,6 +164,9 @@ export async function GET(request: Request) {
       expenseDate: expense.expenseDate.toISOString(),
       doctor: expense.doctor?.name ?? null,
       employee: expense.employee?.name ?? null,
+      edits: editRows
+        .filter((row) => row.entityId === String(expense.id))
+        .map((row) => ({ at: row.createdAt.toISOString(), by: row.user.name || row.user.username, reason: row.reason, before: parseJson(row.beforeJson), after: parseJson(row.afterJson) })),
     })),
   });
 }

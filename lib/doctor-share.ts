@@ -116,7 +116,7 @@ export async function doctorTotals(range?: { since: Date | null; until: Date | n
     // on visit_date alone, MySQL answers a ranged GROUP BY by walking the whole doctor index.
     bounded
       ? db.opdVisit
-          .findMany({ where: { visitDate: visitBetween }, select: { doctorId: true, consultationFee: true } })
+          .findMany({ where: { visitDate: visitBetween, status: "ACTIVE" }, select: { doctorId: true, consultationFee: true } })
           .then((rows) => {
             const byDoctor = new Map<number, { sum: number; count: number }>();
             for (const row of rows) {
@@ -127,7 +127,8 @@ export async function doctorTotals(range?: { since: Date | null; until: Date | n
             }
             return [...byDoctor.entries()].map(([doctorId, entry]) => ({ doctorId, _sum: { consultationFee: entry.sum }, _count: { _all: entry.count } }));
           })
-      : db.opdVisit.groupBy({ by: ["doctorId"], _sum: { consultationFee: true }, _count: { _all: true } }),
+      // A returned slip (status RETURNED) was refunded, so it earns the doctor nothing.
+      : db.opdVisit.groupBy({ by: ["doctorId"], where: { status: "ACTIVE" }, _sum: { consultationFee: true }, _count: { _all: true } }),
     db.otCase.groupBy({ by: ["doctorId"], where: { status: "DISCHARGED", ...(bounded ? { dischargeDate: between } : {}) }, _sum: { doctorFee: true }, _count: { _all: true } }),
     db.diagnosticReceipt.groupBy({ by: ["doctorId", "module"], where: { status: "PAID", ...(bounded ? { createdAt: between } : {}) }, _sum: { total: true } }),
     db.admissionDay.groupBy({

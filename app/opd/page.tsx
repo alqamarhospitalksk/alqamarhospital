@@ -25,7 +25,7 @@ import {
   faClockRotateLeft,
   faNotesMedical,
   faPrint,
-  faTrash,
+  faRotateLeft,
   faUser,
   faUserDoctor,
   faXmark,
@@ -80,6 +80,12 @@ type Visit = {
   opdSerial?: number | null;
   createdAt?: string;
   consultationFee: string;
+  discountAmount?: string;
+  discountReason?: string | null;
+  listFee?: string;
+  status?: string;
+  returnedAt?: string | null;
+  returnReason?: string | null;
   paymentMethod?: string;
   freeReason?: string | null;
   visitDate?: string;
@@ -148,16 +154,18 @@ export default function OpdPage() {
   const [patientId, setPatientId] = useState("");
   const [doctorId, setDoctorId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
-  const [freeReason, setFreeReason] = useState("");
+  // Part of the doctor's fee the desk waives (the doctor asked for it). The whole fee = a free visit.
+  const [discount, setDiscount] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
   const [visit, setVisit] = useState<Visit | null>(null);
   const [showSlipModal, setShowSlipModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
-  const [deleteVisitItem, setDeleteVisitItem] = useState<Visit | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [deleteReason, setDeleteReason] = useState("");
+  const [returnVisitItem, setReturnVisitItem] = useState<Visit | null>(null);
+  const [isReturning, setIsReturning] = useState(false);
+  const [returnReason, setReturnReason] = useState("");
   const [returnedMainSlip, setReturnedMainSlip] = useState(false);
   const [returnedDoctorReceipt, setReturnedDoctorReceipt] = useState(false);
   const [returnedPatientReceipt, setReturnedPatientReceipt] = useState(false);
@@ -250,8 +258,13 @@ export default function OpdPage() {
   }, []);
 
   async function createVisit() {
-    if (paymentMethod === "FREE" && !freeReason.trim()) {
-      toast.error("Enter a reason for waiving the consultation fee.");
+    const discountValue = Number(discount || 0);
+    if (!Number.isFinite(discountValue) || discountValue < 0) {
+      toast.error("Enter a valid discount amount.");
+      return;
+    }
+    if (discountValue > 0 && !discountReason.trim()) {
+      toast.error("Enter a reason for the discount.");
       return;
     }
     setVisit(null);
@@ -260,7 +273,7 @@ export default function OpdPage() {
       const response = await fetch("/api/opd", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patientId, doctorId, paymentMethod, freeReason: freeReason.trim() }),
+        body: JSON.stringify({ patientId, doctorId, paymentMethod, discount: discountValue, discountReason: discountReason.trim() }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -274,7 +287,8 @@ export default function OpdPage() {
       setDoctorSearch("");
       setShowDoctorDropdown(false);
       setPaymentMethod("CASH");
-      setFreeReason("");
+      setDiscount("");
+      setDiscountReason("");
       setPatientSearch("");
       setSelectedPatient(null);
       setPatientResults([]);
@@ -309,11 +323,16 @@ export default function OpdPage() {
     const isFree = method === "FREE";
     const paymentLabels: Record<string, string> = { CASH: "Cash", CARD: "Card", BANK_TRANSFER: "Bank Transfer", ONLINE: "Online", FREE: "Free" };
     const paymentLabel = paymentLabels[method] ?? method;
+    const discountValue = Number(visit.discountAmount || 0);
     const paymentRow = `<div class="row"><span>Payment</span><strong>${escapeHtml(paymentLabel)}</strong></div>${
-      isFree && visit.freeReason ? `<div class="row"><span>Reason</span><strong>${escapeHtml(visit.freeReason)}</strong></div>` : ""
+      discountValue > 0 && visit.discountReason ? `<div class="row"><span>Reason</span><strong>${escapeHtml(visit.discountReason)}</strong></div>` : isFree && visit.freeReason ? `<div class="row"><span>Reason</span><strong>${escapeHtml(visit.freeReason)}</strong></div>` : ""
     }`;
 
-    const feeRow = `<div class="rule"></div><div class="row total"><span>CONSULTATION FEE</span><span>${isFree ? "FREE" : `PKR ${escapeHtml(visit.consultationFee)}`}</span></div>${paymentRow}`;
+    // A partly discounted slip shows the fee, the discount and what was actually paid.
+    const discountRows = !isFree && discountValue > 0
+      ? `<div class="row"><span>Consultation fee</span><span>PKR ${escapeHtml(visit.listFee ?? String(Number(visit.consultationFee) + discountValue))}</span></div><div class="row"><span>Discount</span><span>- PKR ${escapeHtml(String(discountValue))}</span></div>`
+      : "";
+    const feeRow = `<div class="rule"></div>${discountRows}<div class="row total"><span>${discountRows ? "AMOUNT PAID" : "CONSULTATION FEE"}</span><span>${isFree ? "FREE" : `PKR ${escapeHtml(visit.consultationFee)}`}</span></div>${paymentRow}`;
 
     const printWindow = window.open("", `opd-${copyType.toLowerCase()}-copy`, "width=420,height=800");
     if (!printWindow) {
@@ -359,35 +378,35 @@ export default function OpdPage() {
     printWindow.document.close();
   }
 
-  function openDeleteModal(item: Visit) {
-    setDeleteVisitItem(item);
-    setDeleteReason("");
+  function openReturnModal(item: Visit) {
+    setReturnVisitItem(item);
+    setReturnReason("");
     setReturnedMainSlip(false);
     setReturnedDoctorReceipt(false);
     setReturnedPatientReceipt(false);
   }
 
-  function closeDeleteModal() {
-    setDeleteVisitItem(null);
-    setDeleteReason("");
+  function closeReturnModal() {
+    setReturnVisitItem(null);
+    setReturnReason("");
     setReturnedMainSlip(false);
     setReturnedDoctorReceipt(false);
     setReturnedPatientReceipt(false);
   }
 
-  async function handleDeleteVisit() {
-    if (!deleteVisitItem?.id) return;
-    if (!deleteReason.trim()) {
-      toast.error("Enter a reason for deleting this OPD visit.");
+  async function handleReturnVisit() {
+    if (!returnVisitItem?.id) return;
+    if (!returnReason.trim()) {
+      toast.error("Enter a reason for returning this OPD slip.");
       return;
     }
-    setIsDeleting(true);
+    setIsReturning(true);
     try {
-      const res = await fetch(`/api/opd?id=${deleteVisitItem.id}`, {
-        method: "DELETE",
+      const res = await fetch(`/api/opd/${returnVisitItem.id}/return`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          reason: deleteReason.trim(),
+          reason: returnReason.trim(),
           returnedMainSlip,
           returnedDoctorReceipt,
           returnedPatientReceipt,
@@ -395,20 +414,23 @@ export default function OpdPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? "Failed to delete OPD visit.");
+        toast.error(data.error ?? "Failed to return the OPD slip.");
         return;
       }
-      toast.success("OPD visit deleted successfully.");
-      closeDeleteModal();
+      toast.success(`OPD slip returned.${Number(data.refunded) > 0 ? ` Hand back PKR ${data.refunded} to the patient.` : ""}`);
+      closeReturnModal();
       await loadInitialData();
     } catch {
-      toast.error("Network error while deleting OPD visit.");
+      toast.error("Network error while returning the OPD slip.");
     } finally {
-      setIsDeleting(false);
+      setIsReturning(false);
     }
   }
 
   const selectedDoctor = doctors.find((doctor) => String(doctor.id) === doctorId);
+  const listFee = Number(selectedDoctor?.consultationFee ?? 0);
+  const discountValue = Number(discount || 0);
+  const feeToPay = Math.max(0, Math.round((listFee - discountValue) * 100) / 100);
   // Matches any part of the name or specialization, ignoring case ("sul", "card"...).
   const doctorQuery = doctorSearch.trim().toLowerCase();
   const filteredDoctors = selectedDoctor
@@ -637,47 +659,96 @@ export default function OpdPage() {
                   value={paymentMethod}
                   onChange={(event) => {
                     setPaymentMethod(event.target.value);
-                    if (event.target.value !== "FREE") setFreeReason("");
                   }}
                 >
                   <option value="CASH">Cash</option>
                   <option value="CARD">Card</option>
                   <option value="BANK_TRANSFER">Bank transfer</option>
                   <option value="ONLINE">Online</option>
-                  <option value="FREE">Free</option>
                 </NativeSelect.Field>
               </NativeSelect.Root>
             </Box>
           </Grid>
 
-          {paymentMethod === "FREE" && (
+          {selectedDoctor && (
             <Box mb="5">
               <Text fontSize="sm" fontWeight="700" mb="2">
-                Reason for free visit <Box as="span" color="#dc2626">*</Box>
+                Discount (PKR)
+              </Text>
+              <Flex gap="2" flexWrap="wrap">
+                <Input
+                  type="number"
+                  min="0"
+                  max={listFee}
+                  maxW="200px"
+                  placeholder="0"
+                  value={discount}
+                  onChange={(event) => setDiscount(event.target.value)}
+                />
+                <Button
+                  variant="outline"
+                  borderColor="#c8dad5"
+                  color="#126b68"
+                  onClick={() => setDiscount(String(listFee))}
+                >
+                  Completely free
+                </Button>
+                {discountValue > 0 && (
+                  <Button variant="ghost" color="#607d76" onClick={() => { setDiscount(""); setDiscountReason(""); }}>
+                    Clear
+                  </Button>
+                )}
+              </Flex>
+              {discountValue > listFee && (
+                <Text fontSize="xs" color="#dc2626" mt="1">
+                  The discount cannot be more than the consultation fee (PKR {listFee}).
+                </Text>
+              )}
+            </Box>
+          )}
+
+          {selectedDoctor && discountValue > 0 && (
+            <Box mb="5">
+              <Text fontSize="sm" fontWeight="700" mb="2">
+                Reason for discount <Box as="span" color="#dc2626">*</Box>
               </Text>
               <Textarea
-                placeholder="e.g. Poor patient, staff family, charity case…"
-                value={freeReason}
-                onChange={(event) => setFreeReason(event.target.value)}
+                placeholder="e.g. Doctor asked for it, poor patient, staff family, charity case…"
+                value={discountReason}
+                onChange={(event) => setDiscountReason(event.target.value)}
               />
             </Box>
           )}
 
           {selectedDoctor && (
-            <Flex bg="#f5f7f8" borderRadius="8px" p="4" justify="space-between" mb="5">
-              <Text fontSize="sm" color="#607d76">
-                Consultation Fee for {selectedDoctor.name} ({selectedDoctor.specialization})
-              </Text>
-              {paymentMethod === "FREE" ? (
-                <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="3" py="1">
-                  FREE
-                </Badge>
-              ) : (
-                <Text fontWeight="800" color="#126b68" fontSize="md">
-                  PKR {selectedDoctor.consultationFee}
+            <Box bg="#f5f7f8" borderRadius="8px" p="4" mb="5">
+              <Flex justify="space-between">
+                <Text fontSize="sm" color="#607d76">
+                  Consultation Fee for {selectedDoctor.name} ({selectedDoctor.specialization})
                 </Text>
+                <Text fontWeight={discountValue > 0 ? "600" : "800"} color={discountValue > 0 ? "#607d76" : "#126b68"} fontSize="md" textDecoration={discountValue > 0 ? "line-through" : undefined}>
+                  PKR {listFee}
+                </Text>
+              </Flex>
+              {discountValue > 0 && discountValue <= listFee && (
+                <>
+                  <Flex justify="space-between" mt="2">
+                    <Text fontSize="sm" color="#607d76">Discount</Text>
+                    <Text fontSize="sm" fontWeight="700" color="#b45309">- PKR {discountValue}</Text>
+                  </Flex>
+                  <Flex justify="space-between" mt="2" pt="2" borderTop="1px dashed #c8dad5">
+                    <Text fontSize="sm" fontWeight="700" color="#123d3b">To pay</Text>
+                    {feeToPay === 0 ? (
+                      <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="3" py="1">
+                        FREE
+                      </Badge>
+                    ) : (
+                      <Text fontWeight="800" color="#126b68" fontSize="md">PKR {feeToPay}</Text>
+                    )}
+                  </Flex>
+                </>
               )}
-            </Flex>
+            </Box>
           )}
 
 
@@ -686,7 +757,7 @@ export default function OpdPage() {
             <Button
               onClick={createVisit}
               loading={saving}
-              disabled={!patientId || !doctorId || (paymentMethod === "FREE" && !freeReason.trim())}
+              disabled={!patientId || !doctorId || discountValue > listFee || (discountValue > 0 && !discountReason.trim())}
               bg="#11695e"
               color="white"
               h="46px"
@@ -776,12 +847,28 @@ export default function OpdPage() {
                         </Text>
                       </Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">
-                        {item.paymentMethod === "FREE" ? (
+                        {item.status === "RETURNED" ? (
+                          <Box>
+                            <Badge bg="#e5e7eb" color="#374151" fontWeight="800" borderRadius="full" px="2">
+                              RETURNED
+                            </Badge>
+                            <Text fontSize="xs" fontWeight="500" color="#77908b" mt="1" maxW="180px">
+                              Refunded PKR {item.consultationFee}{item.returnReason ? ` · ${item.returnReason}` : ""}
+                            </Text>
+                          </Box>
+                        ) : item.paymentMethod === "FREE" ? (
                           <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="2">
                             FREE
                           </Badge>
                         ) : (
-                          `PKR ${item.consultationFee}`
+                          <Box>
+                            PKR {item.consultationFee}
+                            {Number(item.discountAmount ?? 0) > 0 && (
+                              <Text fontSize="xs" fontWeight="500" color="#b45309">
+                                after PKR {item.discountAmount} discount
+                              </Text>
+                            )}
+                          </Box>
                         )}
                       </Table.Cell>
                       <Table.Cell textAlign="right">
@@ -791,6 +878,7 @@ export default function OpdPage() {
                             variant="outline"
                             borderColor="#c8dad5"
                             color="#126b68"
+                            disabled={item.status === "RETURNED"}
                             onClick={() => openVisitSlipModal(item)}
                           >
                             <FontAwesomeIcon icon={faPrint} />
@@ -802,10 +890,11 @@ export default function OpdPage() {
                             borderColor="#fecaca"
                             color="#dc2626"
                             _hover={{ bg: "#fef2f2" }}
-                            onClick={() => openDeleteModal(item)}
+                            disabled={item.status === "RETURNED"}
+                            onClick={() => openReturnModal(item)}
                           >
-                            <FontAwesomeIcon icon={faTrash} />
-                            &nbsp; Delete
+                            <FontAwesomeIcon icon={faRotateLeft} />
+                            &nbsp; Return
                           </Button>
                         </HStack>
                       </Table.Cell>
@@ -1074,8 +1163,8 @@ export default function OpdPage() {
         </Flex>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteVisitItem && (
+      {/* Return slip modal */}
+      {returnVisitItem && (
         <Flex
           position="fixed"
           inset="0"
@@ -1096,8 +1185,8 @@ export default function OpdPage() {
           >
             <Flex justify="space-between" align="center" px="24px" py="16px" bg="#dc2626" color="white">
               <HStack gap="2">
-                <FontAwesomeIcon icon={faTrash} />
-                <Heading size="sm">Delete OPD Visit</Heading>
+                <FontAwesomeIcon icon={faRotateLeft} />
+                <Heading size="sm">Return OPD Slip</Heading>
               </HStack>
               <Button
                 variant="ghost"
@@ -1105,34 +1194,34 @@ export default function OpdPage() {
                 _hover={{ bg: "#b91c1c" }}
                 p="2"
                 minW="auto"
-                onClick={closeDeleteModal}
+                onClick={closeReturnModal}
               >
                 <FontAwesomeIcon icon={faXmark} size="lg" />
               </Button>
             </Flex>
             <Box p="24px" maxH="70vh" overflowY="auto">
               <Text fontSize="sm" color="#334155" mb="3">
-                Are you sure you want to delete this OPD token visit?
+                The patient did not see the doctor. The consultation fee is refunded and the slip is marked as returned.
               </Text>
               <Box bg="#fef2f2" border="1px solid #fecaca" borderRadius="8px" p="3" mb="4">
                 <Text fontSize="xs" fontWeight="700" color="#991b1b">
-                  OPD Number: {deleteVisitItem.opdNumber}
+                  OPD Number: {returnVisitItem.opdNumber}
                 </Text>
                 <Text fontSize="xs" color="#991b1b">
-                  Token: #{deleteVisitItem.dailyToken} &nbsp;•&nbsp; Patient: {deleteVisitItem.patient.name} ({deleteVisitItem.patient.mrNumber})
+                  Token: #{returnVisitItem.dailyToken} &nbsp;•&nbsp; Patient: {returnVisitItem.patient.name} ({returnVisitItem.patient.mrNumber})
                 </Text>
                 <Text fontSize="xs" color="#991b1b">
-                  Doctor: {deleteVisitItem.doctor.name}
+                  Doctor: {returnVisitItem.doctor.name}
                 </Text>
               </Box>
 
               <Text fontSize="sm" fontWeight="700" mb="2">
-                Reason for deletion <Box as="span" color="#dc2626">*</Box>
+                Reason for return <Box as="span" color="#dc2626">*</Box>
               </Text>
               <Textarea
-                placeholder="e.g. Patient requested cancellation, duplicate token, wrong doctor selected…"
-                value={deleteReason}
-                onChange={(event) => setDeleteReason(event.target.value)}
+                placeholder="e.g. Doctor did not come, doctor is late, patient cannot wait, patient unwell…"
+                value={returnReason}
+                onChange={(event) => setReturnReason(event.target.value)}
                 mb="4"
               />
 
@@ -1158,23 +1247,25 @@ export default function OpdPage() {
               </VStack>
 
               <Text fontSize="xs" color="#64748b" mt="3">
-                This will cancel the token and delete the associated consultation payment record.
+                {Number(returnVisitItem.consultationFee) > 0
+                  ? `Hand back PKR ${returnVisitItem.consultationFee} to the patient. The token number stays on record as returned.`
+                  : "This slip was free, so no money is handed back. The token number stays on record as returned."}
               </Text>
             </Box>
             <Flex justify="flex-end" gap="3" px="24px" py="14px" bg="#f8fafc" borderTop="1px solid #e2e8f0">
-              <Button variant="outline" borderColor="#cbd5e1" onClick={closeDeleteModal}>
+              <Button variant="outline" borderColor="#cbd5e1" onClick={closeReturnModal}>
                 Cancel
               </Button>
               <Button
                 bg="#dc2626"
                 color="white"
                 _hover={{ bg: "#b91c1c" }}
-                loading={isDeleting}
-                disabled={!deleteReason.trim()}
-                onClick={handleDeleteVisit}
+                loading={isReturning}
+                disabled={!returnReason.trim()}
+                onClick={handleReturnVisit}
               >
-                <FontAwesomeIcon icon={faTrash} />
-                &nbsp; Confirm Delete
+                <FontAwesomeIcon icon={faRotateLeft} />
+                &nbsp; Confirm Return
               </Button>
             </Flex>
           </Box>

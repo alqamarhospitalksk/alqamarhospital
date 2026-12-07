@@ -30,6 +30,13 @@ export async function GET() {
       opdSerial: v.opdSerial,
       createdAt: v.createdAt,
       consultationFee: v.consultationFee.toString(),
+      discountAmount: v.discountAmount.toString(),
+      discountReason: v.discountReason,
+      // The fee before any discount, for the slip: what was charged plus what was waived.
+      listFee: v.consultationFee.add(v.discountAmount).toString(),
+      status: v.status,
+      returnedAt: v.returnedAt,
+      returnReason: v.returnReason,
       paymentMethod: v.payments[0]?.method ?? "CASH",
       freeReason: v.payments[0]?.method === "FREE" ? v.payments[0]?.note ?? null : null,
       visitDate: v.visitDate,
@@ -75,12 +82,21 @@ export async function POST(request: Request) {
   const doctorId = Number(body?.doctorId);
   const paymentMethod = typeof body?.paymentMethod === "string" ? body.paymentMethod : "CASH";
   const freeReason = typeof body?.freeReason === "string" ? body.freeReason.trim() : "";
+  // Part of the fee the desk waives (the doctor asked for it). A discount equal to the whole fee is a free visit.
+  const requestedDiscount = body?.discount === undefined || body?.discount === null || body?.discount === "" ? 0 : Number(body.discount);
+  const discountReasonText = (typeof body?.discountReason === "string" ? body.discountReason.trim() : "") || freeReason;
 
   if (!Number.isInteger(patientId) || !Number.isInteger(doctorId) || !["CASH", "CARD", "BANK_TRANSFER", "ONLINE", "FREE"].includes(paymentMethod)) {
     return NextResponse.json({ error: "Select a valid patient, doctor, and payment method." }, { status: 400 });
   }
-  if (paymentMethod === "FREE" && !freeReason) {
-    return NextResponse.json({ error: "Enter a reason for waiving the consultation fee." }, { status: 400 });
+  if (!Number.isFinite(requestedDiscount) || requestedDiscount < 0) {
+    return NextResponse.json({ error: "Enter a valid discount amount." }, { status: 400 });
+  }
+  if ((paymentMethod === "FREE" || requestedDiscount > 0) && !discountReasonText) {
+    return NextResponse.json({ error: "Enter a reason for the discount or for waiving the consultation fee." }, { status: 400 });
+  }
+  if (discountReasonText.length > 255) {
+    return NextResponse.json({ error: "The discount reason can be at most 255 characters." }, { status: 400 });
   }
 
   const currentDoctor = await db.doctor.findFirst({ where: { id: doctorId, active: true } });
@@ -157,22 +173,28 @@ export async function POST(request: Request) {
       // OPD-DDMMYY-<year count>-<doctor ID, 3 digits>-<doctor's token today, 3 digits>, e.g. OPD-191126-1-007-001.
       const slipDate = `${dateKey.slice(8, 10)}${dateKey.slice(5, 7)}${dateKey.slice(2, 4)}`;
       const opdNumber = `OPD-${slipDate}-${yearSerial}-${String(doctorId).padStart(3, "0")}-${String(dailyToken).padStart(3, "0")}`;
-      const chargedFee = paymentMethod === "FREE" ? 0 : doctor.consultationFee;
+      const listFee = Number(doctor.consultationFee);
+      if (requestedDiscount > listFee) throw new Error(`The discount cannot be more than the consultation fee (PKR ${listFee}).`);
+      // The whole fee waived, however it was asked for, is stored as a FREE visit so the free-visit counts keep working.
+      const discount = paymentMethod === "FREE" ? listFee : Math.round(requestedDiscount * 100) / 100;
+      const storedMethod = discount > 0 && discount >= listFee ? "FREE" : paymentMethod;
+      const discountReason = discount > 0 ? discountReasonText : null;
+      const chargedFee = Math.max(0, Math.round((listFee - discount) * 100) / 100);
 
-      const createdVisit = await transaction.opdVisit.create({ data: { opdNumber, visitDate, dailyToken, opdSerial, patientId, doctorId, consultationFee: chargedFee, createdById: user.id } });
+      const createdVisit = await transaction.opdVisit.create({ data: { opdNumber, visitDate, dailyToken, opdSerial, patientId, doctorId, consultationFee: chargedFee, discountAmount: discount, discountReason, createdById: user.id } });
       await transaction.payment.create({
         data: {
           amount: chargedFee,
-          method: paymentMethod as "CASH",
-          note: paymentMethod === "FREE" ? freeReason : undefined,
+          method: storedMethod as "CASH",
+          note: discountReason ?? undefined,
           opdVisitId: createdVisit.id,
           createdById: user.id,
         },
       });
-      return { ...createdVisit, patient, doctor };
+      return { ...createdVisit, patient, doctor, storedMethod, discount, discountReason, listFee };
     });
 
-    await db.auditLog.create({ data: { action: "CREATE", entity: "OpdVisit", entityId: String(visit.id), userId: user.id, reason: paymentMethod === "FREE" ? freeReason : null, afterJson: JSON.stringify({ opdNumber: visit.opdNumber, dailyToken: visit.dailyToken, opdSerial: visit.opdSerial, patientId, doctorId, paymentMethod }) } });
+    await db.auditLog.create({ data: { action: visit.discount > 0 ? "DISCOUNT" : "CREATE", entity: "OpdVisit", entityId: String(visit.id), userId: user.id, reason: visit.discountReason, afterJson: JSON.stringify({ opdNumber: visit.opdNumber, dailyToken: visit.dailyToken, opdSerial: visit.opdSerial, patientId, doctorId, paymentMethod: visit.storedMethod, listFee: visit.listFee, discount: visit.discount, charged: visit.consultationFee.toString() }) } });
 
     return NextResponse.json(
       {
@@ -182,8 +204,12 @@ export async function POST(request: Request) {
         opdSerial: visit.opdSerial,
         createdAt: visit.createdAt,
         consultationFee: visit.consultationFee.toString(),
-        paymentMethod,
-        freeReason: paymentMethod === "FREE" ? freeReason : null,
+        discountAmount: String(visit.discount),
+        discountReason: visit.discountReason,
+        listFee: String(visit.listFee),
+        status: "ACTIVE",
+        paymentMethod: visit.storedMethod,
+        freeReason: visit.storedMethod === "FREE" ? visit.discountReason : null,
         patient: {
           name: visit.patient.name,
           mrNumber: visit.patient.mrNumber,
@@ -217,82 +243,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to create the OPD visit. Please try again." }, { status: 409 });
   }
 }
-
-export async function DELETE(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["OPERATOR", "MANAGEMENT"]);
-  if (denied) return denied;
-
-  const { searchParams } = new URL(request.url);
-  const id = Number(searchParams.get("id"));
-
-  if (!id || !Number.isInteger(id)) {
-    return NextResponse.json({ error: "Valid OPD visit ID is required." }, { status: 400 });
-  }
-
-  const body = await request.json().catch(() => null);
-  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
-  const returnedMainSlip = Boolean(body?.returnedMainSlip);
-  const returnedDoctorReceipt = Boolean(body?.returnedDoctorReceipt);
-  const returnedPatientReceipt = Boolean(body?.returnedPatientReceipt);
-
-  if (!reason) {
-    return NextResponse.json({ error: "A reason is required to delete an OPD visit." }, { status: 400 });
-  }
-
-  try {
-    const existing = await db.opdVisit.findUnique({
-      where: { id },
-      include: {
-        receipts: { select: { id: true, receiptNumber: true } },
-      },
-    });
-
-    if (!existing) {
-      return NextResponse.json({ error: "OPD visit not found." }, { status: 404 });
-    }
-
-    if (existing.receipts.length > 0) {
-      return NextResponse.json(
-        { error: "Cannot delete this OPD visit because diagnostic receipts have already been issued under it." },
-        { status: 400 }
-      );
-    }
-
-    await db.$transaction(async (tx) => {
-      await tx.payment.deleteMany({ where: { opdVisitId: id } });
-      await tx.opdVisit.delete({ where: { id } });
-      await tx.auditLog.create({
-        data: {
-          action: "CANCEL",
-          entity: "OpdVisit",
-          entityId: String(id),
-          userId: user.id,
-          reason,
-          beforeJson: JSON.stringify({
-            opdNumber: existing.opdNumber,
-            dailyToken: existing.dailyToken,
-            consultationFee: existing.consultationFee.toString(),
-            patientId: existing.patientId,
-            doctorId: existing.doctorId,
-            slipsReturned: {
-              mainDoctorSlip: returnedMainSlip,
-              doctorReceipt: returnedDoctorReceipt,
-              patientReceipt: returnedPatientReceipt,
-            },
-          }),
-        },
-      });
-    });
-
-    return NextResponse.json({ success: true, message: "OPD visit deleted successfully." });
-  } catch (error) {
-    console.error("Unable to delete OPD visit", error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unable to delete OPD visit." },
-      { status: 500 }
-    );
-  }
-}
-

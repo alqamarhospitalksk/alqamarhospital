@@ -53,7 +53,7 @@ type ActivityRow = { kind: "OPD" | "TEST" | "EMERGENCY" | "ADMISSION" | "OT"; at
 type DeskData = {
   generatedAt: string;
   user: { name: string };
-  opd: { visits: number; uniquePatients: number; freeVisits: number; newPatientVisits: number; newPatients: number };
+  opd: { visits: number; uniquePatients: number; freeVisits: number; newPatientVisits: number; newPatients: number; returned: number; returnedAmount: number; discounted: number; discountedAmount: number };
   doctors: DoctorRow[];
   hourly: { hour: number; opd: number; tests: number; emergency: number }[];
   tests: TestRow[];
@@ -356,6 +356,16 @@ export default function OperatorDashboard() {
             {data && data.opd.freeVisits > 0 && (
               <Text fontSize="xs" color={ink.muted} mt="3">
                 {data.opd.freeVisits} OPD visit{data.opd.freeVisits === 1 ? " was" : "s were"} free of charge.
+              </Text>
+            )}
+            {data && data.opd.discounted > 0 && (
+              <Text fontSize="xs" color={ink.muted} mt="1">
+                {data.opd.discounted} OPD slip{data.opd.discounted === 1 ? "" : "s"} discounted by PKR {formatNumber(data.opd.discountedAmount)} in total.
+              </Text>
+            )}
+            {data && data.opd.returned > 0 && (
+              <Text fontSize="xs" color={ink.muted} mt="1">
+                {data.opd.returned} OPD slip{data.opd.returned === 1 ? "" : "s"} returned today, PKR {formatNumber(data.opd.returnedAmount)} handed back.
               </Text>
             )}
           </Panel>

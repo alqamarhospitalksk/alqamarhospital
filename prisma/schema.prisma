@@ -70,7 +70,8 @@ model User {
   updatedAt                DateTime                  @updatedAt @map("updated_at")
   auditLogs                AuditLog[]
   patients                 Patient[]
-  opdVisits                OpdVisit[]
+  opdVisits                OpdVisit[]              @relation("OpdVisitCreatedBy")
+  returnedOpdVisits        OpdVisit[]              @relation("OpdVisitReturnedBy")
   payments                 Payment[]
   receipts                 DiagnosticReceipt[]
   sessions                 Session[]
@@ -174,12 +175,23 @@ model OpdVisit {
   opdSerial       Int?                @map("opd_serial")
   patientId       Int                 @map("patient_id")
   doctorId        Int                 @map("doctor_id")
+  // What the patient was charged, after any discount. Doctor shares and dashboards read this.
   consultationFee Decimal             @map("consultation_fee") @db.Decimal(12, 2)
+  // Part of the doctor's list fee that the desk waived (the doctor said so). 0 = no discount.
+  discountAmount  Decimal             @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  discountReason  String?             @map("discount_reason") @db.VarChar(255)
+  // ACTIVE | RETURNED. A returned slip keeps its row and token number, but its money is refunded and
+  // it no longer counts for the doctor, the dashboards or new test billing.
+  status          String              @default("ACTIVE") @db.VarChar(12)
+  returnedAt      DateTime?           @map("returned_at")
+  returnReason    String?             @map("return_reason") @db.VarChar(500)
+  returnedById    Int?                @map("returned_by_id")
   createdById     Int                 @map("created_by_id")
   createdAt       DateTime            @default(now()) @map("created_at")
   patient         Patient             @relation(fields: [patientId], references: [id])
   doctor          Doctor              @relation(fields: [doctorId], references: [id])
-  createdBy       User                @relation(fields: [createdById], references: [id])
+  createdBy       User                @relation("OpdVisitCreatedBy", fields: [createdById], references: [id])
+  returnedBy      User?               @relation("OpdVisitReturnedBy", fields: [returnedById], references: [id])
   payments        Payment[]
   receipts        DiagnosticReceipt[]
 

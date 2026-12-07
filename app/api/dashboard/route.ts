@@ -51,13 +51,18 @@ export async function GET(request: Request) {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
-  const [doctorBalances, storeRefunds, doctorShares, payments, allExpenses, patientsSeen, patientCount, doctorCount, labTestCount, otCaseCount, revenueHistory, admittedNow] = await Promise.all([
+  const [doctorBalances, storeRefunds, doctorShares, payments, allExpenses, patientsSeen, opdReturned, opdDiscounted, patientCount, doctorCount, labTestCount, otCaseCount, revenueHistory, admittedNow] = await Promise.all([
     doctorBalancesLifetime(),
     storeRefundsForPeriod(start, end),
     doctorShareForPeriod(start, end),
     db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID" }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
     db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
-    db.opdVisit.findMany({ where: { visitDate: { gte: dateColStart, lt: dateColEnd } }, select: { patientId: true } }),
+    // Returned slips were refunded, so they are not patients seen (their payment is REFUNDED, so they are also out of collected).
+    db.opdVisit.findMany({ where: { status: "ACTIVE", visitDate: { gte: dateColStart, lt: dateColEnd } }, select: { patientId: true } }),
+    // Slips taken back in the period (by the day they were returned), so management sees how much was handed back.
+    db.opdVisit.findMany({ where: { status: "RETURNED", returnedAt: { gte: start, lt: end } }, select: { consultationFee: true } }),
+    // Discounts the desk gave in the period (the whole fee waived counts too).
+    db.opdVisit.findMany({ where: { status: "ACTIVE", discountAmount: { gt: 0 }, visitDate: { gte: dateColStart, lt: dateColEnd } }, select: { discountAmount: true } }),
     db.patient.count(),
     db.doctor.count({ where: { active: true } }),
     // Lifetime totals (not date-range scoped), like patientCount/doctorCount above.
@@ -168,6 +173,8 @@ export async function GET(request: Request) {
     supplierRefunds,
     netRevenue: hospitalShare - totalExpenses,
     patientsSeen: uniquePatients,
+    opdReturns: { count: opdReturned.length, amount: opdReturned.reduce((sum, visit) => sum + serializeAmount(visit.consultationFee), 0) },
+    opdDiscounts: { count: opdDiscounted.length, amount: opdDiscounted.reduce((sum, visit) => sum + serializeAmount(visit.discountAmount), 0) },
     patientCount,
     doctorCount,
     labTestCount,

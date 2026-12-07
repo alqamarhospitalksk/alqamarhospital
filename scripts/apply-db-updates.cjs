@@ -64,6 +64,15 @@ const admissionTables = ["admissions", "admission_days", "admission_charges", "a
 const opdVisitOptional = async (conn) =>
   (await conn.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'diagnostic_receipts' AND column_name = 'opd_visit_id' AND is_nullable = 'YES'")).length > 0;
 
+const opdReturnColumns = [
+  ["discount_amount", "DECIMAL(12, 2) NOT NULL DEFAULT 0"],
+  ["discount_reason", "VARCHAR(255) NULL"],
+  ["status", "VARCHAR(12) NOT NULL DEFAULT 'ACTIVE'"],
+  ["returned_at", "DATETIME(3) NULL"],
+  ["return_reason", "VARCHAR(500) NULL"],
+  ["returned_by_id", "INTEGER NULL"],
+];
+
 // Same statements as prisma/migrations/20261003120000_lab_result_templates/migration.sql.
 const updates = [
   {
@@ -281,6 +290,24 @@ const updates = [
       if (!(await columnExists(conn, "diagnostic_receipts", "walk_in_name"))) {
         await conn.query("ALTER TABLE `diagnostic_receipts` ADD COLUMN `walk_in_name` VARCHAR(150) NULL");
       }
+    },
+  },
+  // Same statements as prisma/migrations/20261207120000_opd_discount_return/migration.sql.
+  // OPD slips can carry a discount and can be returned (refunded). Existing visits stay ACTIVE with no discount.
+  {
+    name: "OPD discount and return",
+    needed: async (conn) => {
+      for (const [column] of opdReturnColumns) if (!(await columnExists(conn, "opd_visits", column))) return true;
+      return false;
+    },
+    run: async (conn) => {
+      const columns = opdReturnColumns;
+      for (const [column, definition] of columns) {
+        if (!(await columnExists(conn, "opd_visits", column))) await conn.query(`ALTER TABLE \`opd_visits\` ADD COLUMN \`${column}\` ${definition}`);
+      }
+      await addLinks(conn, [
+        ["opd_visits", "opd_visits_returned_by_id_fkey", "FOREIGN KEY (`returned_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
+      ]);
     },
   },
 ];

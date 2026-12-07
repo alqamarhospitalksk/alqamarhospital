@@ -20,7 +20,7 @@ import {
   Textarea,
 } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faCoins, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faCoins, faPen, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 
@@ -33,7 +33,13 @@ type ExpenseTransaction = {
   note: string | null;
   doctor: string | null;
   employee: string | null;
+  // Corrections made after the expense was recorded, newest first (from the audit log).
+  edits?: { at: string; by: string; reason: string | null; before: { amount?: number } | null; after: { amount?: number } | null }[];
 };
+
+// Same list as lib/expense-edit.ts: the rows typed in by hand. The rest come from inventory, supplier
+// payments or stock pages and are changed there, so their balances stay right.
+const editableCategories = ["GENERAL", "LABORATORY", "ECO", "ECG", "X-RAY", "ULTRASOUND", "OT"];
 
 const expenseCategories = ["GENERAL", "INVENTORY", "MEDICAL_STORE_WASTAGE", "SUPPLIER_REFUND", "SUPPLIER_PAYMENT", "LABORATORY", "ECO", "ECG", "X-RAY", "ULTRASOUND", "OT"];
 const emptyExpense = {
@@ -49,6 +55,9 @@ export default function ExpensesPage() {
   const [expenseForm, setExpenseForm] = useState(emptyExpense);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState<ExpenseTransaction | null>(null);
+  const [editForm, setEditForm] = useState({ category: "GENERAL", amount: "", method: "CASH", expenseDate: "", note: "", reason: "" });
+  const [editSaving, setEditSaving] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [ledgerFrom, setLedgerFrom] = useState(() => localDateString(90));
@@ -103,6 +112,50 @@ export default function ExpensesPage() {
       setSaving(false);
     }
   }
+
+  function openEditModal(expense: ExpenseTransaction) {
+    setEditing(expense);
+    setEditForm({
+      category: expense.category,
+      amount: expense.amount,
+      method: expense.method,
+      expenseDate: expense.expenseDate.slice(0, 10),
+      note: expense.note ?? "",
+      reason: "",
+    });
+  }
+
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+    if (!editForm.reason.trim()) {
+      toast.error("Enter a reason for the change.");
+      return;
+    }
+    setEditSaving(true);
+    try {
+      const response = await fetch(`/api/finance/expenses/${editing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...editForm, amount: Number(editForm.amount) }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to change the expense.");
+        return;
+      }
+      toast.success("Expense updated.");
+      setEditing(null);
+      await load();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  // What the editor sees: the money that was handed over is the old amount, what is left is the difference.
+  const editDifference = editing ? Number(editing.amount) - Number(editForm.amount || 0) : 0;
 
   const pageCount = Math.max(1, Math.ceil(transactions.length / pageSize));
   const visibleTransactions = transactions.slice((page - 1) * pageSize, page * pageSize);
@@ -172,12 +225,13 @@ export default function ExpensesPage() {
                   <Table.ColumnHeader>Amount</Table.ColumnHeader>
                   <Table.ColumnHeader>Date</Table.ColumnHeader>
                   <Table.ColumnHeader>Payment Method</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Action</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {transactions.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={5}>
+                    <Table.Cell colSpan={6}>
                       <Text py="8" textAlign="center" color="#77908b">
                         No expenses recorded yet.
                       </Text>
@@ -196,12 +250,34 @@ export default function ExpensesPage() {
                       </Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">
                         PKR {expense.amount}
+                        {expense.edits && expense.edits.length > 0 && (
+                          <Text
+                            fontSize="xs"
+                            fontWeight="500"
+                            color="#b45309"
+                            title={expense.edits.map((edit) => `${formatDate(edit.at)} · ${edit.by}: ${edit.reason ?? ""} (PKR ${edit.before?.amount ?? "?"} → PKR ${edit.after?.amount ?? "?"})`).join("\n")}
+                          >
+                            Edited · was PKR {expense.edits[expense.edits.length - 1].before?.amount ?? "?"}
+                          </Text>
+                        )}
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{formatDate(expense.expenseDate)}</Table.Cell>
                       <Table.Cell>
                         <Badge colorPalette="orange" borderRadius="full">
                           {expense.method.replaceAll("_", " ")}
                         </Badge>
+                      </Table.Cell>
+                      <Table.Cell textAlign="right">
+                        {editableCategories.includes(expense.category) ? (
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openEditModal(expense)}>
+                            <FontAwesomeIcon icon={faPen} />
+                            &nbsp; Modify
+                          </Button>
+                        ) : (
+                          <Text fontSize="xs" color="#77908b" title="This expense was created by the inventory, supplier or stock pages. Change it there.">
+                            Change on its own page
+                          </Text>
+                        )}
                       </Table.Cell>
                     </Table.Row>
                   ))
@@ -351,6 +427,92 @@ export default function ExpensesPage() {
                 </Button>
                 <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   Record Expense
+                </Button>
+              </Flex>
+            </form>
+          </Box>
+        </Flex>
+      )}
+      {/* Modify Expense Modal */}
+      {editing && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="580px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="28px" py="20px" bg="#123d3b" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faPen} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">Modify Expense</Heading>
+                  <Text fontSize="xs" color="#a8c5bd">
+                    Recorded as PKR {editing.amount} on {formatDate(editing.expenseDate)}. The change is kept in the audit log.
+                  </Text>
+                </Box>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setEditing(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+
+            <form onSubmit={submitEdit}>
+              <Box p="28px" maxH="75vh" overflowY="auto">
+                <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)" }} gap="4">
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Category</Field.Label>
+                    <NativeSelect.Root>
+                      <NativeSelect.Field value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value })}>
+                        {editableCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat.replaceAll("_", " ")}
+                          </option>
+                        ))}
+                      </NativeSelect.Field>
+                    </NativeSelect.Root>
+                  </Field.Root>
+
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Amount actually spent (PKR)</Field.Label>
+                    <Input type="number" min="0" step="0.01" value={editForm.amount} onChange={(event) => setEditForm({ ...editForm, amount: event.target.value })} />
+                    <Field.HelperText>
+                      {editForm.amount === "" ? "Enter 0 if nothing was spent and the money came back." : editDifference > 0 ? `PKR ${editDifference} less than recorded (money came back).` : editDifference < 0 ? `PKR ${-editDifference} more than recorded.` : "Same as recorded."}
+                    </Field.HelperText>
+                  </Field.Root>
+
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Date</Field.Label>
+                    <DateInput value={editForm.expenseDate} onChange={(event) => setEditForm({ ...editForm, expenseDate: event.target.value })} />
+                  </Field.Root>
+
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Payment Method</Field.Label>
+                    <NativeSelect.Root>
+                      <NativeSelect.Field value={editForm.method} onChange={(event) => setEditForm({ ...editForm, method: event.target.value })}>
+                        <option value="CASH">Cash</option>
+                        <option value="CARD">Card</option>
+                        <option value="BANK_TRANSFER">Bank transfer</option>
+                        <option value="ONLINE">Online</option>
+                      </NativeSelect.Field>
+                    </NativeSelect.Root>
+                  </Field.Root>
+
+                  <Field.Root gridColumn={{ md: "span 2" }}>
+                    <Field.Label fontWeight="700">Note / Reference</Field.Label>
+                    <Textarea value={editForm.note} onChange={(event) => setEditForm({ ...editForm, note: event.target.value })} />
+                  </Field.Root>
+
+                  <Field.Root required gridColumn={{ md: "span 2" }}>
+                    <Field.Label fontWeight="700">Reason for the change</Field.Label>
+                    <Textarea placeholder="e.g. Gave PKR 1000, spent 800 and PKR 200 came back" value={editForm.reason} onChange={(event) => setEditForm({ ...editForm, reason: event.target.value })} />
+                  </Field.Root>
+                </Grid>
+              </Box>
+
+              <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setEditing(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={editSaving} disabled={!editForm.reason.trim() || editForm.amount === ""} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                  Save Changes
                 </Button>
               </Flex>
             </form>

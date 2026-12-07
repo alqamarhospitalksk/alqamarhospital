@@ -79,6 +79,12 @@ CREATE TABLE `opd_visits` (
     `patient_id` INTEGER NOT NULL,
     `doctor_id` INTEGER NOT NULL,
     `consultation_fee` DECIMAL(12, 2) NOT NULL,
+    `discount_amount` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    `discount_reason` VARCHAR(255) NULL,
+    `status` VARCHAR(12) NOT NULL DEFAULT 'ACTIVE',
+    `returned_at` DATETIME(3) NULL,
+    `return_reason` VARCHAR(500) NULL,
+    `returned_by_id` INTEGER NULL,
     `created_by_id` INTEGER NOT NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
@@ -747,6 +753,9 @@ ALTER TABLE `opd_visits` ADD CONSTRAINT `opd_visits_doctor_id_fkey` FOREIGN KEY 
 
 -- AddForeignKey
 ALTER TABLE `opd_visits` ADD CONSTRAINT `opd_visits_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `opd_visits` ADD CONSTRAINT `opd_visits_returned_by_id_fkey` FOREIGN KEY (`returned_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE `emergency_visits` ADD CONSTRAINT `emergency_visits_patient_id_fkey` FOREIGN KEY (`patient_id`) REFERENCES `patients`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;

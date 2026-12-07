@@ -13,6 +13,8 @@ const FEATURES = [
   "opd-slip-2026-11-19",
   "favicon-icon",
   "walk-in-name-only",
+  "opd-discount-return",
+  "expense-edit",
 ];
 
 // Used by uptime monitors / the hosting panel: 200 when the app and its database are reachable.
