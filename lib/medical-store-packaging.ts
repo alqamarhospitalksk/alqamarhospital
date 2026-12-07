@@ -1,3 +1,7 @@
+// The base (smallest) unit a medicine is sold in. Shared by the catalog page and the medicines API so the
+// dropdown and the server's check never disagree. TABLET lets loose tablets be sold one by one.
+export const MEDICINE_BASE_UNITS = ["TABLET", "STRIP", "BOTTLE", "BOX", "PIECE", "VIAL"];
+
 export type PackagingLevelInput = { name: string; unitsInLevel: number };
 export type PackagingLevelWithFactor = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
 

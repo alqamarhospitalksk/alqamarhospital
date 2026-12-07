@@ -3,22 +3,35 @@ import { DateInput } from "../../date-input";
 
 import { useEffect, useState } from "react";
 import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, Table, Text } from "@chakra-ui/react";
-import { faArrowTrendDown, faArrowTrendUp, faCashRegister } from "@fortawesome/free-solid-svg-icons";
+import { faArrowTrendDown, faArrowTrendUp, faCashRegister, faTruck } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { StatCard } from "../../stat-card";
 
 type Summary = {
   cashSales: number;
   cashRefunds: number;
+  supplierCashPaid: number;
+  supplierOtherPaid: number;
   expectedCash: number;
   otherMethods: { method: string; amount: number }[];
   salesCount: number;
   refundsCount: number;
+  supplierPayments: SupplierPaymentRow[];
+};
+type SupplierPaymentRow = {
+  id: number;
+  supplierName: string;
+  amount: number;
+  method: string;
+  note: string | null;
+  createdBy: string;
+  createdAt: string;
 };
 type Closing = {
   closingDate: string;
   cashSales: number;
   cashRefunds: number;
+  supplierCashPaid: number;
   expectedCash: number;
   countedCash: number;
   difference: number;
@@ -110,9 +123,10 @@ export default function DayClosingPage() {
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(3, 1fr)" }} gap="4" mb="4">
+        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="4">
           <StatCard label="Cash sales" value={loading || !summary ? "…" : money(summary.cashSales)} icon={faArrowTrendUp} color="#22633e" />
           <StatCard label="Cash refunds" value={loading || !summary ? "…" : money(summary.cashRefunds)} icon={faArrowTrendDown} color="#a34258" />
+          <StatCard label="Paid to suppliers (cash)" value={loading || !summary ? "…" : money(summary.supplierCashPaid)} icon={faTruck} color="#9a5b13" />
           <StatCard label="Cash that should be in the drawer" value={loading || !summary ? "…" : money(summary.expectedCash)} icon={faCashRegister} color="#123d3b" />
         </Grid>
         {summary && summary.otherMethods.length > 0 && (
@@ -120,6 +134,57 @@ export default function DayClosingPage() {
             Not in the drawer: {summary.otherMethods.map((m) => `${m.method.replaceAll("_", " ").toLowerCase()} ${money(m.amount)}`).join(" · ")}
           </Text>
         )}
+        {summary && (
+          <Text fontSize="xs" color="#607d76" mb="4">
+            Should be in the drawer = cash sales − cash refunds − suppliers paid in cash.
+            {summary.expectedCash < 0 && ` More cash went out than came in, so ${money(-summary.expectedCash)} must have been added to the drawer from elsewhere (e.g. opening cash); mention it in the note.`}
+          </Text>
+        )}
+
+        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
+          <HStack p="5" borderBottom="1px solid #edf2f0" justify="space-between" flexWrap="wrap" gap="2">
+            <Heading size="sm">Supplier Payments This Day</Heading>
+            {summary && summary.supplierPayments.length > 0 && (
+              <Text fontSize="xs" color="#607d76">
+                Cash {money(summary.supplierCashPaid)}{summary.supplierOtherPaid > 0 ? ` · Card / bank / online ${money(summary.supplierOtherPaid)} (not from the drawer)` : ""}
+              </Text>
+            )}
+          </HStack>
+          <Box overflowX="auto">
+            <Table.Root size="sm">
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeader>Supplier</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Amount</Table.ColumnHeader>
+                  <Table.ColumnHeader>Method</Table.ColumnHeader>
+                  <Table.ColumnHeader>Note</Table.ColumnHeader>
+                  <Table.ColumnHeader>By</Table.ColumnHeader>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {!summary || summary.supplierPayments.length === 0 ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={5}><Text py="6" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No supplier was paid on this day."}</Text></Table.Cell>
+                  </Table.Row>
+                ) : (
+                  summary.supplierPayments.map((p) => (
+                    <Table.Row key={p.id}>
+                      <Table.Cell fontSize="sm" fontWeight="700">{p.supplierName}</Table.Cell>
+                      <Table.Cell textAlign="right" fontSize="sm">{money(p.amount)}</Table.Cell>
+                      <Table.Cell>
+                        <Badge colorPalette={p.method === "CASH" ? "orange" : "gray"} borderRadius="full">
+                          {p.method === "CASH" ? "Cash · from drawer" : p.method.replaceAll("_", " ").toLowerCase()}
+                        </Badge>
+                      </Table.Cell>
+                      <Table.Cell fontSize="xs" color="#556e68">{p.note ?? "—"}</Table.Cell>
+                      <Table.Cell fontSize="xs">{p.createdBy}</Table.Cell>
+                    </Table.Row>
+                  ))
+                )}
+              </Table.Body>
+            </Table.Root>
+          </Box>
+        </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p={{ base: "20px", md: "28px" }} mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <HStack justify="space-between" mb="4" flexWrap="wrap" gap="2">
@@ -157,6 +222,7 @@ export default function DayClosingPage() {
               <Table.Header>
                 <Table.Row>
                   <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Suppliers (cash)</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Should be</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Counted</Table.ColumnHeader>
                   <Table.ColumnHeader>Result</Table.ColumnHeader>
@@ -167,7 +233,7 @@ export default function DayClosingPage() {
               <Table.Body>
                 {recent.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">No days closed yet.</Text></Table.Cell>
+                    <Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">No days closed yet.</Text></Table.Cell>
                   </Table.Row>
                 ) : (
                   recent.map((c) => {
@@ -175,6 +241,7 @@ export default function DayClosingPage() {
                     return (
                       <Table.Row key={c.closingDate}>
                         <Table.Cell fontSize="sm" fontWeight="700">{new Date(c.closingDate).toLocaleDateString("en-GB", { timeZone: "UTC" })}</Table.Cell>
+                        <Table.Cell textAlign="right" fontSize="sm">{money(c.supplierCashPaid)}</Table.Cell>
                         <Table.Cell textAlign="right" fontSize="sm">{money(c.expectedCash)}</Table.Cell>
                         <Table.Cell textAlign="right" fontSize="sm">{money(c.countedCash)}</Table.Cell>
                         <Table.Cell><Badge colorPalette={label.color} borderRadius="full">{label.text}</Badge></Table.Cell>

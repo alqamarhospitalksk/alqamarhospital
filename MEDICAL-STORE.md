@@ -57,6 +57,10 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - Add a supplier (Name, Contact Person, Phone, Address) and view the list.
 - Add-only — there's currently no edit/delete for suppliers.
 
+### Day Closing — `/medical-store/day-closing`
+- For one day: cash sales, cash refunds, **suppliers paid in cash**, and the cash that should be in the drawer (sales − refunds − suppliers paid in cash). The staff count the drawer and save; the difference (matches / over / short) is kept with the closing.
+- **Supplier payments** recorded on the Supplier Payments page with that payment date are listed. CASH ones are taken from the store drawer; card, bank and online payments are listed but do not change the drawer figure.
+
 ### Purchase Returns — `/medical-store/returns/purchase`
 - Pick a supplier, see every batch with remaining stock from that supplier's purchases, enter a return quantity per batch and a reason.
 - Decrements the batch and credits the return at that batch's original purchase cost.

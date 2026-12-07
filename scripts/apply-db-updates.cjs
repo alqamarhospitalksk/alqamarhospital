@@ -310,6 +310,15 @@ const updates = [
       ]);
     },
   },
+  // Same statement as prisma/migrations/20261207150000_day_closing_supplier_payments/migration.sql.
+  // The store's day closing takes cash paid to suppliers out of the drawer. Existing closings get 0.
+  {
+    name: "day closing supplier payments",
+    needed: async (conn) => !(await columnExists(conn, "medicine_day_closings", "supplier_cash_paid")),
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `medicine_day_closings` ADD COLUMN `supplier_cash_paid` DECIMAL(12, 2) NOT NULL DEFAULT 0");
+    },
+  },
 ];
 
 async function connect(ssl) {

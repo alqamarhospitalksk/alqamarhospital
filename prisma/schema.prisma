@@ -735,6 +735,8 @@ model MedicineDayClosing {
   closingDate  DateTime @unique @map("closing_date") @db.Date
   cashSales    Decimal  @map("cash_sales") @db.Decimal(12, 2)
   cashRefunds  Decimal  @map("cash_refunds") @db.Decimal(12, 2)
+  // Suppliers paid in cash that day: that money leaves the store drawer.
+  supplierCashPaid Decimal @default(0) @map("supplier_cash_paid") @db.Decimal(12, 2)
   expectedCash Decimal  @map("expected_cash") @db.Decimal(12, 2)
   countedCash  Decimal  @map("counted_cash") @db.Decimal(12, 2)
   difference   Decimal  @db.Decimal(12, 2)

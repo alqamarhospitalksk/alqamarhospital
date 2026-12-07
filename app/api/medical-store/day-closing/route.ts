@@ -18,26 +18,46 @@ function parseDay(value: string | null) {
 // Money that went through the store counter on one local calendar day.
 async function daySummary(dayStart: Date) {
   const dayEnd = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1);
-  const [payments, saleReturns] = await Promise.all([
+  const [payments, saleReturns, supplierPayments] = await Promise.all([
     db.payment.findMany({
       where: { medicineSaleId: { not: null }, status: "PAID", createdAt: { gte: dayStart, lt: dayEnd } },
       select: { amount: true, method: true },
     }),
     // In-patient credit returns (refundMode CREDIT) only lower what the patient owes; no cash leaves the drawer.
     db.medicineSaleReturn.findMany({ where: { createdAt: { gte: dayStart, lt: dayEnd }, refundMode: "CASH" }, select: { totalRefund: true } }),
+    // Suppliers paid on this day (by the payment date entered, which is a @db.Date column).
+    db.supplierPayment.findMany({
+      where: { paidOn: toDateColumnBoundary(dayStart) },
+      orderBy: { id: "asc" },
+      include: { supplier: { select: { name: true } }, createdBy: { select: { username: true } } },
+    }),
   ]);
   const byMethod: Record<string, number> = {};
   for (const p of payments) byMethod[p.method] = (byMethod[p.method] ?? 0) + Number(p.amount);
   const cashSales = byMethod.CASH ?? 0;
   // Sale refunds are handed back from the counter drawer in cash.
   const cashRefunds = saleReturns.reduce((sum, r) => sum + Number(r.totalRefund), 0);
+  // Suppliers paid in cash are paid out of the store drawer; card/bank/online payments don't touch it.
+  const supplierCashPaid = supplierPayments.filter((p) => p.method === "CASH").reduce((sum, p) => sum + Number(p.amount), 0);
+  const supplierOtherPaid = supplierPayments.filter((p) => p.method !== "CASH").reduce((sum, p) => sum + Number(p.amount), 0);
   return {
     cashSales,
     cashRefunds,
-    expectedCash: cashSales - cashRefunds,
+    supplierCashPaid,
+    supplierOtherPaid,
+    expectedCash: cashSales - cashRefunds - supplierCashPaid,
     otherMethods: Object.entries(byMethod).filter(([method]) => method !== "CASH").map(([method, amount]) => ({ method, amount })),
     salesCount: payments.length,
     refundsCount: saleReturns.length,
+    supplierPayments: supplierPayments.map((p) => ({
+      id: p.id,
+      supplierName: p.supplier.name,
+      amount: Number(p.amount),
+      method: p.method,
+      note: p.note,
+      createdBy: p.createdBy.username,
+      createdAt: p.createdAt,
+    })),
   };
 }
 
@@ -59,6 +79,7 @@ export async function GET(request: Request) {
     closingDate: c.closingDate,
     cashSales: Number(c.cashSales),
     cashRefunds: Number(c.cashRefunds),
+    supplierCashPaid: Number(c.supplierCashPaid),
     expectedCash: Number(c.expectedCash),
     countedCash: Number(c.countedCash),
     difference: Number(c.difference),
@@ -87,9 +108,9 @@ export async function POST(request: Request) {
   const summary = await daySummary(day);
   const difference = countedCash - summary.expectedCash;
   const closingDate = toDateColumnBoundary(day);
-  const data = { cashSales: summary.cashSales, cashRefunds: summary.cashRefunds, expectedCash: summary.expectedCash, countedCash, difference, note, closedById: user.id };
+  const data = { cashSales: summary.cashSales, cashRefunds: summary.cashRefunds, supplierCashPaid: summary.supplierCashPaid, expectedCash: summary.expectedCash, countedCash, difference, note, closedById: user.id };
 
   const closing = await db.medicineDayClosing.upsert({ where: { closingDate }, create: { closingDate, ...data }, update: data });
-  await db.auditLog.create({ data: { action: "CREATE", entity: "MedicineDayClosing", entityId: String(closing.id), userId: user.id, reason: note, afterJson: JSON.stringify({ expectedCash: summary.expectedCash, countedCash, difference }) } });
+  await db.auditLog.create({ data: { action: "CREATE", entity: "MedicineDayClosing", entityId: String(closing.id), userId: user.id, reason: note, afterJson: JSON.stringify({ expectedCash: summary.expectedCash, supplierCashPaid: summary.supplierCashPaid, countedCash, difference }) } });
   return NextResponse.json({ ok: true, expectedCash: summary.expectedCash, countedCash, difference });
 }

@@ -536,6 +536,7 @@ CREATE TABLE `medicine_day_closings` (
     `closing_date` DATE NOT NULL,
     `cash_sales` DECIMAL(12, 2) NOT NULL,
     `cash_refunds` DECIMAL(12, 2) NOT NULL,
+    `supplier_cash_paid` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `expected_cash` DECIMAL(12, 2) NOT NULL,
     `counted_cash` DECIMAL(12, 2) NOT NULL,
     `difference` DECIMAL(12, 2) NOT NULL,

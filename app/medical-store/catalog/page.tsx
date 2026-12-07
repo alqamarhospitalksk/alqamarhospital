@@ -5,9 +5,10 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPen, faPlus, faPrescriptionBottleMedical, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { MEDICINE_BASE_UNITS } from "../../../lib/medical-store-packaging";
 
 const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
-const units = ["STRIP", "BOTTLE", "BOX", "PIECE", "VIAL"];
+const units = MEDICINE_BASE_UNITS;
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
 

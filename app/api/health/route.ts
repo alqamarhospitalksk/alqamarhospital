@@ -18,6 +18,7 @@ const FEATURES = [
   "slip-time",
   "build-check-on-start",
   "no-page-cache",
+  "day-closing-suppliers",
 ];
 
 // Used by uptime monitors / the hosting panel: 200 when the app and its database are reachable.

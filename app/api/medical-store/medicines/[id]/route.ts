@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { db } from "../../../../../lib/db";
-import { packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../../lib/medical-store-packaging";
+import { MEDICINE_BASE_UNITS, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../../lib/medical-store-packaging";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
-const units = ["STRIP", "BOTTLE", "BOX", "PIECE", "VIAL"];
+const units = MEDICINE_BASE_UNITS;
 
 function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
