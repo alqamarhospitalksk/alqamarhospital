@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
-import { MEDICINE_BASE_UNITS, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
+import { MEDICINE_BASE_UNITS, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
@@ -93,6 +93,9 @@ export async function POST(request: Request) {
     packagingLevels === null
   ) {
     return NextResponse.json({ error: "Enter a valid medicine name, category, unit, price, reorder level, and packaging levels." }, { status: 400 });
+  }
+  if (!baseUnitAllowed(category, unit)) {
+    return NextResponse.json({ error: `${unit} is not a base unit for ${category}. Choose one of the units offered for this category.` }, { status: 400 });
   }
   const namingProblem = packagingNameProblem(packagingLevels, unit);
   if (namingProblem) return NextResponse.json({ error: namingProblem }, { status: 400 });

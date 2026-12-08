@@ -1,6 +1,25 @@
 // The base (smallest) unit a medicine is sold in. Shared by the catalog page and the medicines API so the
 // dropdown and the server's check never disagree. TABLET lets loose tablets be sold one by one.
-export const MEDICINE_BASE_UNITS = ["TABLET", "STRIP", "BOTTLE", "BOX", "PIECE", "VIAL"];
+export const MEDICINE_BASE_UNITS = ["TABLET", "CAPSULE", "STRIP", "BOTTLE", "VIAL", "AMPOULE", "TUBE", "BOX", "PIECE"];
+
+// Which base units make sense for each category; the first one is the default. Stops mistakes such as a
+// syrup counted in tablets. OTHER (drips, sachets, bandages...) may use any unit.
+export const CATEGORY_BASE_UNITS: Record<string, string[]> = {
+  TABLET: ["TABLET", "STRIP"],
+  CAPSULE: ["CAPSULE", "STRIP"],
+  SYRUP: ["BOTTLE"],
+  INJECTION: ["VIAL", "AMPOULE", "PIECE"],
+  OINTMENT: ["TUBE", "PIECE"],
+  OTHER: ["PIECE", ...MEDICINE_BASE_UNITS.filter((unit) => unit !== "PIECE")],
+};
+
+export function baseUnitsFor(category: string): string[] {
+  return CATEGORY_BASE_UNITS[category] ?? MEDICINE_BASE_UNITS;
+}
+
+export function baseUnitAllowed(category: string, unit: string): boolean {
+  return baseUnitsFor(category).includes(unit);
+}
 
 export type PackagingLevelInput = { name: string; unitsInLevel: number };
 export type PackagingLevelWithFactor = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };

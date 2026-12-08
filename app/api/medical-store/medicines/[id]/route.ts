@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { db } from "../../../../../lib/db";
-import { MEDICINE_BASE_UNITS, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../../lib/medical-store-packaging";
+import { MEDICINE_BASE_UNITS, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../../lib/medical-store-packaging";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
@@ -39,9 +39,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: "Enter valid medicine details." }, { status: 400 });
   }
   // Check level names against the base unit being saved (or the existing one, if unchanged).
-  if (packagingLevels || unit !== undefined) {
+  if (packagingLevels || unit !== undefined || category !== undefined) {
     const existing = await db.medicineItem.findUnique({ where: { id: itemId }, include: { packagingLevels: true } });
     if (!existing) return NextResponse.json({ error: "Medicine not found." }, { status: 404 });
+    // The category/unit pair must match, but only when one of them changes: a medicine saved before this
+    // rule keeps working with its old pair.
+    const nextCategory = category ?? existing.category;
+    const nextUnit = unit ?? existing.unit;
+    if ((nextCategory !== existing.category || nextUnit !== existing.unit) && !baseUnitAllowed(nextCategory, nextUnit)) {
+      return NextResponse.json({ error: `${nextUnit} is not a base unit for ${nextCategory}. Choose one of the units offered for this category.` }, { status: 400 });
+    }
     const levelsToCheck = packagingLevels ?? existing.packagingLevels.map((l) => ({ name: l.name, unitsInLevel: Number(l.unitsInLevel) }));
     const namingProblem = packagingNameProblem(levelsToCheck, unit ?? existing.unit);
     if (namingProblem) return NextResponse.json({ error: namingProblem }, { status: 400 });

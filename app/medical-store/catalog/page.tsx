@@ -5,10 +5,9 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPen, faPlus, faPrescriptionBottleMedical, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
-import { MEDICINE_BASE_UNITS } from "../../../lib/medical-store-packaging";
+import { baseUnitsFor } from "../../../lib/medical-store-packaging";
 
 const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
-const units = MEDICINE_BASE_UNITS;
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
 
@@ -32,7 +31,7 @@ type MedicineItem = {
 
 type LevelRow = { name: string; unitsInLevel: string };
 
-const emptyForm = { name: "", genericName: "", category: "TABLET", unit: "STRIP", salePrice: "", reorderLevel: "" };
+const emptyForm = { name: "", genericName: "", category: "TABLET", unit: "TABLET", salePrice: "", reorderLevel: "" };
 
 function daysUntil(dateStr: string) {
   // Compare pure calendar dates in UTC on both sides — the expiry date is stored as
@@ -56,7 +55,7 @@ function cumulativePreview(unit: string, rows: LevelRow[]) {
 
 // Rough size order of common pack names, so the form can catch a level list typed upside down
 // (e.g. "BOX contains 100 CARTONs"). Unknown names are never flagged for order.
-const packSize: Record<string, number> = { TABLET: 1, CAPSULE: 1, PIECE: 1, STRIP: 1, BOTTLE: 1, VIAL: 1, SACHET: 1, PACK: 2, BOX: 3, CARTON: 4, CASE: 5 };
+const packSize: Record<string, number> = { TABLET: 1, CAPSULE: 1, PIECE: 1, STRIP: 1, BOTTLE: 1, VIAL: 1, AMPOULE: 1, TUBE: 1, SACHET: 1, PACK: 2, BOX: 3, CARTON: 4, CASE: 5 };
 const levelPlaceholders = ["e.g. BOX", "e.g. CARTON", "e.g. CASE"];
 
 // One message per row (null = fine), checked live while typing so mistakes show before saving.
@@ -352,7 +351,12 @@ export default function MedicineCatalogPage() {
                   <Field.Root required>
                     <Field.Label fontWeight="700">Category</Field.Label>
                     <NativeSelect.Root>
-                      <NativeSelect.Field value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                      <NativeSelect.Field value={form.category} onChange={(e) => {
+                        // A new category offers its own units; keep the chosen one if it still fits, else take the default.
+                        const category = e.target.value;
+                        const allowed = baseUnitsFor(category);
+                        setForm({ ...form, category, unit: allowed.includes(form.unit) ? form.unit : allowed[0] });
+                      }}>
                         {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                       </NativeSelect.Field>
                     </NativeSelect.Root>
@@ -361,7 +365,8 @@ export default function MedicineCatalogPage() {
                     <Field.Label fontWeight="700">Base (Smallest) Unit</Field.Label>
                     <NativeSelect.Root>
                       <NativeSelect.Field value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
-                        {units.map((u) => <option key={u} value={u}>{u}</option>)}
+                        {/* A medicine saved before the category rule may have another unit: keep it listed so editing does not change it. */}
+                        {(baseUnitsFor(form.category).includes(form.unit) || !form.unit ? baseUnitsFor(form.category) : [form.unit, ...baseUnitsFor(form.category)]).map((u) => <option key={u} value={u}>{u}</option>)}
                       </NativeSelect.Field>
                     </NativeSelect.Root>
                   </Field.Root>
@@ -387,8 +392,8 @@ export default function MedicineCatalogPage() {
                     <Text mb="1">
                       The <b>base unit</b> is the smallest thing you sell ({form.unit.toLowerCase() || "unit"}). Add bigger packs here, <b>smallest first</b>:
                     </Text>
-                    <Text>Row 1: <b>BOX</b> contains <b>10</b> strips</Text>
-                    <Text>Row 2: <b>CARTON</b> contains <b>10</b> boxes <Text as="span" color="#77908b">(= 100 strips)</Text></Text>
+                    <Text>Row 1: <b>STRIP</b> contains <b>10</b> tablets</Text>
+                    <Text>Row 2: <b>BOX</b> contains <b>10</b> strips <Text as="span" color="#77908b">(= 100 tablets)</Text></Text>
                     <Text mt="1" color="#77908b">Leave empty if this medicine is only sold loose.</Text>
                   </Box>
 
