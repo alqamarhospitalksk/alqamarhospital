@@ -21,6 +21,7 @@ const FEATURES = [
   "build-check-on-start",
   "no-page-cache",
   "day-closing-suppliers",
+  "update-banner",
 ];
 
 // The code version this build was made from (written by scripts/ensure-build.cjs). Compare it with

@@ -66,6 +66,11 @@ type HospitalSettings = { name: string; logoDataUrl?: string | null };
 // How often an operator's browser asks whether the lab has uploaded a new result.
 const RESULT_POLL_INTERVAL_MS = 20000;
 
+// The build this screen was loaded from (stamped in at build time by next.config.ts), and how often an open
+// tab asks the server whether a newer build has been installed since.
+const LOADED_BUILD = process.env.BUILD_TIME;
+const VERSION_POLL_INTERVAL_MS = 120000;
+
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -167,6 +172,30 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   // One request at a time, none while the tab is hidden, and only for operators.
   usePolling(pollRecentResults, RESULT_POLL_INTERVAL_MS, { enabled: isOperator });
+
+  // A tab left open across an update keeps running the old screens until it is reloaded. Ask the server
+  // which build it runs; when it is newer, show a Reload bar, and reload by itself at the next page change
+  // (moving to another page throws away that page's typing anyway, so nothing half-entered is lost).
+  const [updateReady, setUpdateReady] = useState(false);
+  const updateReadyRef = useRef(false);
+  const updatePathRef = useRef<string | null>(null);
+  async function checkForUpdate() {
+    if (updateReadyRef.current) return;
+    try {
+      const res = await fetch("/api/version", { cache: "no-store" });
+      if (!res.ok) return;
+      const { build } = await res.json();
+      if (build && LOADED_BUILD && build !== LOADED_BUILD) {
+        updateReadyRef.current = true;
+        updatePathRef.current = pathname;
+        setUpdateReady(true);
+      }
+    } catch { /* offline for a moment: try again next time */ }
+  }
+  usePolling(checkForUpdate, VERSION_POLL_INTERVAL_MS, { enabled: process.env.NODE_ENV === "production" && Boolean(LOADED_BUILD) });
+  useEffect(() => {
+    if (updateReadyRef.current && updatePathRef.current !== null && pathname !== updatePathRef.current) window.location.reload();
+  }, [pathname]);
 
   if (pathname === "/login" || pathname === "/change-password" || pathname === "/dev") return <>{children}</>;
 
@@ -418,6 +447,14 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </Flex>
         {/* Only the page area scrolls — the sidebar and small-screen top bar stay put. */}
         <Box flex="1" minW="0" overflowY="auto" bg="#eef2f0">
+          {updateReady && (
+            <Flex position="sticky" top="0" zIndex="45" bg="#11695e" color="white" px={{ base: "16px", md: "24px" }} py="2" gap="3" align="center" justify="space-between" flexWrap="wrap">
+              <Text fontSize="sm" fontWeight="700">A new version of the app has been installed. Save what you are typing, then reload.</Text>
+              <Button size="xs" bg="white" color="#11695e" _hover={{ bg: "#e6f2ef" }} onClick={() => window.location.reload()}>
+                <FontAwesomeIcon icon={faRotateLeft} /> Reload now
+              </Button>
+            </Flex>
+          )}
           {children}
         </Box>
       </Flex>

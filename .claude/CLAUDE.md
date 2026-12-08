@@ -180,6 +180,7 @@ restore, wipe ("clean") the database and create a MANAGEMENT login. Its own HMAC
 ## Hosting
 
 - `deploy/server.js` is the cPanel start file (production mode, TZ default).
+- Open tabs find out about updates on their own: `workspace-shell.tsx` polls `/api/version` (no DB, no auth) every 2 minutes in production. When the server's `BUILD_TIME` differs from the one the tab was built with, it shows a "Reload now" bar and reloads by itself at the next page change.
 - `app/layout.tsx` sets `dynamic = "force-dynamic"`, so pages are sent as `no-store`. Do not remove it: prerendered pages carry `s-maxage=31536000`, and the host's cache then served old screens after every update while the APIs were new.
 - GoDaddy Node.js Hosting publishes the preview's stale `.next` and serves it as is. `prestart` runs `scripts/ensure-build.cjs`, which compares a source fingerprint (`.next/source-stamp.json`, written by `postbuild --stamp`) and rebuilds into `.next-rebuild` before swapping it in when the code changed. It logs a "code version" (also `codeVersion` in `/api/health`). Compare it with `node scripts/ensure-build.cjs --version` on the PC: a different value means the host was published from a preview that had not pulled the latest push.
 - HTTPS is required because the session cookie is `secure` in production.
