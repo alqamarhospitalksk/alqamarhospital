@@ -14,7 +14,7 @@
     "build": "prisma generate && next build --webpack",
     "postbuild": "node scripts/ensure-build.cjs --stamp && node scripts/apply-db-updates.cjs",
     "prestart": "node scripts/ensure-deps.cjs && node scripts/ensure-build.cjs",
-    "start": "next start",
+    "start": "node scripts/start.cjs",
     "lint": "eslint",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
