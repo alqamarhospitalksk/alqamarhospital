@@ -33,7 +33,7 @@ export async function GET() {
     // sales are dated by settledAt (and left out until then). Counter sales are dated when sold.
     db.medicineSale.findMany({
       where: { status: "PAID", OR: [{ creditStatus: null, createdAt: { gte: yearAgo } }, { creditStatus: "SETTLED", settledAt: { gte: yearAgo } }] },
-      select: { createdAt: true, settledAt: true, total: true },
+      select: { createdAt: true, settledAt: true, total: true, creditStatus: true },
     }),
     // Money handed back to customers — it has to come off the revenue figures. A CREDIT return
     // (before payment) only lowered what was paid, so it comes off on the day the sale was paid.
@@ -43,7 +43,8 @@ export async function GET() {
     }),
   ]);
   const salesHistory = salesRows
-    .map((s) => ({ createdAt: s.settledAt ?? s.createdAt, total: Number(s.total) }))
+    // credit = in-patient medicine paid at "Mark paid"; the dashboard splits revenue by source with it.
+    .map((s) => ({ createdAt: s.settledAt ?? s.createdAt, total: Number(s.total), credit: s.creditStatus === "SETTLED" }))
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const refundsHistory = refundRows
     .map((r) => ({ createdAt: r.refundMode === "CREDIT" && r.sale.settledAt ? r.sale.settledAt : r.createdAt, totalRefund: Number(r.totalRefund) }))
@@ -54,6 +55,10 @@ export async function GET() {
   const rows = items.filter((item) => item._count.batches > 0).map((item) => {
     const totalQuantity = item.batches.reduce((sum, b) => sum + Number(b.quantityRemaining), 0);
     const nearestExpiry = item.batches.map((b) => b.expiryDate).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    // Only the batches already past their expiry date: what is lost, in units and at purchase cost.
+    const expiredBatches = item.batches.filter((b) => b.expiryDate < now);
+    const expiredQuantity = expiredBatches.reduce((sum, b) => sum + Number(b.quantityRemaining), 0);
+    const expiredValue = expiredBatches.reduce((sum, b) => sum + Number(b.quantityRemaining) * Number(b.purchasePrice), 0);
     return {
       id: item.id,
       name: item.name,
@@ -61,6 +66,8 @@ export async function GET() {
       totalQuantity,
       reorderLevel: Number(item.reorderLevel),
       nearestExpiry,
+      expiredQuantity,
+      expiredValue,
       lowStock: totalQuantity <= Number(item.reorderLevel),
       expired: nearestExpiry != null && nearestExpiry < now,
       expiringSoon: nearestExpiry != null && nearestExpiry >= now && nearestExpiry <= soon,

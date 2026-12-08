@@ -27,7 +27,7 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
           { refundMode: "CREDIT", sale: { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } } },
         ],
       },
-      include: { items: { include: { saleItem: { include: { medicineItem: true } } } } },
+      include: { items: { include: { saleItem: { include: { medicineItem: true } } } }, sale: { select: { settledAt: true } } },
     }),
     db.medicinePurchase.findMany({
       where: { createdAt: { gte: fromDate, lte: toDate } },
@@ -134,8 +134,38 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
     .map(([supplierName, v]) => ({ supplierName, ...v }))
     .sort((a, b) => b.totalCost - a.totalCost);
 
+  // Day-by-day and hour-by-hour totals for the report's charts, dated the same way as the totals above:
+  // counter sales on their sale date, paid credit on settledAt, cash refunds when given, credit returns on
+  // the day the sale was paid. Days are the clinic's calendar days (the server runs in Asia/Karachi).
+  const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const dailyMap = new Map<string, { sales: number; refunds: number; purchases: number }>();
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, sales: 0, refunds: 0, purchases: 0 }));
+  const addDay = (key: string, field: "sales" | "refunds" | "purchases", amount: number) => {
+    const entry = dailyMap.get(key) ?? { sales: 0, refunds: 0, purchases: 0 };
+    entry[field] += amount;
+    dailyMap.set(key, entry);
+  };
+  for (const sale of sales) {
+    // saleDate is a @db.Date column (UTC midnight), so its calendar day is read straight from the ISO text.
+    const key = sale.creditStatus === "SETTLED" && sale.settledAt ? dayKey(sale.settledAt) : sale.saleDate.toISOString().slice(0, 10);
+    addDay(key, "sales", Number(sale.total));
+    hourly[(sale.creditStatus === "SETTLED" && sale.settledAt ? sale.settledAt : sale.createdAt).getHours()].sales += Number(sale.total);
+  }
+  for (const saleReturn of saleReturns) {
+    const when = saleReturn.refundMode === "CREDIT" && saleReturn.sale.settledAt ? saleReturn.sale.settledAt : saleReturn.createdAt;
+    addDay(dayKey(when), "refunds", Number(saleReturn.totalRefund));
+    hourly[when.getHours()].refunds += Number(saleReturn.totalRefund);
+  }
+  for (const purchase of purchases) {
+    addDay(dayKey(purchase.createdAt), "purchases", Number(purchase.totalCost));
+    hourly[purchase.createdAt.getHours()].purchases += Number(purchase.totalCost);
+  }
+  const daily = [...dailyMap.entries()].map(([date, v]) => ({ date, ...v })).sort((a, b) => a.date.localeCompare(b.date));
+
   return {
     range: { from: fromDate.toISOString(), to: toDate.toISOString() },
+    daily,
+    hourly,
     totals: {
       salesRevenue,
       salesDiscount,

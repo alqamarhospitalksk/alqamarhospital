@@ -1,12 +1,12 @@
 "use client";
 import { DateInput } from "../date-input";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { usePolling } from "../use-polling";
 import { Box, Button, Flex, Grid, Heading, HStack, NativeSelect, Text, VStack } from "@chakra-ui/react";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { StatCard } from "../stat-card";
@@ -18,9 +18,11 @@ type StockRow = {
   totalQuantity: number;
   reorderLevel: number;
   nearestExpiry: string | null;
+  expiredQuantity?: number;
+  expiredValue?: number;
 };
 type StockStatusCounts = { ok: number; lowStock: number; expiringSoon: number; expired: number };
-type SalesHistoryEntry = { createdAt: string; total: number };
+type SalesHistoryEntry = { createdAt: string; total: number; credit?: boolean };
 type DashboardData = {
   todayRevenue: number;
   todaySalesCount: number;
@@ -30,13 +32,6 @@ type DashboardData = {
   stockStatusCounts: StockStatusCounts;
   salesHistory: SalesHistoryEntry[];
   refundsHistory: SalesHistoryEntry[];
-};
-
-const money = (val: number) => `PKR ${val.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-const compactMoney = (val: number) => {
-  if (val >= 100000) return `${(val / 100000).toFixed(val % 100000 === 0 ? 0 : 1)}L`;
-  if (val >= 1000) return `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}K`;
-  return String(val);
 };
 
 function daysUntil(dateStr: string) {
@@ -49,59 +44,63 @@ function daysUntil(dateStr: string) {
   return Math.max(0, Math.round((targetUTC - todayUTC) / (24 * 60 * 60 * 1000)));
 }
 
-type SalesPeriod = "today" | "weekly" | "monthly" | "yearly";
+type SalesPeriod = "weekly" | "monthly" | "yearly";
 
 function toDateStr(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-const salesPeriodCopy: Record<SalesPeriod, { title: string }> = {
-  today: { title: "Sales — Last 7 Days" },
-  weekly: { title: "Sales — Last 7 Days" },
-  monthly: { title: "Sales — Last 30 Days" },
-  yearly: { title: "Sales — Last 12 Months" },
+const salesPeriodCopy: Record<SalesPeriod, { window: string; previous: string }> = {
+  weekly: { window: "Last 7 days", previous: "previous 7 days" },
+  monthly: { window: "Last 30 days", previous: "previous 30 days" },
+  yearly: { window: "Last 12 months", previous: "" },
 };
 
-function buildSalesTrend(history: SalesHistoryEntry[], period: SalesPeriod) {
+type Bucket = { label: string; axisText: string; from: Date; to: Date };
+
+// The chart's time slots, oldest first. `offset` 1 gives the slots of the period just before (for the
+// "vs previous" change); the yearly view has no previous year of data, so it is never compared.
+function salesBuckets(period: SalesPeriod, offset = 0): Bucket[] {
+  const now = new Date();
   if (period === "yearly") {
     return Array.from({ length: 12 }, (_, i) => {
-      const d = new Date();
-      d.setDate(1); // pin to day 1 first, so subtracting months never rolls into the wrong month
-      d.setMonth(d.getMonth() - (11 - i));
-      const label = d.toLocaleDateString("en-PK", { month: "short" });
-      return {
-        label,
-        axisText: label,
-        total: history
-          .filter((s) => {
-            const sd = new Date(s.createdAt);
-            return sd.getFullYear() === d.getFullYear() && sd.getMonth() === d.getMonth();
-          })
-          .reduce((sum, s) => sum + s.total, 0),
-      };
+      const from = new Date(now.getFullYear(), now.getMonth() - (11 - i) - offset * 12, 1);
+      const to = new Date(from.getFullYear(), from.getMonth() + 1, 1);
+      const label = from.toLocaleDateString("en-PK", { month: "short", year: "2-digit" });
+      return { label, axisText: from.toLocaleDateString("en-PK", { month: "short" }), from, to };
     });
   }
   const days = period === "monthly" ? 30 : 7;
-  // `label` stays unique per bar (so the chart's category axis never collapses
-  // same-named ticks and hover/tooltip stays correctly aligned to each bar) while
-  // `axisText` — shown only once per month, at its first bar, for the 30-day view —
-  // is what the axis actually prints.
-  let lastMonth = -1;
   return Array.from({ length: days }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (days - 1 - i));
-    const key = toDateStr(d);
-    const month = d.getMonth();
-    const showMonthLabel = days > 7 && month !== lastMonth;
-    lastMonth = month;
-    const weekdayLabel = d.toLocaleDateString("en-PK", { weekday: "short" });
-    const dateLabel = d.toLocaleDateString("en-PK", { day: "2-digit", month: "short" });
+    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - i) - offset * days);
+    const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1);
+    const label = from.toLocaleDateString("en-PK", { day: "2-digit", month: "short" });
+    // Weekly: every day named. Monthly: every 6th day counted back from today, so labels never crowd.
+    const axisText = days === 7 ? from.toLocaleDateString("en-PK", { weekday: "short" }) : (days - 1 - i) % 6 === 0 ? label : "";
+    return { label, axisText, from, to };
+  });
+}
+
+// Net revenue (sales minus refunds) and number of sales per slot.
+function buildSalesTrend(sales: SalesHistoryEntry[], refunds: SalesHistoryEntry[], buckets: Bucket[]) {
+  return buckets.map((b) => {
+    const inSlot = (e: SalesHistoryEntry) => {
+      const t = new Date(e.createdAt).getTime();
+      return t >= b.from.getTime() && t < b.to.getTime();
+    };
+    const slotSales = sales.filter(inSlot);
     return {
-      label: days > 7 ? dateLabel : weekdayLabel,
-      axisText: days > 7 ? (showMonthLabel ? d.toLocaleDateString("en-PK", { month: "short" }) : "") : weekdayLabel,
-      total: history.filter((s) => toDateStr(new Date(s.createdAt)) === key).reduce((sum, s) => sum + s.total, 0),
+      label: b.label,
+      axisText: b.axisText,
+      value: slotSales.reduce((sum, e) => sum + e.total, 0) - refunds.filter(inSlot).reduce((sum, e) => sum + e.total, 0),
+      count: slotSales.length,
     };
   });
+}
+
+function hourLabel(hour: number) {
+  const h = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 type StatsPeriod = "today" | "yesterday" | "weekly" | "monthly" | "custom";
@@ -132,14 +131,11 @@ const statsPeriodLabel: Record<StatsPeriod, string> = {
   custom: "In Range",
 };
 
-const chartTooltipStyle = { borderRadius: 8, border: "1px solid #e1e9e6", fontSize: 12, boxShadow: "0 8px 20px rgba(18,59,59,0.12)" };
-const chartAxisTick = { fontSize: 12, fill: "#898781" };
-const chartYAxisTick = { fontSize: 12, fill: "#3e5e58", fontWeight: 600 };
 
 export default function MedicalStoreDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("today");
+  const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("weekly");
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>("today");
   const [customStart, setCustomStart] = useState(() => toDateStr(new Date()));
   const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
@@ -198,9 +194,27 @@ export default function MedicalStoreDashboardPage() {
     { label: "Already Expired", value: data ? String(data.expired.length) : "…", icon: faSkullCrossbones, color: "#7c2d2d" },
   ];
 
-  // The chart nets refunds off the day they were paid back.
-  const salesTrend = buildSalesTrend([...(data?.salesHistory ?? []), ...(data?.refundsHistory ?? []).map((r) => ({ createdAt: r.createdAt, total: -r.total }))], salesPeriod);
-  // "today" reuses the 7-day view — the difference is purely which button is highlighted.
+  // The trend nets refunds off the day they were paid back.
+  const salesTrend = buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod));
+  const trendTotal = salesTrend.reduce((sum, p) => sum + p.value, 0);
+  const trendSalesCount = salesTrend.reduce((sum, p) => sum + p.count, 0);
+  const previousTotal = salesPeriod === "yearly" ? null : buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod, 1)).reduce((sum, p) => sum + p.value, 0);
+  const trendDelta = previousTotal != null && previousTotal > 0 ? ((trendTotal - previousTotal) / previousTotal) * 100 : null;
+
+  // Where the period's money came from: the counter, or in-patient medicine paid at "Mark paid".
+  const counterRevenue = salesInRange.filter((s) => !s.credit).reduce((sum, s) => sum + s.total, 0);
+  const creditRevenue = salesInRange.filter((s) => s.credit).reduce((sum, s) => sum + s.total, 0);
+  const sourceData = [
+    { name: "Counter sales", value: counterRevenue, color: SERIES_COLORS[0] },
+    { name: "In-patient (paid credit)", value: creditRevenue, color: SERIES_COLORS[1] },
+  ].filter((slice) => slice.value > 0);
+
+  // Sales per hour of the day in the chosen period, from the first to the last hour that had a sale.
+  const hourCounts = Array.from({ length: 24 }, (_, hour) => salesInRange.filter((s) => new Date(s.createdAt).getHours() === hour).length);
+  const firstHour = hourCounts.findIndex((n) => n > 0);
+  const lastHour = 23 - [...hourCounts].reverse().findIndex((n) => n > 0);
+  const hourData = firstHour === -1 ? [] : hourCounts.slice(firstHour, lastHour + 1).map((count, i, all) => ({ label: hourLabel(firstHour + i), axisText: all.length <= 8 || i % 3 === 0 ? hourLabel(firstHour + i) : "", count }));
+  const countFormat = (v: number) => `${v} sale${v === 1 ? "" : "s"}`;
 
   const stockPieData = data
     ? [
@@ -211,159 +225,139 @@ export default function MedicalStoreDashboardPage() {
       ].filter((slice) => slice.value > 0)
     : [];
 
-  function renderBarCard(
-    title: string,
-    rows: StockRow[],
-    emptyText: string,
-    color: string,
-    metric: (r: StockRow) => number,
-    metricLabel: string,
-    metricUnit: (r: StockRow) => string
-  ) {
-    const shown = rows.slice(0, 8);
-    const chartRows = shown.map((r) => ({ name: r.name, value: metric(r), unit: metricUnit(r), expiry: r.nearestExpiry }));
+  // The three stock cards share the look of the charts above: same card, grid, tooltip and rounded bars,
+  // with the number written at the end of each bar.
+  const stockTooltip = { borderRadius: 10, border: "1px solid #e1e9e6", fontSize: 12, boxShadow: "0 8px 20px rgba(18,59,59,0.12)", padding: "8px 12px" };
+  const stockAxisTick = { fontSize: 12, fill: "#77908b" };
+
+  function stockCardBody(rows: StockRow[], emptyText: string, chart: ReactNode) {
+    if (loading) return <EmptyChart text="Loading…" height={200} />;
+    if (rows.length === 0) return <EmptyChart text={emptyText} height={200} />;
     return (
-      <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-        <Box p="5" borderBottom="1px solid #edf2f0">
-          <Heading size="sm">{title}</Heading>
-        </Box>
-        <Box p="5">
-          {rows.length === 0 ? (
-            <Text py="10" textAlign="center" color="#77908b" fontSize="sm">{emptyText}</Text>
-          ) : (
-            <>
-              <ResponsiveContainer width="100%" height={Math.max(160, chartRows.length * 36)}>
-                <BarChart data={chartRows} layout="vertical" margin={{ top: 4, right: 20, left: 4, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e1e0d9" horizontal={false} />
-                  <XAxis type="number" allowDecimals={false} tick={chartAxisTick} axisLine={false} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={110} tick={chartYAxisTick} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                    formatter={(value, _name, item) => {
-                      const unit = (item?.payload as { unit?: string } | undefined)?.unit ?? "";
-                      return [`${value} ${unit}`, metricLabel];
-                    }}
-                  />
-                  <Bar dataKey="value" name={metricLabel} fill={color} radius={[0, 4, 4, 0]} maxBarSize={22} />
-                </BarChart>
-              </ResponsiveContainer>
-              {rows.length > shown.length && (
-                <Text fontSize="10px" color="#77908b" mt="2" textAlign="right">+{rows.length - shown.length} more not shown</Text>
-              )}
-            </>
-          )}
-        </Box>
-      </Box>
+      <>
+        {chart}
+        {rows.length > 8 && <Text fontSize="xs" color="#77908b" mt="2" textAlign="right">+{rows.length - 8} more not shown</Text>}
+      </>
     );
   }
 
-  function urgencyColor(days: number) {
-    if (days <= 7) return "#7c2d2d"; // critical — matches the "Already Expired" stat card
-    if (days <= 15) return "#a34258"; // warning — matches "Expiring Within 30 Days"
-    return "#b26732"; // caution — matches "Low Stock"
+  function countSubtitle(rows: StockRow[], text: string) {
+    return `${rows.length} medicine${rows.length === 1 ? "" : "s"} · ${text}`;
   }
 
+  // Low stock: bars for what is on the shelf, a line for the level at which it should be reordered (the
+  // combo style of the sales charts). Each medicine is read against its own reorder point.
   function renderLowStockChart(rows: StockRow[]) {
-    const shown = rows.slice(0, 8);
-    const chartRows = shown.map((r) => ({ name: r.name, current: r.totalQuantity, reorder: r.reorderLevel, unit: r.unit.toLowerCase() }));
-    return (
-      <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-        <Box p="5" borderBottom="1px solid #edf2f0">
-          <Heading size="sm">Low Stock</Heading>
-        </Box>
-        <Box p="5">
-          {rows.length === 0 ? (
-            <Text py="10" textAlign="center" color="#77908b" fontSize="sm">Nothing low on stock.</Text>
-          ) : (
-            <>
-              <ResponsiveContainer width="100%" height={Math.max(180, chartRows.length * 44)}>
-                <BarChart data={chartRows} layout="vertical" barGap={2} margin={{ top: 4, right: 34, left: 4, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e1e0d9" horizontal={false} />
-                  <XAxis type="number" allowDecimals={false} tick={chartAxisTick} axisLine={false} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={110} tick={chartYAxisTick} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                    formatter={(value, name, item) => {
-                      const unit = (item?.payload as { unit?: string } | undefined)?.unit ?? "";
-                      return [`${value} ${unit}`, name];
-                    }}
-                  />
-                  <Legend
-                    verticalAlign="top"
-                    align="right"
-                    height={28}
-                    iconType="circle"
-                    formatter={(value) => <span style={{ color: "#3e5e58", fontSize: 12 }}>{value}</span>}
-                  />
-                  <Bar dataKey="current" name="Current Stock" fill="#b26732" radius={[0, 4, 4, 0]} maxBarSize={14}>
-                    <LabelList dataKey="current" position="right" style={{ fontSize: 11, fontWeight: 700, fill: "#123d3b" }} />
-                  </Bar>
-                  <Bar dataKey="reorder" name="Reorder Level" fill="#d8cfc2" radius={[0, 4, 4, 0]} maxBarSize={14} />
-                </BarChart>
-              </ResponsiveContainer>
-              {rows.length > shown.length && (
-                <Text fontSize="10px" color="#77908b" mt="2" textAlign="right">+{rows.length - shown.length} more not shown</Text>
-              )}
-            </>
-          )}
-        </Box>
-      </Box>
-    );
-  }
-
-  function renderExpiringSoonChart(rows: StockRow[]) {
-    const shown = rows.slice(0, 8);
-    const chartRows = shown.map((r) => ({
+    const chartRows = rows.slice(0, 8).map((r) => ({
       name: r.name,
-      days: r.nearestExpiry ? daysUntil(r.nearestExpiry) : 0,
+      // Names are tilted under the bars; long ones are cut short (the tooltip shows the full name).
+      short: r.name.length > 14 ? `${r.name.slice(0, 13)}…` : r.name,
+      current: r.totalQuantity,
+      reorder: r.reorderLevel,
       unit: r.unit.toLowerCase(),
-      quantity: r.totalQuantity,
     }));
     return (
-      <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-        <Box p="5" borderBottom="1px solid #edf2f0">
-          <Heading size="sm">Expiring Soon (1 month)</Heading>
-        </Box>
-        <Box p="5">
-          {rows.length === 0 ? (
-            <Text py="10" textAlign="center" color="#77908b" fontSize="sm">Nothing expiring soon.</Text>
-          ) : (
-            <>
-              <ResponsiveContainer width="100%" height={Math.max(180, chartRows.length * 40)}>
-                <BarChart data={chartRows} layout="vertical" margin={{ top: 4, right: 34, left: 4, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e1e0d9" horizontal={false} />
-                  <XAxis type="number" allowDecimals={false} tick={chartAxisTick} axisLine={false} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={110} tick={chartYAxisTick} axisLine={false} tickLine={false} />
+      <ChartCard title="Low stock" subtitle={countSubtitle(rows, "in stock (bars) against the reorder level (line)")}>
+        {stockCardBody(rows, "Nothing low on stock.", (
+          <ResponsiveContainer width="100%" height={300}>
+            <ComposedChart data={chartRows} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke="#edf2f0" vertical={false} />
+              <XAxis dataKey="short" tick={{ ...stockAxisTick, fill: "#3e5e58" }} axisLine={false} tickLine={false} interval={0} angle={-35} textAnchor="end" height={78} />
+              <YAxis tick={stockAxisTick} axisLine={false} tickLine={false} width={44} allowDecimals={false} />
+              <Tooltip
+                cursor={{ fill: "rgba(18,107,104,0.06)" }}
+                contentStyle={stockTooltip}
+                labelStyle={{ color: "#123d3b", fontWeight: 700 }}
+                labelFormatter={(_label, payload) => (payload?.[0]?.payload as { name?: string } | undefined)?.name ?? ""}
+                formatter={(value, name, item) => [`${value} ${(item?.payload as { unit?: string } | undefined)?.unit ?? ""}`, name]}
+              />
+              <Legend verticalAlign="top" align="right" height={28} iconType="circle" formatter={(value) => <span style={{ color: "#3e5e58", fontSize: 12 }}>{value}</span>} />
+              <Bar dataKey="current" name="In stock" fill={SERIES_COLORS[1]} radius={[4, 4, 0, 0]} maxBarSize={30} />
+              <Line type="monotone" dataKey="reorder" name="Reorder level" stroke={ACCENT} strokeWidth={2.5} dot={{ r: 5, fill: "#ffffff", stroke: ACCENT, strokeWidth: 2 }} activeDot={{ r: 6 }} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        ))}
+      </ChartCard>
+    );
+  }
+
+  // How urgent an expiry is. The list beside the rings names each medicine and its days, so it never relies
+  // on colour alone.
+  const urgencyLevels = [
+    { max: 7, color: "#b03a4e", label: "7 days or less" },
+    { max: 15, color: "#e0773a", label: "8–15 days" },
+    { max: 31, color: "#f2a600", label: "16–30 days" },
+  ];
+  function urgencyColor(days: number) {
+    return (urgencyLevels.find((level) => days <= level.max) ?? urgencyLevels[urgencyLevels.length - 1]).color;
+  }
+
+  // Expiring soon: one ring per medicine, filled by the days left out of 30 (soonest on the outside).
+  function renderExpiringSoonChart(rows: StockRow[]) {
+    const items = rows
+      .map((r) => ({ name: r.name, days: r.nearestExpiry ? daysUntil(r.nearestExpiry) : 0, unit: r.unit.toLowerCase(), quantity: r.totalQuantity }))
+      .sort((a, b) => a.days - b.days)
+      .slice(0, 6);
+    // RadialBarChart draws the first item innermost, so reverse to put the soonest on the outside.
+    const ringData = [...items].reverse().map((item) => ({ ...item, value: Math.max(item.days, 0.6), fill: urgencyColor(item.days) }));
+    return (
+      <ChartCard title="Expiring soon" subtitle={countSubtitle(rows, "days left out of 30, soonest on the outside")}>
+        {stockCardBody(rows, "Nothing expiring in the next month.", (
+          <Flex direction="column" align="center" gap="3">
+            <Box w="200px" h="200px">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadialBarChart data={ringData} innerRadius="28%" outerRadius="100%" startAngle={90} endAngle={-270} barSize={10}>
+                  <PolarAngleAxis type="number" domain={[0, 30]} tick={false} axisLine={false} />
+                  <RadialBar dataKey="value" background={{ fill: "#eef3f1" }} cornerRadius={6} />
                   <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                    formatter={(value, _name, item) => {
-                      const payload = item?.payload as { quantity?: number; unit?: string } | undefined;
-                      return [`${value} days · ${payload?.quantity ?? ""} ${payload?.unit ?? ""} in stock`, "Time left"];
+                    contentStyle={stockTooltip}
+                    labelStyle={{ display: "none" }}
+                    formatter={(_value, _name, item) => {
+                      const payload = item?.payload as { name?: string; days?: number; quantity?: number; unit?: string } | undefined;
+                      return [`${payload?.days ?? 0} days left · ${payload?.quantity ?? ""} ${payload?.unit ?? ""}`, payload?.name ?? ""];
                     }}
                   />
-                  <Bar dataKey="days" name="Days left" radius={[0, 4, 4, 0]} maxBarSize={22}>
-                    {chartRows.map((row) => (
-                      <Cell key={row.name} fill={urgencyColor(row.days)} />
-                    ))}
-                    <LabelList
-                      dataKey="days"
-                      position="right"
-                      formatter={(value) => `${value}d`}
-                      style={{ fontSize: 11, fontWeight: 700, fill: "#123d3b" }}
-                    />
-                  </Bar>
-                </BarChart>
+                </RadialBarChart>
               </ResponsiveContainer>
-              {rows.length > shown.length && (
-                <Text fontSize="10px" color="#77908b" mt="2" textAlign="right">+{rows.length - shown.length} more not shown</Text>
-              )}
-            </>
-          )}
-        </Box>
-      </Box>
+            </Box>
+            <Box w="100%">
+              {items.map((item) => (
+                <Flex key={item.name} align="center" gap="3" py="1.5" borderBottom="1px solid #f1f5f3">
+                  <Box w="10px" h="10px" borderRadius="full" bg={urgencyColor(item.days)} flexShrink="0" />
+                  <Text fontSize="sm" color="#3e5e58" flex="1" minW="0" truncate title={item.name}>{item.name}</Text>
+                  <Text fontSize="sm" fontWeight="700" color="#0e2420" whiteSpace="nowrap">{item.days === 0 ? "Today" : `${item.days} day${item.days === 1 ? "" : "s"}`}</Text>
+                  <Text fontSize="xs" color="#77908b" whiteSpace="nowrap">{item.quantity} {item.unit}</Text>
+                </Flex>
+              ))}
+              {rows.length > items.length && <Text fontSize="xs" color="#77908b" mt="2" textAlign="right">+{rows.length - items.length} more on the Expiry tracker</Text>}
+            </Box>
+          </Flex>
+        ))}
+      </ChartCard>
+    );
+  }
+
+  // Expired: a donut of the money tied up in expired stock (at purchase cost), so medicines sold in different
+  // units can be added together. Six medicines get their own slice; the rest fold into "Other".
+  function renderExpiredChart(rows: StockRow[]) {
+    const valued = rows.map((r) => ({ name: r.name, value: r.expiredValue ?? 0, quantity: r.expiredQuantity ?? r.totalQuantity, unit: r.unit.toLowerCase() })).sort((a, b) => b.value - a.value);
+    const shown = valued.slice(0, 6).map((r, i) => ({ name: r.name, value: r.value, color: SERIES_COLORS[i] }));
+    const rest = valued.slice(6);
+    if (rest.length) shown.push({ name: `Other (${rest.length})`, value: rest.reduce((sum, r) => sum + r.value, 0), color: OTHER_COLOR });
+    const totalLost = valued.reduce((sum, r) => sum + r.value, 0);
+    const slices = shown.filter((slice) => slice.value > 0);
+    return (
+      <ChartCard title="Expired" subtitle={countSubtitle(rows, "value lost at purchase cost: remove it with a stock adjustment")}>
+        {loading ? (
+          <EmptyChart text="Loading…" height={200} />
+        ) : rows.length === 0 ? (
+          <EmptyChart text="No expired stock." height={200} />
+        ) : slices.length === 0 ? (
+          <EmptyChart text={`${rows.length} expired medicine${rows.length === 1 ? "" : "s"} with no purchase cost recorded.`} height={200} />
+        ) : (
+          <DonutWithLegend data={slices} centerValue={money(totalLost).replace("PKR ", "")} centerLabel="PKR lost" height={170} />
+        )}
+      </ChartCard>
     );
   }
 
@@ -427,121 +421,65 @@ export default function MedicalStoreDashboardPage() {
           ))}
         </Grid>
 
-        <Grid templateColumns={{ base: "1fr", lg: "1.1fr 0.9fr" }} gap="6" mb="6">
-          <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-            <Box p="5" borderBottom="1px solid #edf2f0">
-              <Flex align="center" justify="space-between" gap="3" flexWrap="wrap">
-                <Flex align="center" gap="3">
-                  <Flex w="32px" h="32px" bg="#e9f1ef" color="#126b68" borderRadius="8px" align="center" justify="center">
-                    <FontAwesomeIcon icon={faCashRegister} size="sm" />
-                  </Flex>
-                  <Box>
-                    <Heading size="sm">{salesPeriodCopy[salesPeriod].title}</Heading>
-                  </Box>
-                </Flex>
-                <NativeSelect.Root size="sm" width="120px">
-                  <NativeSelect.Field value={salesPeriod} onChange={(event) => setSalesPeriod(event.target.value as SalesPeriod)}>
-                    <option value="today">Today</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
-                  </NativeSelect.Field>
-                </NativeSelect.Root>
-              </Flex>
-            </Box>
-            <Box p="5">
-              {!loading && (data?.salesHistory.length ?? 0) === 0 ? (
-                <Text py="16" textAlign="center" color="#77908b" fontSize="sm">No sales yet to chart.</Text>
-              ) : (
-                <ResponsiveContainer width="100%" height={260}>
-                  <BarChart data={salesTrend} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e1e0d9" vertical={false} />
-                    <XAxis
-                      dataKey="label"
-                      tick={chartAxisTick}
-                      axisLine={{ stroke: "#c3c2b7" }}
-                      tickLine={false}
-                      interval={0}
-                      tickFormatter={(_value, index) => salesTrend[index]?.axisText ?? ""}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={chartYAxisTick}
-                      axisLine={false}
-                      tickLine={false}
-                      width={54}
-                      tickFormatter={(value) => compactMoney(Number(value))}
-                    />
-                    <Tooltip
-                      cursor={{ fill: "rgba(18,107,104,0.06)" }}
-                      contentStyle={chartTooltipStyle}
-                      labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                      formatter={(value) => [money(Number(value)), "Revenue"]}
-                    />
-                    <Bar dataKey="total" name="Revenue" fill="#126b68" radius={[4, 4, 0, 0]} maxBarSize={40} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </Box>
-          </Box>
+        <Grid templateColumns={{ base: "1fr", xl: "2fr 1fr" }} gap="6" mb="6">
+          <ChartCard
+            title="Revenue over time"
+            subtitle={`${salesPeriodCopy[salesPeriod].window} · after refunds`}
+            action={
+              <NativeSelect.Root size="sm" width="140px">
+                <NativeSelect.Field value={salesPeriod} onChange={(event) => setSalesPeriod(event.target.value as SalesPeriod)}>
+                  <option value="weekly">Last 7 days</option>
+                  <option value="monthly">Last 30 days</option>
+                  <option value="yearly">Last 12 months</option>
+                </NativeSelect.Field>
+              </NativeSelect.Root>
+            }
+          >
+            <Headline value={loading ? "…" : money(trendTotal)} delta={trendDelta} comparedTo={salesPeriodCopy[salesPeriod].previous} note={`${trendSalesCount} sale${trendSalesCount === 1 ? "" : "s"}`} />
+            {loading ? <EmptyChart text="Loading…" height={250} /> : (data?.salesHistory.length ?? 0) === 0 ? <EmptyChart text="No sales yet to chart." height={250} /> : <TrendArea data={salesTrend} />}
+          </ChartCard>
 
-          <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-            <Box p="5" borderBottom="1px solid #edf2f0">
-              <Flex align="center" gap="3">
-                <Flex w="32px" h="32px" bg="#f8e8d8" color="#b26732" borderRadius="8px" align="center" justify="center">
-                  <FontAwesomeIcon icon={faTriangleExclamation} size="sm" />
-                </Flex>
-                <Box>
-                  <Heading size="sm">Stock Status</Heading>
-                </Box>
-              </Flex>
-            </Box>
-            <Box p="5">
-              {!loading && stockPieData.length === 0 ? (
-                <Text py="16" textAlign="center" color="#77908b" fontSize="sm">No medicines in catalog yet.</Text>
-              ) : (
-                <ResponsiveContainer width="100%" height={260}>
-                  <PieChart margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                    <Pie
-                      data={stockPieData}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={62}
-                      outerRadius={92}
-                      paddingAngle={stockPieData.length > 1 ? 3 : 0}
-                      stroke="#ffffff"
-                      strokeWidth={2}
-                    >
-                      {stockPieData.map((slice) => (
-                        <Cell key={slice.name} fill={slice.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip contentStyle={chartTooltipStyle} labelStyle={{ color: "#123d3b", fontWeight: 700 }} />
-                    <Legend
-                      verticalAlign="bottom"
-                      align="center"
-                      iconType="circle"
-                      formatter={(value) => <span style={{ color: "#3e5e58", fontSize: 12 }}>{value}</span>}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </Box>
-          </Box>
+          <ChartCard title="Stock status" subtitle="Every medicine in stock, by its worst status">
+            {loading ? (
+              <EmptyChart text="Loading…" />
+            ) : stockPieData.length === 0 ? (
+              <EmptyChart text="No medicines in stock yet." />
+            ) : (
+              <DonutWithLegend
+                data={stockPieData}
+                centerValue={String(stockPieData.reduce((sum, s) => sum + s.value, 0))}
+                centerLabel="medicines"
+                format={(v) => `${v}`}
+                height={190}
+              />
+            )}
+          </ChartCard>
+        </Grid>
+
+        <Grid templateColumns={{ base: "1fr", lg: "repeat(3, 1fr)" }} gap="6" mb="6">
+          <ChartCard title="Number of sales" subtitle={salesPeriodCopy[salesPeriod].window}>
+            {loading ? <EmptyChart text="Loading…" /> : trendSalesCount === 0 ? <EmptyChart text="No sales in this period." /> : <SimpleBars data={salesTrend} series={[{ key: "count", name: "Sales", color: ACCENT }]} format={countFormat} tickFormat={(v) => String(v)} />}
+          </ChartCard>
+
+          <ChartCard title="Revenue by source" subtitle={statsPeriodLabel[statsPeriod]}>
+            {loading ? (
+              <EmptyChart text="Loading…" />
+            ) : sourceData.length === 0 ? (
+              <EmptyChart text="No sales in this period." />
+            ) : (
+              <DonutWithLegend data={sourceData} centerValue={money(counterRevenue + creditRevenue).replace("PKR ", "")} centerLabel="PKR sold" height={170} />
+            )}
+          </ChartCard>
+
+          <ChartCard title="Busiest hours" subtitle={`Number of sales by hour · ${statsPeriodLabel[statsPeriod]}`}>
+            {loading ? <EmptyChart text="Loading…" /> : hourData.length === 0 ? <EmptyChart text="No sales in this period." /> : <SimpleBars data={hourData} series={[{ key: "count", name: "Sales", color: SERIES_COLORS[0] }]} format={countFormat} tickFormat={(v) => String(v)} />}
+          </ChartCard>
         </Grid>
 
         <Grid templateColumns={{ base: "1fr", lg: "repeat(3, 1fr)" }} gap="6">
           {renderLowStockChart(data?.lowStock ?? [])}
           {renderExpiringSoonChart(data?.expiringSoon ?? [])}
-          {renderBarCard(
-            "Expired",
-            data?.expired ?? [],
-            "No expired stock.",
-            "#7c2d2d",
-            (r) => r.totalQuantity,
-            "Stock still in inventory",
-            (r) => r.unit.toLowerCase()
-          )}
+          {renderExpiredChart(data?.expired ?? [])}
         </Grid>
       </Box>
     </Box>

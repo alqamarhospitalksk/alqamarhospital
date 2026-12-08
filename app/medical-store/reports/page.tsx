@@ -5,16 +5,9 @@ import { useEffect, useState } from "react";
 import { Box, Button, Flex, Grid, Heading, HStack, Table, Text, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChartLine, faCoins, faDownload, faFileInvoiceDollar, faPrint, faRotateLeft, faWarehouse } from "@fortawesome/free-solid-svg-icons";
-import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Funnel, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, compactMoney, money } from "../store-charts";
 import { toast } from "react-toastify";
 import { StatCard } from "../../stat-card";
-
-// Same fixed categorical order used for the Income-by-Service pie on the main
-// Reports page and the Stock Status pie on the Medical Store dashboard — kept
-// consistent app-wide rather than generating new hues per chart.
-const categoricalPalette = ["#dce96f", "#7fb9a8", "#5fa8c9", "#9b8cd6", "#e0a45f", "#e084a0", "#e06c6c"];
-const chartTooltipStyle = { borderRadius: 8, border: "1px solid #e1e9e6", fontSize: 12, boxShadow: "0 8px 20px rgba(18,59,59,0.12)" };
-const chartAxisTick = { fontSize: 12, fill: "#898781" };
 
 type Report = {
   totals: {
@@ -37,13 +30,8 @@ type Report = {
   topMedicines: { medicineName: string; quantitySold: number; revenue: number }[];
   byCategory: { category: string; quantitySold: number; revenue: number }[];
   bySupplier: { supplierName: string; totalCost: number; purchaseCount: number }[];
-};
-
-const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-const compactMoney = (value: number) => {
-  if (value >= 100000) return `${(value / 100000).toFixed(value % 100000 === 0 ? 0 : 1)}L`;
-  if (value >= 1000) return `${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}K`;
-  return String(value);
+  daily: { date: string; sales: number; refunds: number; purchases: number }[];
+  hourly: { hour: number; sales: number; refunds: number; purchases: number }[];
 };
 
 type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom";
@@ -68,6 +56,51 @@ function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly") {
   }
   const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   return { start: toDateStr(firstOfMonth), end };
+}
+
+type Slot = { label: string; axisText: string; sales: number; refunds: number; purchases: number; net: number };
+
+function hourLabel(hour: number) {
+  const h = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+// The report's time slots: hours for a single day, days up to two months, months beyond that.
+function buildSlots(report: Report, start: string, end: string): { slots: Slot[]; unit: string } {
+  const from = new Date(`${start}T00:00:00`);
+  const to = new Date(`${end}T00:00:00`);
+  const dayCount = Math.round((to.getTime() - from.getTime()) / 86400000) + 1;
+  const make = (label: string, axisText: string, v: { sales: number; refunds: number; purchases: number }): Slot => ({ label, axisText, ...v, net: v.sales - v.refunds });
+
+  if (dayCount <= 1) {
+    const active = report.hourly.filter((h) => h.sales || h.refunds || h.purchases).map((h) => h.hour);
+    const first = active.length ? Math.min(...active) : 9;
+    const last = active.length ? Math.max(...active) : 17;
+    const hours = report.hourly.slice(first, last + 1);
+    return { slots: hours.map((h, i) => make(hourLabel(h.hour), hours.length <= 8 || i % 3 === 0 ? hourLabel(h.hour) : "", h)), unit: "hour" };
+  }
+  const byDay = new Map(report.daily.map((d) => [d.date, d]));
+  if (dayCount <= 62) {
+    const step = dayCount <= 14 ? 1 : Math.ceil(dayCount / 10);
+    return {
+      slots: Array.from({ length: dayCount }, (_, i) => {
+        const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
+        const key = toDateStr(d);
+        const label = d.toLocaleDateString("en-PK", { day: "2-digit", month: "short" });
+        // Counted back from the last day, so the newest date is always labelled and never crowds another.
+        return make(label, (dayCount - 1 - i) % step === 0 ? label : "", byDay.get(key) ?? { sales: 0, refunds: 0, purchases: 0 });
+      }),
+      unit: "day",
+    };
+  }
+  const months: Slot[] = [];
+  for (let d = new Date(from.getFullYear(), from.getMonth(), 1); d <= to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const prefix = toDateStr(d).slice(0, 7);
+    const sum = report.daily.filter((x) => x.date.startsWith(prefix)).reduce((acc, x) => ({ sales: acc.sales + x.sales, refunds: acc.refunds + x.refunds, purchases: acc.purchases + x.purchases }), { sales: 0, refunds: 0, purchases: 0 });
+    const label = d.toLocaleDateString("en-PK", { month: "short", year: "2-digit" });
+    months.push(make(label, label, sum));
+  }
+  return { slots: months, unit: "month" };
 }
 
 function escapeHtml(value: string) {
@@ -292,33 +325,24 @@ export default function MedicalStoreReportsPage() {
     if (!report || report.topMedicines.length === 0) return [];
     const shown = report.topMedicines.slice(0, 6);
     const rest = report.topMedicines.slice(6);
-    const rows = shown.map((m, i) => ({ name: m.medicineName, value: m.revenue, qty: m.quantitySold, color: categoricalPalette[i] }));
+    const rows = shown.map((m, i) => ({ name: m.medicineName, value: m.revenue, qty: m.quantitySold, color: SERIES_COLORS[i] }));
     if (rest.length > 0) {
       rows.push({
         name: "Other",
         value: rest.reduce((sum, m) => sum + m.revenue, 0),
         qty: rest.reduce((sum, m) => sum + m.quantitySold, 0),
-        color: categoricalPalette[6],
+        color: OTHER_COLOR,
       });
     }
     return rows.filter((r) => r.value > 0);
   })();
 
-  const byCategoryBarData = report?.byCategory.map((c, i) => ({
-    name: c.category,
-    revenue: c.revenue,
-    qty: c.quantitySold,
-    color: categoricalPalette[i % categoricalPalette.length],
-  })) ?? [];
-
-  // Suppliers are unbounded — cap to the top 8 by cost (already sorted desc by the API),
-  // matching the same "top 8" cap the Medical Store dashboard uses for its bar charts.
-  const bySupplierBarData = (report?.bySupplier.slice(0, 8) ?? []).map((s, i) => ({
-    name: s.supplierName,
-    totalCost: s.totalCost,
-    count: s.purchaseCount,
-    color: categoricalPalette[i % categoricalPalette.length],
-  }));
+  const byCategoryBarData = (report?.byCategory ?? []).map((c) => ({ name: c.category, value: c.revenue, detail: `${c.quantitySold} sold` }));
+  // Suppliers are unbounded: the top 8 by cost (already sorted by the API).
+  const bySupplierBarData = (report?.bySupplier.slice(0, 8) ?? []).map((s) => ({ name: s.supplierName, value: s.totalCost, detail: `${s.purchaseCount} purchase${s.purchaseCount === 1 ? "" : "s"}` }));
+  const { slots, unit } = report ? buildSlots(report, start, end) : { slots: [] as Slot[], unit: "day" };
+  const trendData = slots.map((slot) => ({ label: slot.label, axisText: slot.axisText, value: slot.net }));
+  const hasMoneyMovement = slots.some((slot) => slot.sales || slot.purchases || slot.refunds);
 
   const stats = [
     { label: "Sales Revenue", value: t ? money(t.salesRevenue) : "…", icon: faChartLine, color: "#126b68" },
@@ -416,6 +440,49 @@ export default function MedicalStoreReportsPage() {
           ))}
         </Grid>
 
+        <Grid templateColumns={{ base: "1fr", xl: "2fr 1fr" }} gap="6" mb="6">
+          <ChartCard title="Revenue over time" subtitle={`Net revenue (sales minus refunds) per ${unit}`}>
+            <Headline value={loading || !t ? "…" : money(t.netRevenue)} note={t ? `${t.salesCount} sale${t.salesCount === 1 ? "" : "s"}${t.saleReturnsRefund > 0 ? ` · ${money(t.saleReturnsRefund)} refunded` : ""}` : undefined} />
+            {loading ? <EmptyChart text="Loading…" height={250} /> : !hasMoneyMovement ? <EmptyChart text="No sales in this period." height={250} /> : <TrendArea data={trendData} valueName="Net revenue" />}
+          </ChartCard>
+          <ChartCard title="From sales to profit" subtitle="How much of what was sold is left as profit">
+            {loading || !t ? (
+              <EmptyChart text="Loading…" />
+            ) : t.salesRevenue === 0 ? (
+              <EmptyChart text="No sales in this period." />
+            ) : (
+              <Funnel
+                steps={[
+                  { label: "Sales revenue", value: t?.salesRevenue ?? 0 },
+                  { label: "After returns", value: t?.netRevenue ?? 0 },
+                  { label: "Profit", value: t?.grossProfit ?? 0, note: "after cost" },
+                ]}
+              />
+            )}
+          </ChartCard>
+        </Grid>
+
+        <Grid templateColumns={{ base: "1fr", lg: "1fr 1fr" }} gap="6" mb="8">
+          <ChartCard title="Money in vs money out" subtitle={`Sales and purchases per ${unit}`}>
+            {loading ? (
+              <EmptyChart text="Loading…" />
+            ) : !hasMoneyMovement ? (
+              <EmptyChart text="Nothing sold or bought in this period." />
+            ) : (
+              <SimpleBars data={slots} series={[{ key: "sales", name: "Sales", color: ACCENT }, { key: "purchases", name: "Purchases", color: ACCENT_LIGHT }]} />
+            )}
+          </ChartCard>
+          <ChartCard title="Top-selling medicines" subtitle="Share of revenue">
+            {loading ? (
+              <EmptyChart text="Loading…" />
+            ) : topMedicinesPieData.length === 0 ? (
+              <EmptyChart text="No sales in this period." />
+            ) : (
+              <DonutWithLegend data={topMedicinesPieData} centerValue={compactMoney(topMedicinesPieData.reduce((sum, m) => sum + m.value, 0))} centerLabel="PKR revenue" height={180} />
+            )}
+          </ChartCard>
+        </Grid>
+
         <Heading size="md" mb="1" letterSpacing="-0.02em">Profit</Heading>
         <Text fontSize="sm" color="#607d76" mb="4">
           Profit = what you sold medicines for, minus what you paid the supplier for them, minus discounts. Returned items are taken out.
@@ -477,106 +544,14 @@ export default function MedicalStoreReportsPage() {
           </Box>
         </Box>
 
-        <Grid templateColumns={{ base: "1fr", lg: "1fr 1fr" }} gap="6" mb="6">
-          <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-            <Box p="5" borderBottom="1px solid #edf2f0">
-              <Heading size="sm">Top-Selling Medicines</Heading>
-            </Box>
-            <Box p="5">
-              {!loading && topMedicinesPieData.length === 0 ? (
-                <Text py="16" textAlign="center" color="#77908b" fontSize="sm">No sales in this period.</Text>
-              ) : (
-                <ResponsiveContainer width="100%" height={280}>
-                  <PieChart margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                    <Pie
-                      data={topMedicinesPieData}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={62}
-                      outerRadius={92}
-                      paddingAngle={topMedicinesPieData.length > 1 ? 3 : 0}
-                      stroke="#ffffff"
-                      strokeWidth={2}
-                    >
-                      {topMedicinesPieData.map((slice) => (
-                        <Cell key={slice.name} fill={slice.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={chartTooltipStyle}
-                      labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                      formatter={(value, _name, item) => [`${money(Number(value))} · ${item.payload.qty} sold`, item.payload.name]}
-                    />
-                    <Legend
-                      verticalAlign="bottom"
-                      align="center"
-                      iconType="circle"
-                      formatter={(value) => <span style={{ color: "#3e5e58", fontSize: 12 }}>{value}</span>}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </Box>
-          </Box>
-
-          <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-            <Box p="5" borderBottom="1px solid #edf2f0">
-              <Heading size="sm">Sales by Category</Heading>
-            </Box>
-            <Box p="5">
-              {!loading && byCategoryBarData.length === 0 ? (
-                <Text py="16" textAlign="center" color="#77908b" fontSize="sm">No sales in this period.</Text>
-              ) : (
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart data={byCategoryBarData} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                    <CartesianGrid vertical={false} stroke="#edf2f0" />
-                    <XAxis type="category" dataKey="name" tick={chartAxisTick} axisLine={false} tickLine={false} />
-                    <YAxis type="number" tick={chartAxisTick} tickFormatter={(v) => compactMoney(Number(v))} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      contentStyle={chartTooltipStyle}
-                      labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                      formatter={(value, _name, item) => [`${money(Number(value))} · ${item.payload.qty} sold`, "Revenue"]}
-                    />
-                    <Bar dataKey="revenue" radius={[4, 4, 0, 0]} barSize={36}>
-                      {byCategoryBarData.map((row) => (
-                        <Cell key={row.name} fill={row.color} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </Box>
-          </Box>
+        <Grid templateColumns={{ base: "1fr", lg: "1fr 1fr" }} gap="6">
+          <ChartCard title="Sales by category" subtitle="Revenue from each kind of medicine">
+            {loading ? <EmptyChart text="Loading…" /> : byCategoryBarData.length === 0 ? <EmptyChart text="No sales in this period." /> : <RankedBars data={byCategoryBarData} detail />}
+          </ChartCard>
+          <ChartCard title="Purchases by supplier" subtitle="Top 8 suppliers by what was bought">
+            {loading ? <EmptyChart text="Loading…" /> : bySupplierBarData.length === 0 ? <EmptyChart text="No purchases in this period." /> : <RankedBars data={bySupplierBarData} color={SERIES_COLORS[1]} detail />}
+          </ChartCard>
         </Grid>
-
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
-            <Heading size="sm">Purchases by Supplier</Heading>
-          </Box>
-          <Box p="5">
-            {!loading && bySupplierBarData.length === 0 ? (
-              <Text py="16" textAlign="center" color="#77908b" fontSize="sm">No purchases in this period.</Text>
-            ) : (
-              <ResponsiveContainer width="100%" height={320}>
-                <BarChart data={bySupplierBarData} margin={{ top: 8, right: 12, left: 4, bottom: 32 }}>
-                  <CartesianGrid vertical={false} stroke="#edf2f0" />
-                  <XAxis type="category" dataKey="name" tick={chartAxisTick} axisLine={false} tickLine={false} angle={-35} textAnchor="end" interval={0} />
-                  <YAxis type="number" tick={chartAxisTick} tickFormatter={(v) => compactMoney(Number(v))} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                    formatter={(value, _name, item) => [`${money(Number(value))} · ${item.payload.count} purchases`, "Total Cost"]}
-                  />
-                  <Bar dataKey="totalCost" radius={[4, 4, 0, 0]} barSize={36}>
-                    {bySupplierBarData.map((row) => (
-                      <Cell key={row.name} fill={row.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </Box>
-        </Box>
       </Box>
     </Box>
   );
