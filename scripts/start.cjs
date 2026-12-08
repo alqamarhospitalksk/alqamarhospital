@@ -11,8 +11,15 @@ const path = require("node:path");
 
 const certs = process.env.NODE_EXTRA_CA_CERTS;
 if (certs) {
+  // Really open and read it: on GoDaddy a permission check (access) says "readable" while the actual
+  // read is refused by the container, which is exactly what Node then hits.
   try {
-    fs.accessSync(certs, fs.constants.R_OK);
+    const fd = fs.openSync(certs, "r");
+    try {
+      fs.readSync(fd, Buffer.alloc(1), 0, 1, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch (error) {
     delete process.env.NODE_EXTRA_CA_CERTS;
     console.log(`[start] NODE_EXTRA_CA_CERTS points to a file the app cannot read (${error.code}); not using it`);
