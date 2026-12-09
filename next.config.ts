@@ -27,11 +27,15 @@ const nextConfig: NextConfig = {
     if (!dev) config.cache = false;
     return config;
   },
-  // The host's build container has little RAM. By default Next starts one worker per CPU it sees (15 there) for
-  // "Collecting page data", each loading the whole app, and the container's OOM killer ended the build with
-  // "Killed" (no .next, so the site answered "Service Unavailable"). Few workers keep the build inside the memory limit.
+  // The host's build container has little RAM, and its build was ended by the OOM killer ("Killed") at
+  // "Collecting page data" (no .next left, so the site answered "Service Unavailable"). Three things keep it small:
+  // - cpus 1: Next starts one worker per CPU it sees (15 on the host), each loading the whole app;
+  // - webpackBuildWorker: our custom webpack() above turns this off by default, which left the compiler's memory
+  //   held in the main process while those workers started; in a worker it is freed when compiling ends;
+  // - webpackMemoryOptimizations: lower peak memory while compiling, slightly slower.
   experimental: {
-    cpus: 2,
+    cpus: 1,
+    webpackBuildWorker: true,
     webpackMemoryOptimizations: true,
   },
   async headers() {
