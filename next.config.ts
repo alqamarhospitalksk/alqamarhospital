@@ -27,6 +27,13 @@ const nextConfig: NextConfig = {
     if (!dev) config.cache = false;
     return config;
   },
+  // The host's build container has little RAM. By default Next starts one worker per CPU it sees (15 there) for
+  // "Collecting page data", each loading the whole app, and the container's OOM killer ended the build with
+  // "Killed" (no .next, so the site answered "Service Unavailable"). Few workers keep the build inside the memory limit.
+  experimental: {
+    cpus: 2,
+    webpackMemoryOptimizations: true,
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
