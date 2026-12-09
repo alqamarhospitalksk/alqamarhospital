@@ -21,6 +21,7 @@ import {
   faNotesMedical,
   faPrint,
   faUserDoctor,
+  faVault,
   faUserPlus,
   faVial,
   type IconDefinition,
@@ -62,7 +63,7 @@ type DeskData = {
   emergency: { visits: number };
   admissions: { inHouse: number; awaitingDischarge: number; admittedToday: number; dischargedToday: number };
   ot: { booked: number; inProgress: number; readyForDischarge: number; newToday: number; dischargedToday: number };
-  collection: { total: number; mine: number; payments: number; byService: { key: string; label: string; amount: number; count: number }[]; byMethod: { method: string; amount: number }[] };
+  collection: { total: number; mine: number; payments: number; cashInHand: number; byService: { key: string; label: string; amount: number; count: number }[]; byMethod: { method: string; amount: number }[] };
   activity: ActivityRow[];
 };
 
@@ -161,6 +162,9 @@ export default function OperatorDashboard() {
           <KpiTile label="Emergency visits" value={formatNumber(data?.emergency.visits ?? 0)} icon={faKitMedical} color={series.orange} />
           <KpiTile label="In-patients now" value={formatNumber(data?.admissions.inHouse ?? 0)} icon={faBedPulse} color="#0e7490" />
           <KpiTile label="Open OT cases" value={formatNumber(otOpen)} icon={faBed} color={status.critical} />
+          {/* Falls to 0 once the operator has paid doctors and handed the rest over at "Close my day". */}
+          <KpiTile label="Cash in hand" value={<Money value={data?.collection.cashInHand ?? 0} size="inherit" />} icon={faVault} color={status.good} />
+          <KpiTile label="OPD collected" value={<Money value={serviceAmount("OPD")} size="inherit" />} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Collected at desk" value={<Money value={data?.collection.total ?? 0} size="inherit" />} icon={faCashRegister} color={status.good} />
           {/* Today's paid lab and X-ray slips, taken from the same desk collection total. */}
           <KpiTile label="Laboratory collected" value={<Money value={serviceAmount("LABORATORY")} size="inherit" />} icon={faFlask} color={series.orange} />

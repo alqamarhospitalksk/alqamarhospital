@@ -8,6 +8,7 @@ import { paymentInclude, paymentSource, serviceLabels } from "../../../../lib/pa
 import { ACTIVE_STATUSES } from "../../../../lib/admission";
 import { doctorSchedule, isDoctorAvailable } from "../../../../lib/doctor-availability";
 import { receiptPatient } from "../../../../lib/walk-in";
+import { drawerSummary } from "../../../../lib/operator-drawer";
 
 // The front desk's view of today: counts of what came through the counter, what is still
 // waiting (lab results, discharges, open OT cases) and the money the desk took. It deliberately
@@ -32,6 +33,7 @@ export async function GET() {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
+  const drawer = await drawerSummary(user.id, now);
   const [allVisits, returnedVisits, newPatients, receipts, emergencies, inHouse, awaitingDischarge, admittedToday, dischargedToday, otOpen, otNewToday, otDischargedToday, payments, doctors] = await Promise.all([
     db.opdVisit.findMany({
       where: { visitDate: { gte: dateColStart, lt: dateColEnd } },
@@ -206,6 +208,8 @@ export async function GET() {
       total: deskTotal,
       mine,
       payments: deskPayments.length,
+      // Cash this operator still holds (taken, minus handed back and paid to doctors, since their last closing).
+      cashInHand: drawer.expectedCash,
       byService: [...byService.entries()].map(([key, value]) => ({ key, label: serviceLabels[key] ?? key, ...value })).sort((a, b) => b.amount - a.amount),
       byMethod: [...byMethod.entries()].map(([method, value]) => ({ method, amount: value })).sort((a, b) => b.amount - a.amount),
     },

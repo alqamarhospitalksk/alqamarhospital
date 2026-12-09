@@ -89,6 +89,8 @@ model User {
   medicinePurchaseReturns  MedicinePurchaseReturn[]
   supplierPayments         SupplierPayment[]
   medicineDayClosings      MedicineDayClosing[]
+  operatorClosings         OperatorDayClosing[]      @relation("OperatorClosedBy")
+  receivedHandovers        OperatorDayClosing[]      @relation("OperatorClosingReceivedBy")
   admissions               Admission[]
   admissionCharges         AdmissionCharge[]
 
@@ -747,6 +749,38 @@ model MedicineDayClosing {
   closedBy     User     @relation(fields: [closedById], references: [id])
 
   @@map("medicine_day_closings")
+}
+
+// The front desk's end-of-duty closing. An operator counts the cash left in the drawer after paying doctors
+// and hands it to management, who confirms receiving it. It moves custody of money that is already recorded
+// as income (Payment) and expense (Expense), so it never creates either. The period runs from the operator's
+// previous closing (`periodStart`) to `closedAt`.
+model OperatorDayClosing {
+  id            Int       @id @default(autoincrement())
+  operatorId    Int       @map("operator_id")
+  periodStart   DateTime  @map("period_start")
+  closedAt      DateTime  @default(now()) @map("closed_at")
+  cashCollected Decimal   @map("cash_collected") @db.Decimal(12, 2)
+  cashRefunds   Decimal   @map("cash_refunds") @db.Decimal(12, 2)
+  doctorPayouts Decimal   @map("doctor_payouts") @db.Decimal(12, 2)
+  // Card, bank and online money taken in the period: shown for information, it is not in the drawer.
+  nonCashCollected Decimal @default(0) @map("non_cash_collected") @db.Decimal(12, 2)
+  expectedCash  Decimal   @map("expected_cash") @db.Decimal(12, 2)
+  countedCash   Decimal   @map("counted_cash") @db.Decimal(12, 2)
+  difference    Decimal   @db.Decimal(12, 2)
+  note          String?   @db.VarChar(500)
+  // PENDING until management confirms the cash, then RECEIVED.
+  status        String    @default("PENDING") @db.VarChar(20)
+  receivedById  Int?      @map("received_by_id")
+  receivedAt    DateTime? @map("received_at")
+  receivedAmount Decimal? @map("received_amount") @db.Decimal(12, 2)
+  receivedNote  String?   @map("received_note") @db.VarChar(500)
+  operator      User      @relation("OperatorClosedBy", fields: [operatorId], references: [id])
+  receivedBy    User?     @relation("OperatorClosingReceivedBy", fields: [receivedById], references: [id])
+
+  @@index([operatorId, closedAt])
+  @@index([status])
+  @@map("operator_day_closings")
 }
 
 model MedicineItem {

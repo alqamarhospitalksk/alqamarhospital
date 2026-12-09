@@ -193,9 +193,10 @@ export async function doctorBalancesLifetime() {
     doctorPayoutTotals(),
   ]);
   const byDoctor = doctors.map((doc) => {
-    const earned = shareFromTotals(doc, totalsFor(doc.id)).doctorShare;
+    const share = shareFromTotals(doc, totalsFor(doc.id));
+    const earned = share.doctorShare;
     const paid = paidTo(doc.id);
-    return { id: doc.id, name: doc.name, earned, paid, balance: earned - paid };
+    return { id: doc.id, name: doc.name, specialization: doc.specialization, totalCollected: share.totalCollected, earned, paid, balance: earned - paid };
   });
   const totalEarned = byDoctor.reduce((sum, d) => sum + d.earned, 0);
   const totalPaid = byDoctor.reduce((sum, d) => sum + d.paid, 0);
