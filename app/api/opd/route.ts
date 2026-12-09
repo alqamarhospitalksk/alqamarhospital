@@ -6,15 +6,37 @@ import { runTransaction } from "../../../lib/transaction";
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorSchedule, parseAvailabilityDays } from "../../../lib/doctor-availability";
 
-export async function GET() {
+// "2026-12-09" -> that calendar day as a `@db.Date` boundary (see lib/date-range.ts), or null when it is not a date.
+function dayBoundary(value: string | null, plusDays = 0) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const day = new Date(`${value}T00:00:00`);
+  if (isNaN(day.getTime())) return null;
+  day.setDate(day.getDate() + plusDays);
+  return toDateColumnBoundary(day);
+}
+
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   const denied = roleError(user, ["OPERATOR", "MANAGEMENT"]);
   if (denied) return denied;
 
+  // The desk's history shows one day (today) unless it asks for a range (?from=&to=, yyyy-mm-dd, both days
+  // included), optionally for one doctor (?doctorId=). Without a range it keeps the old "latest 40 visits".
+  const params = new URL(request.url).searchParams;
+  const from = dayBoundary(params.get("from"));
+  const until = dayBoundary(params.get("to") ?? params.get("from"), 1);
+  const doctorId = Number(params.get("doctorId"));
+  const ranged = from && until;
+  if (ranged && from >= until) return NextResponse.json({ error: "The 'to' date must not be before the 'from' date." }, { status: 400 });
+
   const visits = await db.opdVisit.findMany({
+    where: {
+      ...(ranged ? { visitDate: { gte: from, lt: until } } : {}),
+      ...(Number.isInteger(doctorId) && doctorId > 0 ? { doctorId } : {}),
+    },
     orderBy: { id: "desc" },
-    take: 40,
+    take: ranged ? 2000 : 40,
     include: {
       patient: true,
       doctor: true,

@@ -32,6 +32,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 import { type DaySchedule, formatScheduleLines } from "../../lib/doctor-availability";
 import { formatTime } from "../../lib/format-date";
 
@@ -61,6 +62,7 @@ type Doctor = {
   availabilityTo: string | null;
 };
 type VisitDoctor = {
+  id?: number;
   name: string;
   specialization: string;
   nameUrdu?: string | null;
@@ -162,6 +164,10 @@ export default function OpdPage() {
   const [showSlipModal, setShowSlipModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
+  // The history shows today by default; the desk can widen the dates or pick one doctor.
+  const [historyFrom, setHistoryFrom] = useState(() => localDateString());
+  const [historyTo, setHistoryTo] = useState(() => localDateString());
+  const [historyDoctorId, setHistoryDoctorId] = useState("");
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
   const [returnVisitItem, setReturnVisitItem] = useState<Visit | null>(null);
@@ -184,19 +190,33 @@ export default function OpdPage() {
   const [showDoctorDropdown, setShowDoctorDropdown] = useState(false);
   const doctorSearchRef = useRef<HTMLDivElement>(null);
 
+  // Visits registered between two dates (both included). Called with the new dates when a picker changes,
+  // because the state has not updated yet at that moment.
+  async function loadHistory(from = historyFrom, to = historyTo) {
+    try {
+      const response = await fetch(`/api/opd?from=${from}&to=${to}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(result.error ?? "Unable to load the OPD history.");
+        return;
+      }
+      setHistoryVisits(result.visits ?? []);
+    } catch {
+      toast.error("Unable to load the OPD history.");
+    }
+  }
+
   async function loadInitialData() {
     try {
-      const [patientRes, doctorRes, historyRes, settingsRes] = await Promise.all([
+      const [patientRes, doctorRes, settingsRes] = await Promise.all([
         fetch("/api/patients?q="),
         fetch("/api/doctors"),
-        fetch("/api/opd"),
         fetch("/api/hospital-settings"),
       ]);
       const patientResult = await patientRes.json();
       const doctorResult = await doctorRes.json();
-      const historyResult = await historyRes.json();
+      void loadHistory();
       if (doctorRes.ok) setDoctors(doctorResult.doctors);
-      if (historyRes.ok) setHistoryVisits(historyResult.visits ?? []);
       if (settingsRes.ok) {
         const settingsResult = await settingsRes.json();
         setHospitalSettings(settingsResult.settings);
@@ -445,7 +465,21 @@ export default function OpdPage() {
     setShowDoctorDropdown(false);
   }
 
+  // Patients each doctor saw in the chosen dates. A returned slip is not a patient seen, so it is left out.
+  const seenByDoctor = new Map<number, { name: string; patients: number }>();
+  for (const v of historyVisits) {
+    if (v.status === "RETURNED" || v.doctor.id === undefined) continue;
+    const row = seenByDoctor.get(v.doctor.id) ?? { name: v.doctor.name, patients: 0 };
+    row.patients += 1;
+    seenByDoctor.set(v.doctor.id, row);
+  }
+  const doctorCounts = [...seenByDoctor.entries()].map(([id, row]) => ({ id, ...row })).sort((a, b) => b.patients - a.patients || a.name.localeCompare(b.name));
+  const patientsSeen = doctorCounts.reduce((sum, row) => sum + row.patients, 0);
+  const returnedSlips = historyVisits.filter((v) => v.status === "RETURNED").length;
+  const rangeLabel = historyFrom === historyTo ? (historyFrom === localDateString() ? "today" : new Date(`${historyFrom}T00:00:00`).toLocaleDateString("en-GB")) : "in these dates";
+
   const filteredHistory = historyVisits.filter((v) => {
+    if (historyDoctorId && String(v.doctor.id) !== historyDoctorId) return false;
     if (!searchFilter.trim()) return true;
     const q = searchFilter.toLowerCase();
     return (
@@ -799,6 +833,79 @@ export default function OpdPage() {
                 borderRadius="8px"
               />
             </Flex>
+
+            {/* Dates and doctor: how many patients each doctor saw. Today unless the desk picks other dates. */}
+            <Flex mt="4" gap="3" align="center" flexWrap="wrap">
+              <LedgerDateFilter
+                from={historyFrom}
+                to={historyTo}
+                onChange={(from, to) => {
+                  setHistoryFrom(from);
+                  setHistoryTo(to);
+                  setHistoryPage(1);
+                  if (from && to) void loadHistory(from, to);
+                }}
+              />
+              <NativeSelect.Root width="230px" size="sm">
+                <NativeSelect.Field
+                  value={historyDoctorId}
+                  onChange={(event) => {
+                    setHistoryDoctorId(event.target.value);
+                    setHistoryPage(1);
+                  }}
+                >
+                  <option value="">All doctors</option>
+                  {doctors.map((doctor) => (
+                    <option key={doctor.id} value={String(doctor.id)}>{doctor.name}</option>
+                  ))}
+                </NativeSelect.Field>
+                <NativeSelect.Indicator />
+              </NativeSelect.Root>
+              {(historyFrom !== localDateString() || historyTo !== localDateString() || historyDoctorId) && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  color="#126b68"
+                  onClick={() => {
+                    const today = localDateString();
+                    setHistoryFrom(today);
+                    setHistoryTo(today);
+                    setHistoryDoctorId("");
+                    setHistoryPage(1);
+                    void loadHistory(today, today);
+                  }}
+                >
+                  Back to today
+                </Button>
+              )}
+            </Flex>
+
+            <Flex mt="3" gap="2" flexWrap="wrap" align="center">
+              <Badge bg="#126b68" color="white" fontWeight="800" borderRadius="full" px="3" py="1">
+                {patientsSeen} patient{patientsSeen === 1 ? "" : "s"} seen {rangeLabel}
+              </Badge>
+              {doctorCounts.map((row) => (
+                <Button
+                  key={row.id}
+                  size="xs"
+                  variant="outline"
+                  borderRadius="full"
+                  borderColor={String(row.id) === historyDoctorId ? "#126b68" : "#c8dad5"}
+                  bg={String(row.id) === historyDoctorId ? "#e9f1ef" : "white"}
+                  color="#123d3b"
+                  title="Show only this doctor's patients"
+                  onClick={() => {
+                    setHistoryDoctorId(String(row.id) === historyDoctorId ? "" : String(row.id));
+                    setHistoryPage(1);
+                  }}
+                >
+                  {row.name}: <Box as="span" fontWeight="800">{row.patients}</Box>
+                </Button>
+              ))}
+              {returnedSlips > 0 && (
+                <Text fontSize="xs" color="#77908b">{returnedSlips} returned slip{returnedSlips === 1 ? "" : "s"} not counted</Text>
+              )}
+            </Flex>
           </Box>
 
           <Box overflowX="auto">
@@ -806,6 +913,7 @@ export default function OpdPage() {
               <Table.Header>
                 <Table.Row bg="#fafcfb">
                   <Table.ColumnHeader>OPD Number</Table.ColumnHeader>
+                  <Table.ColumnHeader>Date &amp; Time</Table.ColumnHeader>
                   <Table.ColumnHeader>Token #</Table.ColumnHeader>
                   <Table.ColumnHeader>Patient Details</Table.ColumnHeader>
                   <Table.ColumnHeader>Consultant Doctor</Table.ColumnHeader>
@@ -816,9 +924,9 @@ export default function OpdPage() {
               <Table.Body>
                 {filteredHistory.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}>
+                    <Table.Cell colSpan={7}>
                       <Text py="8" textAlign="center" color="#77908b">
-                        No OPD visits found in history.
+                        No OPD visits found for these dates.
                       </Text>
                     </Table.Cell>
                   </Table.Row>
@@ -827,6 +935,14 @@ export default function OpdPage() {
                     <Table.Row key={item.opdNumber} _hover={{ bg: "#f9fbfa" }}>
                       <Table.Cell fontWeight="800" color="#126b68">
                         {item.opdNumber}
+                      </Table.Cell>
+                      <Table.Cell whiteSpace="nowrap">
+                        <Text fontSize="sm" fontWeight="600">
+                          {item.createdAt ? new Date(item.createdAt).toLocaleDateString("en-GB") : ""}
+                        </Text>
+                        <Text fontSize="xs" color="#607d76">
+                          {item.createdAt ? formatTime(item.createdAt) : ""}
+                        </Text>
                       </Table.Cell>
                       <Table.Cell>
                         <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="2">
