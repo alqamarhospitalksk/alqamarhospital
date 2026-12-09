@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { DateInput } from "./date-input";
+import { localDateString } from "./ledger-date-filter";
 import { useRouter } from "next/navigation";
 import { Box, Button, Flex, Grid, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -40,6 +42,7 @@ import {
   Money,
   Panel,
   RankedBars,
+  Segmented,
   StatLine,
   chartAxisTick,
   chartGrid,
@@ -53,6 +56,7 @@ import {
 type DoctorRow = { id: number; name: string; specialization: string; patients: number; free: number; lastToken: number; onDutyNow: boolean };
 type TestRow = { module: string; receipts: number; items: number; ready: number; pending: number; readyToPrint: number };
 type ActivityRow = { kind: "OPD" | "TEST" | "EMERGENCY" | "ADMISSION" | "OT"; at: string; patient: string; mrNumber: string; detail: string };
+type PeriodKey = "shift" | "today" | "yesterday" | "week" | "custom";
 type DeskData = {
   generatedAt: string;
   user: { name: string };
@@ -65,6 +69,7 @@ type DeskData = {
   ot: { booked: number; inProgress: number; readyForDischarge: number; newToday: number; dischargedToday: number };
   collection: { total: number; mine: number; payments: number; cashInHand: number; byService: { key: string; label: string; amount: number; count: number }[]; byMethod: { method: string; amount: number }[] };
   activity: ActivityRow[];
+  period: { key: PeriodKey; from: string; until: string; ownOnly: boolean; testReceipts: number; emergencyVisits: number };
 };
 
 // Live screen: refresh every minute while the tab is open (usePolling pauses it when hidden).
@@ -79,6 +84,15 @@ const activityLook: Record<ActivityRow["kind"], { label: string; icon: IconDefin
   ADMISSION: { label: "Admission", icon: faHospitalUser, color: "#0e7490" },
   OT: { label: "OT", icon: faBed, color: status.critical },
 };
+
+const periodOptions: { value: PeriodKey; label: string }[] = [
+  { value: "shift", label: "This shift" },
+  { value: "today", label: "Today" },
+  { value: "yesterday", label: "Yesterday" },
+  { value: "week", label: "This week" },
+  { value: "custom", label: "Custom" },
+];
+const periodNames: Record<PeriodKey, string> = { shift: "This shift", today: "Today", yesterday: "Yesterday", week: "This week", custom: "Custom dates" };
 
 const hourLabel = (hour: number) => `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? "am" : "pm"}`;
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
@@ -105,8 +119,19 @@ export default function OperatorDashboard() {
   const router = useRouter();
   const [data, setData] = useState<DeskData | null>(null);
 
-  async function load() {
-    const response = await fetch("/api/dashboard/operator");
+  // The money and count cards follow this period (the operator's own figures only); the rest stays live for today.
+  const [period, setPeriod] = useState<PeriodKey>("shift");
+  const [customFrom, setCustomFrom] = useState(() => localDateString(6));
+  const [customTo, setCustomTo] = useState(() => localDateString());
+
+  async function load(next?: { period?: PeriodKey; from?: string; to?: string }) {
+    const key = next?.period ?? period;
+    const query = new URLSearchParams({ period: key });
+    if (key === "custom") {
+      query.set("from", next?.from ?? customFrom);
+      query.set("to", next?.to ?? customTo);
+    }
+    const response = await fetch(`/api/dashboard/operator?${query}`);
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       toast.error(body.error ?? "Unable to load today's figures.");
@@ -115,7 +140,17 @@ export default function OperatorDashboard() {
     setData(body);
   }
 
-  usePolling(load, POLL_MS);
+  usePolling(() => load(), POLL_MS);
+
+  function choosePeriod(next: PeriodKey) {
+    setPeriod(next);
+    void load({ period: next }).catch(() => undefined);
+  }
+  function chooseCustom(from: string, to: string) {
+    setCustomFrom(from);
+    setCustomTo(to);
+    if (from && to && from <= to) void load({ period: "custom", from, to }).catch(() => undefined);
+  }
 
   const now = data ? new Date(data.generatedAt) : new Date();
   const dateText = now.toLocaleDateString("en-PK", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -130,7 +165,7 @@ export default function OperatorDashboard() {
   const busiest = flow.reduce<(typeof flow)[number] | null>((best, h) => (!best || h.opd + h.tests + h.emergency > best.opd + best.tests + best.emergency ? h : best), null);
 
   const tests = data?.tests ?? [];
-  const testReceipts = tests.reduce((sum, t) => sum + t.receipts, 0);
+  const testReceipts = tests.reduce((sum, t) => sum + t.receipts, 0); // today, whole desk: the "Test results" work list below
   const readyToPrint = tests.reduce((sum, t) => sum + t.readyToPrint, 0);
   const otOpen = data ? data.ot.booked + data.ot.inProgress + data.ot.readyForDischarge : 0;
   const maxPatients = Math.max(1, ...(data?.doctors ?? []).map((d) => d.patients));
@@ -156,10 +191,31 @@ export default function OperatorDashboard() {
       />
 
       <DashboardBody>
+        {/* Explanation on the left, period buttons on the right (they wrap under it on a phone). */}
+        <Flex align="center" justify="space-between" gap="3" flexWrap="wrap">
+          <Text fontSize="xs" color={ink.muted} minW="0" flex="1 1 260px">
+            {data
+              ? period === "shift"
+                ? `Your own figures since your last close, ${new Date(data.period.from).toLocaleDateString("en-GB")} ${timeOf(data.period.from)}. They start again from 0 after "Close my day".`
+                : `Your own figures for ${periodNames[period].toLowerCase()}. Cash in hand and the live counts are always right now.`
+              : ""}
+          </Text>
+          <Flex align="center" justify="flex-end" gap="3" flexWrap="wrap">
+            {period === "custom" && (
+              <Flex align="center" gap="2" flexWrap="wrap">
+                <DateInput size="sm" value={customFrom} max={customTo} onChange={(event) => chooseCustom(event.target.value, customTo)} w="150px" borderRadius="8px" bg="white" />
+                <Text fontSize="sm" color={ink.secondary}>to</Text>
+                <DateInput size="sm" value={customTo} min={customFrom} max={localDateString()} onChange={(event) => chooseCustom(customFrom, event.target.value)} w="150px" borderRadius="8px" bg="white" />
+              </Flex>
+            )}
+            <Segmented options={periodOptions} value={period} onChange={choosePeriod} />
+          </Flex>
+        </Flex>
+
         <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={data ? 1 : 0.6}>
           <KpiTile label="OPD patients" value={formatNumber(data?.opd.visits ?? 0)} icon={faNotesMedical} color={series.teal} />
-          <KpiTile label="Test receipts" value={formatNumber(testReceipts)} icon={faFlask} color={series.violet} />
-          <KpiTile label="Emergency visits" value={formatNumber(data?.emergency.visits ?? 0)} icon={faKitMedical} color={series.orange} />
+          <KpiTile label="Test receipts" value={formatNumber(data?.period.testReceipts ?? 0)} icon={faFlask} color={series.violet} />
+          <KpiTile label="Emergency visits" value={formatNumber(data?.period.emergencyVisits ?? 0)} icon={faKitMedical} color={series.orange} />
           <KpiTile label="In-patients now" value={formatNumber(data?.admissions.inHouse ?? 0)} icon={faBedPulse} color="#0e7490" />
           <KpiTile label="Open OT cases" value={formatNumber(otOpen)} icon={faBed} color={status.critical} />
           {/* Falls to 0 once the operator has paid doctors and handed the rest over at "Close my day". */}
@@ -311,7 +367,7 @@ export default function OperatorDashboard() {
             <StatLine label="Ready for discharge" value={data?.ot.readyForDischarge ?? 0} />
           </Panel>
 
-          <Panel title="Today's collection" icon={faCashRegister} iconColor={status.good} gridColumn={{ md: "span 2", xl: "auto" }}>
+          <Panel title={`${periodNames[period]} collection`} icon={faCashRegister} iconColor={status.good} gridColumn={{ md: "span 2", xl: "auto" }}>
             <Flex align="end" justify="space-between" gap="3" mb="3" flexWrap="wrap">
               <Money value={data?.collection.total ?? 0} size="2xl" />
               <Flex gap="1.5" flexWrap="wrap">
@@ -323,7 +379,7 @@ export default function OperatorDashboard() {
               </Flex>
             </Flex>
             <RankedBars
-              emptyText="No payments taken yet today."
+              emptyText="No payments taken in this period."
               rows={(data?.collection.byService ?? []).map((row) => ({ key: row.key, label: row.label, value: row.amount, display: formatNumber(row.amount), note: `×${row.count}` }))}
             />
             {data && data.opd.freeVisits > 0 && (
@@ -338,7 +394,7 @@ export default function OperatorDashboard() {
             )}
             {data && data.opd.returned > 0 && (
               <Text fontSize="xs" color={ink.muted} mt="1">
-                {data.opd.returned} OPD slip{data.opd.returned === 1 ? "" : "s"} returned today, PKR {formatNumber(data.opd.returnedAmount)} handed back.
+                {data.opd.returned} OPD slip{data.opd.returned === 1 ? "" : "s"} returned in this period, PKR {formatNumber(data.opd.returnedAmount)} handed back.
               </Text>
             )}
           </Panel>

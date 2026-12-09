@@ -71,7 +71,7 @@ MEDICAL_STORE are redirected to `/lab` and `/medical-store`. Nav is in `app/work
 
 | Role | Pages |
 |---|---|
-| OPERATOR (front desk) | `/` dashboard (today only: counts, pending results, desk collection; API `app/api/dashboard/operator`), `/patients`, `/opd`, `/diagnostics` (tests billing), `/results`, `/admissions` (+ `/admissions/[id]`), `/ot`, `/emergency`, `/doctor-payout` (pay doctors, close the day) |
+| OPERATOR (front desk) | `/` dashboard (API `app/api/dashboard/operator`; the money and count cards follow a period button: this shift = since the operator's last closing, today, yesterday, this week, custom up to 31 days, and show only that login's own figures; pending results, in-patients and cash in hand are always live), `/patients`, `/opd`, `/diagnostics` (tests billing), `/results`, `/admissions` (+ `/admissions/[id]`), `/ot`, `/emergency`, `/doctor-payout` (pay doctors, close the day) |
 | MANAGEMENT | `/` dashboard, `/doctors`, `/reports`, `/payouts`, `/employees`, `/expenses`, `/hospital-settings`, `/inventory`, `/rooms` (beds + admission technician fees), `/handovers` (confirm cash handed over by operators), `/users` |
 | LAB | `/lab`, `/lab/upload` (enter results), `/configuration` (test and price catalog with result templates) |
 | MEDICAL_STORE | `/medical-store/**`: catalog, suppliers, supplier-payments, purchase, reorder, sell (POS; `?admissionId=` / `?otCaseId=` = in-patient credit mode), inpatients, day-closing, adjustments, stock-count, stock-history, expiry, returns/sale, returns/purchase, reports |

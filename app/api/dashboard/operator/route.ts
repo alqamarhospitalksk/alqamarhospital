@@ -20,7 +20,13 @@ const TEST_MODULES = ["LABORATORY", "X-RAY", "ULTRASOUND", "ECG", "ECO"];
 
 const amount = (value: { toString(): string }) => Number(value.toString());
 
-export async function GET() {
+// The period the money and count cards cover. An operator sees only their own figures; the period is
+// "this shift" (since their last closing), today, yesterday, this week (Monday on) or up to 31 days of their choice.
+const PERIODS = ["shift", "today", "yesterday", "week", "custom"] as const;
+type PeriodKey = (typeof PERIODS)[number];
+const MAX_CUSTOM_DAYS = 31;
+
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   const denied = roleError(user, ["OPERATOR", "MANAGEMENT"]);
@@ -34,7 +40,42 @@ export async function GET() {
   const dateColEnd = toDateColumnBoundary(end);
 
   const drawer = await drawerSummary(user.id, now);
-  const [allVisits, returnedVisits, newPatients, receipts, emergencies, inHouse, awaitingDischarge, admittedToday, dischargedToday, otOpen, otNewToday, otDischargedToday, payments, doctors] = await Promise.all([
+
+  const params = new URL(request.url).searchParams;
+  const requested = params.get("period") as PeriodKey | null;
+  const key: PeriodKey = requested && PERIODS.includes(requested) ? requested : "shift";
+  let periodFrom = start;
+  let periodUntil = end;
+  let fromIsExclusive = false;
+  if (key === "shift") {
+    // The same boundary the cash drawer uses, so a closing makes these cards start again from 0.
+    periodFrom = drawer.since;
+    periodUntil = new Date(now.getTime() + 1);
+    fromIsExclusive = true;
+  } else if (key === "yesterday") {
+    periodFrom = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    periodUntil = start;
+  } else if (key === "week") {
+    periodFrom = new Date(start);
+    periodFrom.setDate(periodFrom.getDate() - ((start.getDay() + 6) % 7)); // back to Monday
+  } else if (key === "custom") {
+    const day = (name: string) => {
+      const value = params.get(name);
+      const parsed = value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null;
+      return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
+    };
+    const from = day("from");
+    const to = day("to");
+    if (!from || !to || from > to || to >= end) return NextResponse.json({ error: "Choose a valid From and To date (not after today)." }, { status: 400 });
+    if ((to.getTime() - from.getTime()) / 86400000 >= MAX_CUSTOM_DAYS) return NextResponse.json({ error: `Choose at most ${MAX_CUSTOM_DAYS} days.` }, { status: 400 });
+    periodFrom = from;
+    periodUntil = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
+  }
+  const createdIn = fromIsExclusive ? { gt: periodFrom, lt: periodUntil } : { gte: periodFrom, lt: periodUntil };
+  // An operator's cards hold only what that login took; management previewing this screen sees the whole desk.
+  const ownOnly = user.role === "OPERATOR";
+  const byMe = ownOnly ? { createdById: user.id } : {};
+  const [allVisits, newPatients, receipts, emergencies, inHouse, awaitingDischarge, admittedToday, dischargedToday, otOpen, otNewToday, otDischargedToday, payments, doctors, periodVisits, periodReturned, periodReceipts, periodEmergency] = await Promise.all([
     db.opdVisit.findMany({
       where: { visitDate: { gte: dateColStart, lt: dateColEnd } },
       orderBy: { createdAt: "asc" },
@@ -50,8 +91,6 @@ export async function GET() {
         payments: { orderBy: { id: "asc" }, take: 1, select: { method: true } },
       },
     }),
-    // Slips taken back today (whatever day they were issued): the cash handed back at the counter.
-    db.opdVisit.findMany({ where: { status: "RETURNED", returnedAt: { gte: start, lt: end } }, select: { consultationFee: true } }),
     db.patient.count({ where: { createdAt: { gte: start, lt: end } } }),
     db.diagnosticReceipt.findMany({
       where: { createdAt: { gte: start, lt: end }, status: { not: "CANCELLED" } },
@@ -85,16 +124,28 @@ export async function GET() {
       select: { id: true, caseNumber: true, createdAt: true, procedureName: true, patient: { select: { name: true, mrNumber: true } } },
     }),
     db.otCase.count({ where: { status: "DISCHARGED", dischargeDate: { gte: start, lt: end } } }),
-    db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID" }, include: paymentInclude }),
+    // The cards' money: payments in the chosen period (this login's own for an operator).
+    db.payment.findMany({ where: { ...byMe, createdAt: createdIn, status: "PAID" }, include: paymentInclude }),
     db.doctor.findMany({
       where: { active: true },
       select: { id: true, name: true, specialization: true, availability: true, availabilityDays: true, availabilityFrom: true, availabilityTo: true, availabilitySchedule: true },
     }),
+    db.opdVisit.findMany({
+      where: { ...byMe, createdAt: createdIn },
+      select: { status: true, discountAmount: true, payments: { orderBy: { id: "asc" }, take: 1, select: { method: true } } },
+    }),
+    // Slips taken back in the period (whatever day they were issued): the money handed back at the counter.
+    db.opdVisit.findMany({ where: { status: "RETURNED", returnedAt: createdIn, ...(ownOnly ? { returnedById: user.id } : {}) }, select: { consultationFee: true } }),
+    db.diagnosticReceipt.count({ where: { ...byMe, createdAt: createdIn, status: { not: "CANCELLED" } } }),
+    db.emergencyVisit.count({ where: { ...byMe, createdAt: createdIn } }),
   ]);
+
+  // The cards' own OPD figures (period, this login), apart from the desk-wide day lists below.
+  const periodActive = periodVisits.filter((visit) => visit.status === "ACTIVE");
+  const periodDiscounted = periodActive.filter((visit) => amount(visit.discountAmount) > 0);
 
   // A returned slip is not a patient seen: it is counted on its own line below.
   const visits = allVisits.filter((visit) => visit.status === "ACTIVE");
-  const discountedVisits = visits.filter((visit) => amount(visit.discountAmount) > 0);
 
   // Front-desk activity per hour of the day.
   const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, opd: 0, tests: 0, emergency: 0 }));
@@ -122,16 +173,12 @@ export async function GET() {
       scheduledToday,
     });
   }
-  let freeVisits = 0;
   let newPatientVisits = 0;
   for (const visit of visits) {
     const row = doctorRows.get(visit.doctorId) ?? { id: visit.doctorId, name: visit.doctor.name, specialization: "", patients: 0, free: 0, lastToken: 0, onDutyNow: false, scheduledToday: false };
     row.patients += 1;
     row.lastToken = Math.max(row.lastToken, visit.dailyToken);
-    if (visit.payments[0]?.method === "FREE") {
-      row.free += 1;
-      freeVisits += 1;
-    }
+    if (visit.payments[0]?.method === "FREE") row.free += 1;
     if (visit.patient.createdAt >= start) newPatientVisits += 1;
     doctorRows.set(visit.doctorId, row);
   }
@@ -188,16 +235,17 @@ export async function GET() {
     generatedAt: now.toISOString(),
     user: { name: user.name || user.username },
     opd: {
-      visits: visits.length,
+      visits: periodActive.length,
       uniquePatients: new Set(visits.map((v) => v.patient.mrNumber)).size,
-      freeVisits,
+      freeVisits: periodActive.filter((visit) => visit.payments[0]?.method === "FREE").length,
       newPatientVisits,
       newPatients,
-      returned: returnedVisits.length,
-      returnedAmount: returnedVisits.reduce((sum, visit) => sum + amount(visit.consultationFee), 0),
-      discounted: discountedVisits.length,
-      discountedAmount: discountedVisits.reduce((sum, visit) => sum + amount(visit.discountAmount), 0),
+      returned: periodReturned.length,
+      returnedAmount: periodReturned.reduce((sum, visit) => sum + amount(visit.consultationFee), 0),
+      discounted: periodDiscounted.length,
+      discountedAmount: periodDiscounted.reduce((sum, visit) => sum + amount(visit.discountAmount), 0),
     },
+    period: { key, from: periodFrom.toISOString(), until: periodUntil.toISOString(), ownOnly, testReceipts: periodReceipts, emergencyVisits: periodEmergency },
     doctors: doctorList,
     hourly,
     tests,
