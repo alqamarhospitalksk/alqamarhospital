@@ -12,6 +12,8 @@ import {
   faCircleCheck,
   faClockRotateLeft,
   faFlask,
+  faHeartPulse,
+  faWaveSquare,
   faXRay,
   faHospitalUser,
   faHourglassHalf,
@@ -76,16 +78,6 @@ const activityLook: Record<ActivityRow["kind"], { label: string; icon: IconDefin
   ADMISSION: { label: "Admission", icon: faHospitalUser, color: "#0e7490" },
   OT: { label: "OT", icon: faBed, color: status.critical },
 };
-
-const quickActions = [
-  { label: "New patient", icon: faUserPlus, href: "/patients" },
-  { label: "OPD token", icon: faNotesMedical, href: "/opd" },
-  { label: "Book tests", icon: faFlask, href: "/diagnostics" },
-  { label: "Lab results", icon: faVial, href: "/results" },
-  { label: "Admissions", icon: faHospitalUser, href: "/admissions" },
-  { label: "OT cases", icon: faBed, href: "/ot" },
-  { label: "Emergency", icon: faKitMedical, href: "/emergency" },
-];
 
 const hourLabel = (hour: number) => `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? "am" : "pm"}`;
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
@@ -163,34 +155,6 @@ export default function OperatorDashboard() {
       />
 
       <DashboardBody>
-        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", sm: "repeat(4, minmax(0, 1fr))", "2xl": "repeat(7, minmax(0, 1fr))" }} gap="2.5">
-          {quickActions.map((action) => (
-            <Button
-              key={action.href}
-              onClick={() => router.push(action.href)}
-              h="auto"
-              py="2.5"
-              px="3"
-              bg="white"
-              color={ink.primary}
-              border={`1px solid ${ink.border}`}
-              borderRadius="12px"
-              justifyContent="flex-start"
-              gap="2.5"
-              fontSize="sm"
-              fontWeight="600"
-              minW="0"
-              _hover={{ borderColor: "#b0d4cd", bg: "#f6fbfa", transform: "translateY(-1px)" }}
-              transition="all 0.15s ease"
-            >
-              <IconChip icon={action.icon} color={series.teal} size="28px" />
-              <Text as="span" lineClamp={1} textAlign="left">
-                {action.label}
-              </Text>
-            </Button>
-          ))}
-        </Grid>
-
         <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={data ? 1 : 0.6}>
           <KpiTile label="OPD patients" value={formatNumber(data?.opd.visits ?? 0)} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Test receipts" value={formatNumber(testReceipts)} icon={faFlask} color={series.violet} />
@@ -201,6 +165,11 @@ export default function OperatorDashboard() {
           {/* Today's paid lab and X-ray slips, taken from the same desk collection total. */}
           <KpiTile label="Laboratory collected" value={<Money value={serviceAmount("LABORATORY")} size="inherit" />} icon={faFlask} color={series.orange} />
           <KpiTile label="X-Ray collected" value={<Money value={serviceAmount("X-RAY")} size="inherit" />} icon={faXRay} color={series.violet} />
+          <KpiTile label="ECG collected" value={<Money value={serviceAmount("ECG")} size="inherit" />} icon={faHeartPulse} color={status.critical} />
+          <KpiTile label="ECO collected" value={<Money value={serviceAmount("ECO")} size="inherit" />} icon={faWaveSquare} color={series.teal} />
+          {/* OT money taken at the desk today: advances and part-payments included. */}
+          <KpiTile label="OT collected" value={<Money value={serviceAmount("OT")} size="inherit" />} icon={faBed} color="#0e7490" />
+          <KpiTile label="Minor emergency collected" value={<Money value={serviceAmount("EMERGENCY")} size="inherit" />} icon={faKitMedical} color={series.orange} />
         </Grid>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1.75fr) minmax(0, 1fr)" }} gap={{ base: "4", md: "5" }}>
