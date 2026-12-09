@@ -211,7 +211,7 @@ export default function DoctorPayoutPage() {
           <KpiTile label="Cash in hand" value={<Money value={drawer?.expectedCash ?? 0} size="inherit" />} icon={faHandHoldingDollar} color={status.good} />
         </Grid>
 
-        <Panel title="Doctors" subtitle="Balance due is the doctor's own share. Paying here is the same as paying on management's Payouts page." icon={faUserDoctor} iconColor={series.violet} bodyPadding={false}>
+        <Panel title="Doctors" icon={faUserDoctor} iconColor={series.violet} bodyPadding={false}>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
