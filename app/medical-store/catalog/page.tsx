@@ -5,9 +5,11 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPen, faPlus, faPrescriptionBottleMedical, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
-import { baseUnitsFor } from "../../../lib/medical-store-packaging";
+import { MEDICINE_CATEGORIES, baseUnitsFor } from "../../../lib/medical-store-packaging";
 
-const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
+const categories = MEDICINE_CATEGORIES;
+// Value of the last entry in the Category and Base Unit lists: it opens the "Add new" window instead of choosing a value.
+const ADD_NEW = "__add_new__";
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
 
@@ -85,6 +87,55 @@ export default function MedicineCatalogPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Categories and base units added with "Add new" (kept in the database, see /api/medical-store/medicine-options).
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [customUnits, setCustomUnits] = useState<string[]>([]);
+  const [addingOption, setAddingOption] = useState<"CATEGORY" | "UNIT" | null>(null);
+  const [optionName, setOptionName] = useState("");
+  const [optionSaving, setOptionSaving] = useState(false);
+
+  async function loadOptions() {
+    const res = await fetch("/api/medical-store/medicine-options").catch(() => null);
+    const data = await res?.json().catch(() => ({}));
+    if (res?.ok) {
+      setCustomCategories(data.categories ?? []);
+      setCustomUnits(data.units ?? []);
+    }
+  }
+
+  async function saveOption(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!addingOption) return;
+    setOptionSaving(true);
+    try {
+      const res = await fetch("/api/medical-store/medicine-options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: addingOption, name: optionName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error ?? "Unable to save.");
+        return;
+      }
+      // Show it in the list straight away and select it on the medicine being edited.
+      if (addingOption === "CATEGORY") {
+        setCustomCategories((current) => [...current, data.name].sort());
+        const allowed = baseUnitsFor(data.name, customUnits);
+        setForm((current) => ({ ...current, category: data.name, unit: allowed.includes(current.unit) ? current.unit : allowed[0] }));
+      } else {
+        setCustomUnits((current) => [...current, data.name].sort());
+        setForm((current) => ({ ...current, unit: data.name }));
+      }
+      toast.success(`${addingOption === "CATEGORY" ? "Category" : "Base unit"} "${data.name}" added.`);
+      setAddingOption(null);
+      setOptionName("");
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setOptionSaving(false);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -102,6 +153,7 @@ export default function MedicineCatalogPage() {
 
   useEffect(() => {
     void load();
+    void loadOptions();
   }, []);
 
   function openAddModal() {
@@ -352,21 +404,35 @@ export default function MedicineCatalogPage() {
                     <Field.Label fontWeight="700">Category</Field.Label>
                     <NativeSelect.Root>
                       <NativeSelect.Field value={form.category} onChange={(e) => {
+                        if (e.target.value === ADD_NEW) {
+                          setOptionName("");
+                          setAddingOption("CATEGORY");
+                          return;
+                        }
                         // A new category offers its own units; keep the chosen one if it still fits, else take the default.
                         const category = e.target.value;
-                        const allowed = baseUnitsFor(category);
+                        const allowed = baseUnitsFor(category, customUnits);
                         setForm({ ...form, category, unit: allowed.includes(form.unit) ? form.unit : allowed[0] });
                       }}>
-                        {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                        {[...categories, ...customCategories].map((c) => <option key={c} value={c}>{c}</option>)}
+                        <option value={ADD_NEW}>+ Add new category</option>
                       </NativeSelect.Field>
                     </NativeSelect.Root>
                   </Field.Root>
                   <Field.Root required>
                     <Field.Label fontWeight="700">Base (Smallest) Unit</Field.Label>
                     <NativeSelect.Root>
-                      <NativeSelect.Field value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
+                      <NativeSelect.Field value={form.unit} onChange={(e) => {
+                        if (e.target.value === ADD_NEW) {
+                          setOptionName("");
+                          setAddingOption("UNIT");
+                          return;
+                        }
+                        setForm({ ...form, unit: e.target.value });
+                      }}>
                         {/* A medicine saved before the category rule may have another unit: keep it listed so editing does not change it. */}
-                        {(baseUnitsFor(form.category).includes(form.unit) || !form.unit ? baseUnitsFor(form.category) : [form.unit, ...baseUnitsFor(form.category)]).map((u) => <option key={u} value={u}>{u}</option>)}
+                        {(baseUnitsFor(form.category, customUnits).includes(form.unit) || !form.unit ? baseUnitsFor(form.category, customUnits) : [form.unit, ...baseUnitsFor(form.category, customUnits)]).map((u) => <option key={u} value={u}>{u}</option>)}
+                        <option value={ADD_NEW}>+ Add new unit</option>
                       </NativeSelect.Field>
                     </NativeSelect.Root>
                   </Field.Root>
@@ -436,6 +502,37 @@ export default function MedicineCatalogPage() {
                 <Button variant="outline" borderColor="#c8dad5" onClick={() => setShowModal(false)}>Cancel</Button>
                 <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   {editingId ? "Save Changes" : "Add Medicine"}
+                </Button>
+              </Flex>
+            </form>
+          </Box>
+        </Flex>
+      )}
+
+      {/* "Add new category" / "Add new unit": opened from the last entry of those lists in the medicine window */}
+      {addingOption && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="120" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="440px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="24px" py="18px" bg="#123d3b" color="white">
+              <Heading size="sm" color="white">{addingOption === "CATEGORY" ? "Add new category" : "Add new base unit"}</Heading>
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setAddingOption(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <form onSubmit={saveOption}>
+              <Box p="24px">
+                <Field.Root required>
+                  <Field.Label fontWeight="700">{addingOption === "CATEGORY" ? "Category name" : "Unit name"}</Field.Label>
+                  <Input autoFocus maxLength={30} placeholder={addingOption === "CATEGORY" ? "e.g. Drops" : "e.g. Sachet"} value={optionName} onChange={(e) => setOptionName(e.target.value)} />
+                  <Field.HelperText>
+                    {addingOption === "CATEGORY" ? "It is saved for everyone and appears in the Category list from now on." : "It is saved for everyone and appears in the Base Unit list of every category from now on."}
+                  </Field.HelperText>
+                </Field.Root>
+              </Box>
+              <Flex justify="flex-end" gap="3" px="24px" py="16px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setAddingOption(null)}>Cancel</Button>
+                <Button type="submit" loading={optionSaving} disabled={!optionName.trim()} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                  {addingOption === "CATEGORY" ? "Add category" : "Add unit"}
                 </Button>
               </Flex>
             </form>

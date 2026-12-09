@@ -815,6 +815,19 @@ model MedicineItem {
   @@map("medicine_items")
 }
 
+// Extra medicine categories and base units added from the Medicine Catalog ("Add new" in those lists),
+// on top of the built-in ones. `kind` is CATEGORY or UNIT; `name` is what is stored on the medicine.
+model MedicineOption {
+  id          Int      @id @default(autoincrement())
+  kind        String   @db.VarChar(10)
+  name        String   @db.VarChar(30)
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([kind, name])
+  @@map("medicine_options")
+}
+
 model MedicinePackagingLevel {
   id             Int          @id @default(autoincrement())
   medicineItemId Int          @map("medicine_item_id")

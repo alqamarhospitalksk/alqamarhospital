@@ -13,12 +13,17 @@ export const CATEGORY_BASE_UNITS: Record<string, string[]> = {
   OTHER: ["PIECE", ...MEDICINE_BASE_UNITS.filter((unit) => unit !== "PIECE")],
 };
 
-export function baseUnitsFor(category: string): string[] {
-  return CATEGORY_BASE_UNITS[category] ?? MEDICINE_BASE_UNITS;
+export const MEDICINE_CATEGORIES = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
+
+// customUnits are the base units added from the catalog ("Add new unit"). They are offered for every category, since
+// staff add them exactly to use them. A category added the same way has no fixed list, so it may use any unit.
+export function baseUnitsFor(category: string, customUnits: string[] = []): string[] {
+  const base = CATEGORY_BASE_UNITS[category] ?? MEDICINE_BASE_UNITS;
+  return [...base, ...customUnits.filter((unit) => !base.includes(unit))];
 }
 
-export function baseUnitAllowed(category: string, unit: string): boolean {
-  return baseUnitsFor(category).includes(unit);
+export function baseUnitAllowed(category: string, unit: string, customUnits: string[] = []): boolean {
+  return baseUnitsFor(category, customUnits).includes(unit);
 }
 
 export type PackagingLevelInput = { name: string; unitsInLevel: number };

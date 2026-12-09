@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
-import { MEDICINE_BASE_UNITS, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
+import { MEDICINE_BASE_UNITS, MEDICINE_CATEGORIES, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
+import { customMedicineOptions } from "../../../../lib/medicine-options";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
-const categories = ["TABLET", "SYRUP", "INJECTION", "CAPSULE", "OINTMENT", "OTHER"];
-const units = MEDICINE_BASE_UNITS;
 
 function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
@@ -83,6 +82,10 @@ export async function POST(request: Request) {
   const salePrice = Number(body?.salePrice ?? 0);
   const reorderLevel = Number(body?.reorderLevel ?? 0);
   const packagingLevels = parsePackagingLevels(body?.packagingLevels ?? []);
+  // Built-in names plus the ones added from the catalog ("Add new category / unit").
+  const custom = await customMedicineOptions();
+  const categories = [...MEDICINE_CATEGORIES, ...custom.categories];
+  const units = [...MEDICINE_BASE_UNITS, ...custom.units];
 
   if (
     !name ||
@@ -94,7 +97,7 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "Enter a valid medicine name, category, unit, price, reorder level, and packaging levels." }, { status: 400 });
   }
-  if (!baseUnitAllowed(category, unit)) {
+  if (!baseUnitAllowed(category, unit, custom.units)) {
     return NextResponse.json({ error: `${unit} is not a base unit for ${category}. Choose one of the units offered for this category.` }, { status: 400 });
   }
   const namingProblem = packagingNameProblem(packagingLevels, unit);
