@@ -177,8 +177,9 @@ export async function doctorPayoutTotals() {
 
 // Total doctor share earned across all doctors in [since, until) — the part of the gross
 // collection that belongs to doctors. Uses the same dates as the Payouts page.
-export async function doctorShareForPeriod(since: Date, until: Date) {
-  const [doctors, totalsFor] = await Promise.all([db.doctor.findMany(), doctorTotals({ since, until })]);
+// Pass null for both dates for all time: that takes the database's cheap GROUP BY path instead of reading every visit.
+export async function doctorShareForPeriod(since: Date | null, until: Date | null) {
+  const [doctors, totalsFor] = await Promise.all([db.doctor.findMany(), doctorTotals(since || until ? { since, until } : undefined)]);
   const byDoctor = doctors.map((doc) => ({ id: doc.id, name: doc.name, ...shareFromTotals(doc, totalsFor(doc.id)) }));
   return { total: byDoctor.reduce((sum, d) => sum + d.doctorShare, 0), byDoctor };
 }

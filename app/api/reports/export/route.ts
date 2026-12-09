@@ -27,6 +27,29 @@ function dateOnly(value: string | null, fallback: Date) {
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
 }
 
+const DAY_SHEET_MAX_DAYS = 62;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// "2026-12-01" -> "Tue 01/12/2026" (calendar maths on the text, so no timezone shift).
+function dayHeading(key: string) {
+  const [y, m, d] = key.split("-").map(Number);
+  return `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}  ${formatDate(key)}`;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// A week gets "Monday 07 Dec", "Tuesday 08 Dec"; a longer range gets "01 Dec Tue", "02 Dec Wed" so the days read 1, 2, 3...
+// (Excel tab names may not contain "/", and the date is kept so two months in one file never clash.)
+function sheetNameForDay(key: string, short: boolean) {
+  const [y, m, d] = key.split("-").map(Number);
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const dayMonth = `${String(d).padStart(2, "0")} ${MONTHS[m - 1]}`;
+  return short ? `${dayMonth} ${WEEKDAYS[weekday]}` : `${WEEKDAY_NAMES[weekday]} ${dayMonth}`;
+}
+
+// yyyy-mm-dd of a Date on the server's (clinic) calendar. formatDate() on a Date would read its UTC date and show a day early.
+function localDateKey(value: Date) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
 function styleHeaderRow(row: ExcelJS.Row) {
   row.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -113,7 +136,7 @@ export async function GET(request: Request) {
   const collected = payments.reduce((sum, payment) => sum + Number(payment.amount), 0) - storeRefunds.total;
   const doctorShare = doctorShares.total;
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
-  const periodLabel = `Period: ${formatDate(start)} to ${formatDate(reportEndInclusive)}  ·  Generated: ${new Date().toLocaleString("en-GB", { hour12: true })}`;
+  const periodLabel = `Period: ${formatDate(localDateKey(start))} to ${formatDate(localDateKey(reportEndInclusive))}  ·  Generated: ${new Date().toLocaleString("en-GB", { hour12: true })}`;
 
   const serviceTotals: Record<string, number> = {};
   for (const payment of payments) {
@@ -133,8 +156,8 @@ export async function GET(request: Request) {
   const summaryHeaderRow = summary.addRow(["Metric", "Amount (PKR)"]);
   styleHeaderRow(summaryHeaderRow);
   const summaryDataStart = summary.rowCount + 1;
-  summary.addRow(["Report start", formatDate(start)]);
-  summary.addRow(["Report end", formatDate(reportEndInclusive)]);
+  summary.addRow(["Report start", formatDate(localDateKey(start))]);
+  summary.addRow(["Report end", formatDate(localDateKey(reportEndInclusive))]);
   const collectedRowNum = summary.rowCount + 1;
   summary.addRow(["Total collected", collected]);
   const doctorShareRowNum = summary.rowCount + 1;
@@ -154,6 +177,144 @@ export async function GET(request: Request) {
   summary.getRow(netRowNum).eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BRAND_LIGHT } }; });
   styleDataRows(summary, summaryDataStart, summary.rowCount);
   summary.views = [{ state: "frozen", ySplit: summaryHeaderRow.number, showGridLines: false }];
+
+  // ---- Day by day ----
+  // One block per calendar day of the range (the server runs on clinic time). Payments and refunds are DateTime
+  // columns, so they are grouped by their local date; expenseDate is a UTC-anchored @db.Date, so it uses its UTC date.
+  const localKey = localDateKey;
+  const utcKey = (value: Date) => value.toISOString().slice(0, 10);
+  type DayRow = { when: Date | null; type: string; name: string; mr: string; doctor: string; what: string; income: number; expense: number; method: string; note: string };
+  const dayRows = new Map<string, DayRow[]>();
+  const dayList: string[] = [];
+  // Days after today have nothing yet, so "this month" stops at today instead of listing empty future days.
+  const lastDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  for (let cursor = new Date(start); cursor < end && cursor < lastDay; cursor.setDate(cursor.getDate() + 1)) {
+    const key = localKey(cursor);
+    dayList.push(key);
+    dayRows.set(key, []);
+  }
+  for (const payment of payments) {
+    const party = describePaymentParty(payment);
+    dayRows.get(localKey(payment.createdAt))?.push({
+      when: payment.createdAt,
+      type: "Income",
+      name: party.patientName,
+      mr: party.mrNumber,
+      doctor: party.doctorName,
+      what: serviceLabels[paymentSource(payment)] ?? "Other",
+      income: Number(payment.amount),
+      expense: 0,
+      method: payment.method.replaceAll("_", " "),
+      note: "",
+    });
+  }
+  for (const refund of storeRefunds.rows) {
+    dayRows.get(localKey(refund.createdAt))?.push({ when: refund.createdAt, type: "Refund", name: refund.customer, mr: refund.mrNumber, doctor: "", what: "Medical store refund", income: -refund.amount, expense: 0, method: "CASH", note: "" });
+  }
+  for (const expense of expenses) {
+    dayRows.get(utcKey(expense.expenseDate))?.push({
+      when: null,
+      type: "Expense",
+      name: expense.doctor?.name ?? expense.employee?.name ?? "General clinic",
+      mr: "",
+      doctor: "",
+      what: expense.category.replaceAll("_", " "),
+      income: 0,
+      expense: Number(expense.amount),
+      method: expense.method.replaceAll("_", " "),
+      note: expense.note ?? "",
+    });
+  }
+  const payoutsByDay = new Map<string, number>();
+  for (const expense of allExpenses) {
+    if (expense.category !== "DOCTOR_PAYOUT") continue;
+    const key = utcKey(expense.expenseDate);
+    payoutsByDay.set(key, (payoutsByDay.get(key) ?? 0) + Number(expense.amount));
+  }
+
+  const dailySheet = workbook.addWorksheet("Daily Summary", { views: [{ showGridLines: false }] });
+  dailySheet.columns = [{ width: 16 }, { width: 12 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 22 }];
+  addTitleBlock(dailySheet, hospitalName, periodLabel, 6);
+  const dailyHeader = dailySheet.addRow(["Date", "Payments", "Collected (PKR)", "Expenses (PKR)", "Paid to doctors (PKR)", "Collected - expenses (PKR)"]);
+  styleHeaderRow(dailyHeader);
+  const dailyStart = dailySheet.rowCount + 1;
+  for (const key of dayList) {
+    const rows = dayRows.get(key) ?? [];
+    const dayCollected = rows.reduce((sum, row) => sum + row.income, 0);
+    const dayExpenses = rows.reduce((sum, row) => sum + row.expense, 0);
+    const row = dailySheet.addRow([formatDate(key), rows.filter((item) => item.type === "Income").length, dayCollected, dayExpenses, payoutsByDay.get(key) ?? 0, dayCollected - dayExpenses]);
+    for (const col of [3, 4, 5, 6]) row.getCell(col).numFmt = MONEY_FMT;
+  }
+  const dailyEnd = dailySheet.rowCount;
+  styleDataRows(dailySheet, dailyStart, dailyEnd);
+  const dailyTotal = dailySheet.addRow(["Total", { formula: `SUM(B${dailyStart}:B${dailyEnd})` }, ...["C", "D", "E", "F"].map((col) => ({ formula: `SUM(${col}${dailyStart}:${col}${dailyEnd})` }))]);
+  for (const col of [3, 4, 5, 6]) dailyTotal.getCell(col).numFmt = MONEY_FMT;
+  dailyTotal.eachCell({ includeEmpty: true }, (cell) => {
+    cell.font = { bold: true, color: { argb: "FF123D3B" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BRAND_LIGHT } };
+    cell.border = { ...BORDER, top: { style: "medium", color: { argb: "FF123D3B" } } };
+  });
+  dailySheet.views = [{ state: "frozen", ySplit: dailyHeader.number, showGridLines: false }];
+
+  const DETAIL_COLUMNS = [{ width: 12 }, { width: 10 }, { width: 26 }, { width: 14 }, { width: 24 }, { width: 24 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 30 }];
+  const sortDay = (key: string) => (dayRows.get(key) ?? []).sort((a, b) => (a.when?.getTime() ?? Infinity) - (b.when?.getTime() ?? Infinity));
+
+  // One day's banner, its payments/refunds/expenses and its total, written at the bottom of the given sheet.
+  function writeDay(sheet: ExcelJS.Worksheet, key: string) {
+    const rows = sortDay(key);
+    const banner = sheet.addRow([dayHeading(key)]);
+    sheet.mergeCells(banner.number, 1, banner.number, 10);
+    banner.getCell(1).font = { bold: true, size: 12, color: { argb: "FFFFFFFF" } };
+    banner.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: BRAND } };
+    banner.height = 22;
+    if (rows.length === 0) {
+      const empty = sheet.addRow(["No payments or expenses on this day."]);
+      sheet.mergeCells(empty.number, 1, empty.number, 10);
+      empty.getCell(1).font = { italic: true, color: { argb: "FF77908B" } };
+      sheet.addRow([]);
+      return;
+    }
+    styleHeaderRow(sheet.addRow(["Time", "Type", "Patient / linked to", "MR Number", "Doctor", "Service / category", "Income (PKR)", "Expense (PKR)", "Method", "Note"]));
+    const first = sheet.rowCount + 1;
+    for (const item of rows) {
+      const time = item.when ? item.when.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }) : "";
+      const excelRow = sheet.addRow([time, item.type, item.name, item.mr, item.doctor, item.what, item.income || null, item.expense || null, item.method, item.note]);
+      excelRow.getCell(7).numFmt = MONEY_FMT;
+      excelRow.getCell(8).numFmt = MONEY_FMT;
+    }
+    const last = sheet.rowCount;
+    styleDataRows(sheet, first, last);
+    const total = sheet.addRow(["Day total"]);
+    sheet.mergeCells(total.number, 1, total.number, 6);
+    total.getCell(7).value = { formula: `SUM(G${first}:G${last})` };
+    total.getCell(8).value = { formula: `SUM(H${first}:H${last})` };
+    total.getCell(7).numFmt = MONEY_FMT;
+    total.getCell(8).numFmt = MONEY_FMT;
+    total.eachCell({ includeEmpty: true }, (cell) => {
+      cell.font = { bold: true, color: { argb: "FF123D3B" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BRAND_LIGHT } };
+      cell.border = { ...BORDER, top: { style: "medium", color: { argb: "FF123D3B" } } };
+    });
+    sheet.addRow([]);
+  }
+
+  // All days in one sheet, one block per day.
+  const detailSheet = workbook.addWorksheet("Day by Day", { views: [{ showGridLines: false }] });
+  detailSheet.columns = DETAIL_COLUMNS;
+  addTitleBlock(detailSheet, hospitalName, periodLabel, 10);
+  for (const key of dayList) writeDay(detailSheet, key);
+
+  // For a week or a month (up to two months) every day also gets a sheet of its own, so each day opens as its own tab.
+  const perDayTabs = dayList.length <= DAY_SHEET_MAX_DAYS;
+  if (perDayTabs) {
+    for (const key of dayList) {
+      const sheet = workbook.addWorksheet(sheetNameForDay(key, dayList.length > 7), { views: [{ showGridLines: false }] });
+      sheet.columns = DETAIL_COLUMNS;
+      addTitleBlock(sheet, hospitalName, periodLabel, 10);
+      writeDay(sheet, key);
+    }
+  }
+
 
   // ---- Income by Service sheet ----
   const serviceSheet = workbook.addWorksheet("Income by Service", { views: [{ showGridLines: false }] });
@@ -177,7 +338,7 @@ export async function GET(request: Request) {
   serviceSheet.views = [{ state: "frozen", ySplit: serviceHeaderRow.number, showGridLines: false }];
 
   // ---- Income (transaction detail) sheet ----
-  const transactionSheet = workbook.addWorksheet("Income", { views: [{ showGridLines: false }] });
+  const transactionSheet = workbook.addWorksheet("All Income", { views: [{ showGridLines: false }] });
   transactionSheet.columns = [
     { key: "date", width: 20 },
     { key: "patient", width: 24 },
@@ -217,7 +378,7 @@ export async function GET(request: Request) {
   transactionSheet.views = [{ state: "frozen", ySplit: incomeHeaderRow.number, showGridLines: false }];
 
   // ---- Expenses sheet ----
-  const expenseSheet = workbook.addWorksheet("Expenses", { views: [{ showGridLines: false }] });
+  const expenseSheet = workbook.addWorksheet("All Expenses", { views: [{ showGridLines: false }] });
   expenseSheet.columns = [
     { key: "date", width: 20 },
     { key: "category", width: 22 },
@@ -247,6 +408,14 @@ export async function GET(request: Request) {
   addTotalRow(expenseSheet, "Total expenses", "D", expenseDataStart, expenseDataEnd, 3);
   expenseSheet.autoFilter = { from: { row: expenseHeaderRow.number, column: 1 }, to: { row: expenseHeaderRow.number, column: 6 } };
   expenseSheet.views = [{ state: "frozen", ySplit: expenseHeaderRow.number, showGridLines: false }];
+
+  // With a tab per day, the combined "Day by Day" sheet and the flat all-range lists only repeat the same rows, so leave
+  // them out; a long range (no day tabs) keeps them.
+  if (perDayTabs) {
+    workbook.removeWorksheet(detailSheet.id);
+    workbook.removeWorksheet(transactionSheet.id);
+    workbook.removeWorksheet(expenseSheet.id);
+  }
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new NextResponse(buffer as BodyInit, {

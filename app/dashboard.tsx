@@ -7,9 +7,7 @@ import {
   faArrowTrendUp,
   faBed,
   faBoxOpen,
-  faChartColumn,
   faCoins,
-  faFileInvoiceDollar,
   faFlaskVial,
   faXRay,
   faHandHoldingDollar,
@@ -21,27 +19,22 @@ import {
   faUserGroup,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "react-toastify";
 import { DateInput } from "./date-input";
 import { RefreshButton } from "./refresh-button";
 import { usePolling } from "./use-polling";
 import { formatDate } from "../lib/format-date";
+import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Headline, SERIES_COLORS, SimpleBars, TrendArea } from "./medical-store/store-charts";
+import { foldSlices, methodSlices, serviceSlices, trendBars, trendUnit, type MethodRow, type TrendData } from "./finance-chart-data";
 import {
-  ChartBox,
   DashboardBody,
   DashboardHeader,
   EmptyState,
   KpiTile,
   Money,
   Panel,
-  RankedBars,
   Segmented,
   StatLine,
-  chartAxisTick,
-  chartGrid,
-  chartTooltipStyle,
-  compactMoney,
   formatNumber,
   ink,
   money,
@@ -88,6 +81,8 @@ type Summary = {
   activity: ActivityRow[];
   doctorShareDetail: { doctor: string; amount: number }[];
   revenueHistory: RevenueHistoryEntry[];
+  trend: TrendData;
+  byMethod: MethodRow[];
 };
 const emptySummary: Summary = {
   totals: {},
@@ -112,6 +107,8 @@ const emptySummary: Summary = {
   activity: [],
   doctorShareDetail: [],
   revenueHistory: [],
+  trend: { granularity: "day", points: [] },
+  byMethod: [],
 };
 
 const methodLabels: Record<string, string> = { CASH: "Cash", CARD: "Card", BANK_TRANSFER: "Bank", ONLINE: "Online", FREE: "Free" };
@@ -121,9 +118,9 @@ function toDateStr(date: Date) {
 }
 const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 
-type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom";
+type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom" | "all";
 
-function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly") {
+function periodRange(period: Exclude<Period, "custom" | "all">) {
   const now = new Date();
   const end = toDateStr(now);
   if (period === "daily") return { start: end, end };
@@ -175,9 +172,12 @@ function buildRevenueTrend(history: RevenueHistoryEntry[], range: TrendRange) {
   });
 }
 
-async function fetchSummary(start: string, end: string): Promise<Summary | null> {
+// All time sends ?all=1; the server then answers from database totals (see app/api/dashboard/route.ts).
+const summaryUrl = (start: string, end: string, all: boolean) => (all ? "/api/dashboard?all=1" : `/api/dashboard?start=${start}&end=${end}`);
+
+async function fetchSummary(start: string, end: string, all = false): Promise<Summary | null> {
   try {
-    const response = await fetch(`/api/dashboard?start=${start}&end=${end}`);
+    const response = await fetch(summaryUrl(start, end, all));
     const data = await response.json();
     if (response.ok) return { ...emptySummary, ...data };
     toast.error(data.error ?? "Unable to load dashboard data.");
@@ -196,7 +196,9 @@ export default function Dashboard() {
   const [summary, setSummary] = useState<Summary>(emptySummary);
   // The range the figures on screen belong to; while it differs from the picker, a load is under way.
   const [loadedRange, setLoadedRange] = useState("");
-  const loading = loadedRange !== `${start}|${end}`;
+  const allTime = period === "all";
+  const rangeKey = allTime ? "all" : `${start}|${end}`;
+  const loading = loadedRange !== rangeKey;
   const [trendRange, setTrendRange] = useState<TrendRange>("7d");
 
   function show(data: Summary | null, range: string) {
@@ -205,20 +207,20 @@ export default function Dashboard() {
   }
 
   async function loadSummary() {
-    show(await fetchSummary(start, end), `${start}|${end}`);
+    show(await fetchSummary(start, end, allTime), rangeKey);
   }
 
   // Keeps the figures current while the dashboard stays open, so a change made elsewhere (an expense edited
   // or a slip returned on another screen) shows up without pressing Refresh. Silent: no toast on a failed poll.
   const currentRange = useRef("");
   useEffect(() => {
-    currentRange.current = `${start}|${end}`;
-  }, [start, end]);
+    currentRange.current = rangeKey;
+  }, [rangeKey]);
   usePolling(
     async () => {
       if (!start || !end) return;
-      const range = `${start}|${end}`;
-      const response = await fetch(`/api/dashboard?start=${start}&end=${end}`);
+      const range = rangeKey;
+      const response = await fetch(summaryUrl(start, end, allTime));
       if (!response.ok) throw new Error("load failed"); // lets usePolling slow down after a failure
       const data = await response.json();
       // The picker may have moved on while this was in flight: drop the old range's answer.
@@ -232,25 +234,25 @@ export default function Dashboard() {
     if (!start || !end) return;
     // A slower answer for a range the user has already moved away from is dropped.
     let stale = false;
-    const range = `${start}|${end}`;
-    void fetchSummary(start, end).then((data) => {
+    const range = rangeKey;
+    void fetchSummary(start, end, allTime).then((data) => {
       if (!stale) show(data, range);
     });
     return () => {
       stale = true;
     };
-  }, [end, start]);
+  }, [end, start, allTime, rangeKey]);
 
   function changePeriod(next: Period) {
     setPeriod(next);
-    if (next === "custom") return;
+    if (next === "custom" || next === "all") return;
     const range = periodRange(next);
     setStart(range.start);
     setEnd(range.end);
   }
 
-  const rangeText = start === end ? formatDate(start) : `${formatDate(start)} – ${formatDate(end)}`;
-  const periodName = { daily: "Today", yesterday: "Yesterday", weekly: "This week", monthly: "This month", custom: "Selected range" }[period];
+  const rangeText = allTime ? "since the hospital opened" : start === end ? formatDate(start) : `${formatDate(start)} – ${formatDate(end)}`;
+  const periodName = { daily: "Today", yesterday: "Yesterday", weekly: "This week", monthly: "This month", custom: "Selected range", all: "All time" }[period];
 
   const serviceRows = Object.entries(serviceLabels)
     .map(([key, label]) => ({ key, label, value: summary.totals[key] ?? 0 }))
@@ -259,11 +261,15 @@ export default function Dashboard() {
   const serviceTotal = serviceRows.reduce((sum, row) => sum + row.value, 0);
 
   const trend = buildRevenueTrend(summary.revenueHistory, trendRange);
+  // The same shapes the store dashboard draws: a smooth area, and donuts that fold their small slices into "Other".
+  const trendPoints = trend.map((row, index) => ({ label: row.tooltip, axisText: trendRange === "30d" && index % 4 !== 0 ? "" : row.label, value: row.total }));
+  const servicePie = serviceSlices(summary.totals, serviceLabels);
+  const methodPie = methodSlices(summary.byMethod);
+  const doctorPie = foldSlices(summary.doctorShareDetail.map((row) => ({ name: row.doctor, value: row.amount })));
   const trendTotal = trend.reduce((sum, row) => sum + row.total, 0);
   const trendAverage = trend.length ? trendTotal / trend.length : 0;
 
   const storeNet = summary.supplierRefunds - summary.medicineWastage;
-  const topDoctors = summary.doctorShareDetail.slice(0, 6);
 
   // How each rupee collected in the period was split. Only drawn when the split adds up to the gross.
   const split = [
@@ -295,6 +301,7 @@ export default function Dashboard() {
                 { value: "weekly", label: "This week" },
                 { value: "monthly", label: "This month" },
                 { value: "custom", label: "Custom" },
+                { value: "all", label: "All time" },
               ]}
             />
             <RefreshButton onRefresh={loadSummary} />
@@ -384,10 +391,9 @@ export default function Dashboard() {
         </Grid>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1.75fr) minmax(0, 1fr)" }} gap={{ base: "4", md: "5" }}>
-          <Panel
+          <ChartCard
             title="Revenue trend"
-            subtitle={`Total ${money(trendTotal)} · average ${money(Math.round(trendAverage))} per ${trendRange === "12m" ? "month" : "day"}`}
-            icon={faChartColumn}
+            subtitle={`Collected · average ${money(Math.round(trendAverage))} per ${trendRange === "12m" ? "month" : "day"}`}
             action={
               <Segmented
                 size="xs"
@@ -401,41 +407,43 @@ export default function Dashboard() {
               />
             }
           >
-            {!loading && summary.revenueHistory.length === 0 ? (
-              <EmptyState text="No payments in the last year to chart yet." py="20" />
-            ) : (
-              <ChartBox>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={trend} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-                    <CartesianGrid stroke={chartGrid} vertical={false} />
-                    <XAxis dataKey="label" tick={chartAxisTick} axisLine={{ stroke: ink.border }} tickLine={false} minTickGap={10} />
-                    <YAxis allowDecimals={false} tick={chartAxisTick} axisLine={false} tickLine={false} width={46} tickFormatter={(value) => compactMoney(Number(value))} />
-                    <Tooltip
-                      cursor={{ fill: "rgba(15,143,127,0.07)" }}
-                      contentStyle={chartTooltipStyle}
-                      labelStyle={{ color: ink.primary, fontWeight: 700 }}
-                      labelFormatter={(_label, payload) => payload?.[0]?.payload?.tooltip ?? _label}
-                      formatter={(value) => [money(Number(value)), "Collected"]}
-                    />
-                    <Bar dataKey="total" name="Collected" fill={series.teal} radius={[4, 4, 0, 0]} maxBarSize={34} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartBox>
-            )}
-          </Panel>
+            <Headline value={money(trendTotal)} note={trendRange === "7d" ? "last 7 days" : trendRange === "30d" ? "last 30 days" : "last 12 months"} />
+            {!loading && summary.revenueHistory.length === 0 ? <EmptyChart text="No payments in the last year to chart yet." height={250} /> : <TrendArea data={trendPoints} />}
+          </ChartCard>
 
-          <Panel title="Revenue by service" subtitle={`${periodName} · ${money(serviceTotal)} in total`} icon={faFileInvoiceDollar}>
-            <RankedBars
-              emptyText="Nothing billed in this period yet."
-              rows={serviceRows.map((row) => ({
-                key: row.key,
-                label: row.label,
-                value: row.value,
-                display: formatNumber(row.value),
-                note: serviceTotal > 0 ? `${Math.round((row.value / serviceTotal) * 100)}%` : undefined,
-              }))}
-            />
-          </Panel>
+          <ChartCard title="Revenue by service" subtitle={`${periodName} · ${money(serviceTotal)} in total`}>
+            {servicePie.length === 0 ? (
+              <EmptyChart text="Nothing billed in this period yet." />
+            ) : (
+              <DonutWithLegend data={servicePie} centerValue={formatNumber(serviceTotal)} centerLabel="PKR collected" height={190} />
+            )}
+          </ChartCard>
+        </Grid>
+
+        <Grid templateColumns={{ base: "minmax(0, 1fr)", lg: "repeat(3, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
+          <ChartCard title="Collected vs expenses" subtitle={`${periodName} · by ${trendUnit(summary.trend)}${summary.trend.granularity === "hour" ? " (expenses are filed by date, not by hour)" : ""}`}>
+            {summary.trend.points.every((point) => point.collected === 0 && point.expenses === 0) ? (
+              <EmptyChart text="Nothing in this period yet." />
+            ) : (
+              <SimpleBars data={trendBars(summary.trend)} series={[{ key: "collected", name: "Collected", color: ACCENT }, { key: "expenses", name: "Expenses", color: SERIES_COLORS[1] }]} />
+            )}
+          </ChartCard>
+
+          <ChartCard title="Payment methods" subtitle={`${periodName} · money by how it was paid`}>
+            {methodPie.length === 0 ? (
+              <EmptyChart text="No payments in this period yet." />
+            ) : (
+              <DonutWithLegend data={methodPie} centerValue={formatNumber(methodPie.reduce((sum, slice) => sum + slice.value, 0))} centerLabel="PKR paid" height={170} />
+            )}
+          </ChartCard>
+
+          <ChartCard title="Number of payments" subtitle={`${periodName} · by ${trendUnit(summary.trend)}`}>
+            {summary.trend.points.every((point) => point.payments === 0) ? (
+              <EmptyChart text="No payments in this period yet." />
+            ) : (
+              <SimpleBars data={trendBars(summary.trend)} series={[{ key: "payments", name: "Payments", color: ACCENT_LIGHT }]} format={(v) => `${v}`} tickFormat={(v) => String(v)} />
+            )}
+          </ChartCard>
         </Grid>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
@@ -512,18 +520,13 @@ export default function Dashboard() {
             )}
           </Panel>
 
-          <Panel title="Doctor share by doctor" icon={faUserDoctor} iconColor={series.violet}>
-            <RankedBars
-              color={series.violet}
-              emptyText="No doctor earnings in this period."
-              rows={topDoctors.map((row) => ({ key: row.doctor, label: row.doctor, value: row.amount, display: money(row.amount) }))}
-            />
-            {summary.doctorShareDetail.length > topDoctors.length && (
-              <Text fontSize="xs" color={ink.muted} mt="3">
-                Showing the top {topDoctors.length} of {summary.doctorShareDetail.length} doctors.
-              </Text>
+          <ChartCard title="Doctor share by doctor" subtitle={`${periodName} · earned by each doctor`}>
+            {doctorPie.length === 0 ? (
+              <EmptyChart text="No doctor earnings in this period." />
+            ) : (
+              <DonutWithLegend data={doctorPie} centerValue={formatNumber(summary.doctorShare)} centerLabel="PKR doctor share" height={170} />
             )}
-          </Panel>
+          </ChartCard>
         </Grid>
 
       </DashboardBody>
