@@ -755,6 +755,17 @@ model MedicineDayClosing {
 // and hands it to management, who confirms receiving it. It moves custody of money that is already recorded
 // as income (Payment) and expense (Expense), so it never creates either. The period runs from the operator's
 // previous closing (`periodStart`) to `closedAt`.
+// Extra categories management adds from the Expenses page ("Add new category"), on top of the built-in ones.
+// `name` is exactly what is stored in expenses.category (upper case, words joined with "_").
+model ExpenseCategory {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique @db.VarChar(40)
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("expense_categories")
+}
+
 model OperatorDayClosing {
   id            Int       @id @default(autoincrement())
   operatorId    Int       @map("operator_id")

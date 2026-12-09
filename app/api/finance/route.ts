@@ -6,6 +6,7 @@ import { getLastSalaryPayoutMap, type LastSalaryPayout } from "../../../lib/empl
 import { getPaymentCycleInfo } from "../../../lib/payment-cycle";
 import { doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/doctor-share";
 import { toDateColumnBoundary } from "../../../lib/date-range";
+import { customExpenseCategories } from "../../../lib/expense-categories";
 
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"] as const;
 const categories = ["DOCTOR_PAYOUT", "SALARY", "LABORATORY", "ECO", "ECG", "X-RAY", "ULTRASOUND", "OT", "GENERAL"] as const;
@@ -223,7 +224,7 @@ export async function POST(request: Request) {
       ? Math.round((baseAmount + (incentiveAmount ?? 0) - (deductionAmount ?? 0)) * 100) / 100
       : Number(body?.amount);
 
-    if (!categories.includes(category as (typeof categories)[number]) || !Number.isFinite(amount) || amount <= 0 || !methods.includes(method as (typeof methods)[number]) || expenseDate && Number.isNaN(Date.parse(expenseDate))) return NextResponse.json({ error: "Enter valid expense details — check the deduction isn't bringing the net salary to zero or below." }, { status: 400 });
+    if (!(categories as readonly string[]).includes(category) && !(await customExpenseCategories()).includes(category) || !Number.isFinite(amount) || amount <= 0 || !methods.includes(method as (typeof methods)[number]) || expenseDate && Number.isNaN(Date.parse(expenseDate))) return NextResponse.json({ error: "Enter valid expense details — check the deduction isn't bringing the net salary to zero or below." }, { status: 400 });
     if (category === "DOCTOR_PAYOUT" && !Number.isInteger(doctorId)) return NextResponse.json({ error: "Select a doctor for a doctor payout." }, { status: 400 });
     if (category === "SALARY" && !Number.isInteger(employeeId)) return NextResponse.json({ error: "Select an employee for a salary payment." }, { status: 400 });
 

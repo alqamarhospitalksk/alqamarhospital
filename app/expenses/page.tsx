@@ -20,7 +20,7 @@ import {
   Textarea,
 } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faCoins, faPen, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faCoins, faPen, faTags, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 
@@ -50,7 +50,15 @@ const emptyExpense = {
   note: "",
 };
 
+// Value of the last entry in the Category list, which opens the "Add new category" window instead of choosing a category.
+const ADD_CATEGORY = "__add_new_category__";
+
 export default function ExpensesPage() {
+  // Categories management added with "Add new category" (kept in the database, see /api/finance/expense-categories).
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [categorySaving, setCategorySaving] = useState(false);
   const [transactions, setTransactions] = useState<ExpenseTransaction[]>([]);
   const [expenseForm, setExpenseForm] = useState(emptyExpense);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
@@ -70,7 +78,43 @@ export default function ExpensesPage() {
       toast.error(data.error ?? "Unable to load expense data.");
       return;
     }
-    setTransactions((data.expenses ?? []).filter((e: ExpenseTransaction) => expenseCategories.includes(e.category)));
+    const custom = await loadCustomCategories();
+    setTransactions((data.expenses ?? []).filter((e: ExpenseTransaction) => expenseCategories.includes(e.category) || custom.includes(e.category)));
+  }
+
+  async function loadCustomCategories() {
+    const response = await fetch("/api/finance/expense-categories").catch(() => null);
+    const data = await response?.json().catch(() => ({}));
+    const list: string[] = response?.ok && Array.isArray(data?.categories) ? data.categories : [];
+    setCustomCategories(list);
+    return list;
+  }
+
+  async function addCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCategorySaving(true);
+    try {
+      const response = await fetch("/api/finance/expense-categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newCategoryName }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to add the category.");
+        return;
+      }
+      // Show it in the list straight away and select it for the expense being recorded.
+      setCustomCategories((current) => [...current, data.category].sort());
+      setExpenseForm((form) => ({ ...form, category: data.category }));
+      toast.success(`Category "${data.category.replaceAll("_", " ")}" added.`);
+      setShowCategoryModal(false);
+      setNewCategoryName("");
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setCategorySaving(false);
+    }
   }
 
   useEffect(() => {
@@ -270,7 +314,7 @@ export default function ExpensesPage() {
                         </Badge>
                       </Table.Cell>
                       <Table.Cell textAlign="right">
-                        {editableCategories.includes(expense.category) ? (
+                        {editableCategories.includes(expense.category) || customCategories.includes(expense.category) ? (
                           <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openEditModal(expense)}>
                             <FontAwesomeIcon icon={faPen} />
                             &nbsp; Modify
@@ -376,13 +420,21 @@ export default function ExpensesPage() {
                     <NativeSelect.Root>
                       <NativeSelect.Field
                         value={expenseForm.category}
-                        onChange={(event) => setExpenseForm({ ...expenseForm, category: event.target.value })}
+                        onChange={(event) => {
+                          if (event.target.value === ADD_CATEGORY) {
+                            setNewCategoryName("");
+                            setShowCategoryModal(true);
+                            return;
+                          }
+                          setExpenseForm({ ...expenseForm, category: event.target.value });
+                        }}
                       >
-                        {expenseCategories.map((cat) => (
+                        {[...expenseCategories, ...customCategories].map((cat) => (
                           <option key={cat} value={cat}>
                             {cat.replaceAll("_", " ")}
                           </option>
                         ))}
+                        <option value={ADD_CATEGORY}>+ Add new category</option>
                       </NativeSelect.Field>
                     </NativeSelect.Root>
                   </Field.Root>
@@ -435,6 +487,41 @@ export default function ExpensesPage() {
           </Box>
         </Flex>
       )}
+      {/* Add new category: opened from the last entry of the Category list in the Record Expense window */}
+      {showCategoryModal && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="120" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="440px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="24px" py="18px" bg="#123d3b" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faTags} />
+                </Flex>
+                <Heading size="sm">Add new category</Heading>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setShowCategoryModal(false)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <form onSubmit={addCategory}>
+              <Box p="24px">
+                <Field.Root required>
+                  <Field.Label fontWeight="700">Category name</Field.Label>
+                  <Input autoFocus maxLength={40} placeholder="e.g. Electricity bill" value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} />
+                  <Field.HelperText>It is saved for everyone and appears in the Category list from now on.</Field.HelperText>
+                </Field.Root>
+              </Box>
+              <Flex justify="flex-end" gap="3" px="24px" py="16px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setShowCategoryModal(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={categorySaving} disabled={!newCategoryName.trim()} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                  Add category
+                </Button>
+              </Flex>
+            </form>
+          </Box>
+        </Flex>
+      )}
       {/* Modify Expense Modal */}
       {editing && (
         <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
@@ -463,7 +550,7 @@ export default function ExpensesPage() {
                     <Field.Label fontWeight="700">Category</Field.Label>
                     <NativeSelect.Root>
                       <NativeSelect.Field value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value })}>
-                        {editableCategories.map((cat) => (
+                        {[...editableCategories, ...customCategories].map((cat) => (
                           <option key={cat} value={cat}>
                             {cat.replaceAll("_", " ")}
                           </option>

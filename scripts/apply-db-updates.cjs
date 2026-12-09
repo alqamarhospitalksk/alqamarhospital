@@ -353,6 +353,22 @@ const updates = [
       ]);
     },
   },
+  // Same statement as prisma/migrations/20261210120000_expense_categories/migration.sql.
+  // Categories added from the Expenses page. A new table only.
+  {
+    name: "expense categories",
+    needed: async (conn) => !(await tableExists(conn, "expense_categories")),
+    run: async (conn) => {
+      await conn.query(`CREATE TABLE \`expense_categories\` (
+        \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+        \`name\` VARCHAR(40) NOT NULL,
+        \`created_by_id\` INTEGER NULL,
+        \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        UNIQUE INDEX \`expense_categories_name_key\`(\`name\`),
+        PRIMARY KEY (\`id\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    },
+  },
 ];
 
 async function connect(ssl) {

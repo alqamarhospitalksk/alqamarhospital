@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../../lib/auth";
 import { roleError } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
 import { EDITABLE_EXPENSE_CATEGORIES, EXPENSE_METHODS } from "../../../../../lib/expense-edit";
+import { customExpenseCategories } from "../../../../../lib/expense-categories";
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
@@ -23,9 +24,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!reason) return NextResponse.json({ error: "Enter a reason for changing this expense." }, { status: 400 });
   if (reason.length > 500) return NextResponse.json({ error: "The reason can be at most 500 characters." }, { status: 400 });
 
+  const editableCategories = [...EDITABLE_EXPENSE_CATEGORIES, ...(await customExpenseCategories())];
   const existing = await db.expense.findUnique({ where: { id: expenseId } });
   if (!existing) return NextResponse.json({ error: "Expense not found." }, { status: 404 });
-  if (!EDITABLE_EXPENSE_CATEGORIES.includes(existing.category)) {
+  if (!editableCategories.includes(existing.category)) {
     return NextResponse.json({ error: "This expense was created by another page (inventory, supplier payments, stock or payouts) and must be changed there, or its balances would go out of step." }, { status: 400 });
   }
 
@@ -36,7 +38,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const expenseDateText = text(body?.expenseDate);
 
   // 0 is allowed here (and only here): nothing was bought and the money came back.
-  if (!EDITABLE_EXPENSE_CATEGORIES.includes(category)) return NextResponse.json({ error: "Select a valid expense category." }, { status: 400 });
+  if (!editableCategories.includes(category)) return NextResponse.json({ error: "Select a valid expense category." }, { status: 400 });
   if (!EXPENSE_METHODS.includes(method)) return NextResponse.json({ error: "Select a valid payment method." }, { status: 400 });
   if (!Number.isFinite(amount) || amount < 0) return NextResponse.json({ error: "Enter a valid amount (0 if nothing was spent)." }, { status: 400 });
   if (noteText.length > 500) return NextResponse.json({ error: "The note can be at most 500 characters." }, { status: 400 });
