@@ -219,7 +219,7 @@ export default function OperatorDashboard() {
           <KpiTile label="In-patients now" value={formatNumber(data?.admissions.inHouse ?? 0)} icon={faBedPulse} color="#0e7490" />
           <KpiTile label="Open OT cases" value={formatNumber(otOpen)} icon={faBed} color={status.critical} />
           {/* Falls to 0 once the operator has paid doctors and handed the rest over at "Close my day". */}
-          <KpiTile label="Cash in hand" value={<Money value={data?.collection.cashInHand ?? 0} size="inherit" />} icon={faVault} color={status.good} />
+          <KpiTile label="Cash in hand (now)" value={<Money value={data?.collection.cashInHand ?? 0} size="inherit" />} icon={faVault} color={status.good} />
           <KpiTile label="OPD collected" value={<Money value={serviceAmount("OPD")} size="inherit" />} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Collected at desk" value={<Money value={data?.collection.total ?? 0} size="inherit" />} icon={faCashRegister} color={status.good} />
           {/* Today's paid lab and X-ray slips, taken from the same desk collection total. */}
