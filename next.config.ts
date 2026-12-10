@@ -12,7 +12,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Stamped into the code when it is built, and shown by /api/health, so you can tell from outside which
   // build a host is really running (a deployment can restart an old build without anyone noticing).
-  env: { BUILD_TIME: new Date().toISOString() },
+  // Computed once and stored in process.env: the build compiles the server and the browser code in separate
+  // workers that each load this file, and a fresh new Date() in each gave the two halves different times,
+  // so every open tab showed the "new version" bar forever. Workers inherit process.env from the main build.
+  env: { BUILD_TIME: (process.env.BUILD_TIME ||= new Date().toISOString()) },
   devIndicators: false,
   poweredByHeader: false,
   // GoDaddy's preview runs the dev server behind its own address; without this Next blocks its live-reload requests.
