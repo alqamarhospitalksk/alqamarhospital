@@ -30,6 +30,8 @@ export default function DevConsolePage() {
 
   const [cleanConfirm, setCleanConfirm] = useState("");
   const [cleaning, setCleaning] = useState(false);
+  const [recordsConfirm, setRecordsConfirm] = useState("");
+  const [cleaningRecords, setCleaningRecords] = useState(false);
 
   const [adminUsername, setAdminUsername] = useState("");
   const [adminName, setAdminName] = useState("");
@@ -134,6 +136,33 @@ export default function DevConsolePage() {
       toast.error("Unable to reach the clinic server.");
     } finally {
       setRestoring(false);
+    }
+  }
+
+  async function cleanRecords() {
+    if (recordsConfirm !== "DELETE RECORDS") {
+      toast.error('Type "DELETE RECORDS" to confirm.');
+      return;
+    }
+    setCleaningRecords(true);
+    try {
+      const response = await fetch("/api/dev/clean-records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: recordsConfirm }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Clean failed.");
+        return;
+      }
+      toast.success(`Records erased (${data.tablesCleared} tables). Setup data kept. Safety backup saved as ${data.safetyBackupFilename}.`);
+      setRecordsConfirm("");
+      await loadBackups();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setCleaningRecords(false);
     }
   }
 
@@ -303,6 +332,29 @@ export default function DevConsolePage() {
           </Box>
           <Button size="sm" bg="#b26732" color="white" _hover={{ bg: "#96521f" }} loading={restoring} onClick={restoreBackup}>
             Restore Database
+          </Button>
+        </Box>
+
+        {/* Clean records, keep setup data */}
+        <Box bg="white" border="1px solid #e1e9e6" borderRadius="12px" p={{ base: "20px", md: "28px" }} mb="6">
+          <HStack mb="5">
+            <Flex w="36px" h="36px" bg="#fdf1e3" color="#b26732" borderRadius="9px" align="center" justify="center">
+              <FontAwesomeIcon icon={faTriangleExclamation} />
+            </Flex>
+            <Heading size="sm">Clean Records (keep setup data)</Heading>
+          </HStack>
+          <Text fontSize="sm" color="#6e8982" mb="2">
+            Erases patients, OPD / emergency / admission / OT records, test receipts and results, payments, expenses, store sales, purchases and stock, day closings, counters and logs.
+          </Text>
+          <Text fontSize="sm" color="#6e8982" mb="4">
+            Keeps logins, doctors, employees, the test / X-ray / ultrasound / ECG / ECO price list and result templates, rooms and beds, admission fees, expense categories, hospital settings, the medicine catalog and suppliers. Numbering (MR, tokens, receipts) starts again from 1. A safety backup is taken automatically first.
+          </Text>
+          <Box mb="4">
+            <Text fontSize="sm" fontWeight="700" mb="2">Type &quot;DELETE RECORDS&quot; to confirm</Text>
+            <Input value={recordsConfirm} onChange={(e) => setRecordsConfirm(e.target.value)} placeholder="DELETE RECORDS" />
+          </Box>
+          <Button size="sm" bg="#b26732" color="white" _hover={{ bg: "#96521f" }} loading={cleaningRecords} onClick={cleanRecords}>
+            Clean Records
           </Button>
         </Box>
 

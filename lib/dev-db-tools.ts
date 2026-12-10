@@ -132,8 +132,34 @@ export async function runRestore(filename: string): Promise<void> {
   logDevAction(`RESTORE applied: ${safeName}`);
 }
 
-export async function runClean(): Promise<{ backupFilename: string; tablesCleared: string[] }> {
-  const backup = await runBackup("pre-clean");
+// Setup data that "Clean records" leaves alone: who works here, what is sold and charged, and the
+// people and suppliers the hospital deals with. Everything else (patients, visits, receipts, money,
+// admissions, store stock and sales, counters, logs) is a record and is erased. A table added in the
+// future is therefore erased unless it is listed here (a backup is always taken first).
+const SETUP_TABLES = [
+  "users",
+  "sessions", // kept so staff stay logged in; the users they belong to are kept
+  "hospital_settings",
+  "doctors",
+  "employees",
+  "diagnostic_catalog_items", // tests, X-ray, ultrasound, ECG, ECO price list
+  "diagnostic_test_parameters", // result templates of those tests
+  "room_beds",
+  "admission_category_fees",
+  "expense_categories",
+  "suppliers",
+  "medicine_items", // medicine catalog (stock lives in batches, which are erased)
+  "medicine_options",
+  "medicine_packaging_levels",
+];
+
+// Same as runClean, but keeps SETUP_TABLES, so the hospital can start fresh without re-entering its setup.
+export function runCleanRecords() {
+  return runClean(SETUP_TABLES);
+}
+
+export async function runClean(keepTables: string[] = []): Promise<{ backupFilename: string; tablesCleared: string[] }> {
+  const backup = await runBackup(keepTables.length ? "pre-clean-records" : "pre-clean");
 
   const tables = await db.$queryRawUnsafe<{ TABLE_NAME: string }[]>(
     "SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'"
@@ -141,7 +167,7 @@ export async function runClean(): Promise<{ backupFilename: string; tablesCleare
   // _prisma_migrations tracks which migrations have been applied to the schema itself —
   // wiping it would desync Prisma's migration state even though the schema is untouched
   // (TRUNCATE only clears rows, not table structure).
-  const tableNames = tables.map((t) => t.TABLE_NAME).filter((name) => name !== "_prisma_migrations");
+  const tableNames = tables.map((t) => t.TABLE_NAME).filter((name) => name !== "_prisma_migrations" && !keepTables.includes(name));
 
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS=0");
@@ -151,6 +177,6 @@ export async function runClean(): Promise<{ backupFilename: string; tablesCleare
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS=1");
   });
 
-  logDevAction(`CLEAN executed — ${tableNames.length} tables truncated (safety backup: ${backup.filename})`);
+  logDevAction(`${keepTables.length ? "CLEAN RECORDS (setup data kept)" : "CLEAN"} executed — ${tableNames.length} tables truncated (safety backup: ${backup.filename})`);
   return { backupFilename: backup.filename, tablesCleared: tableNames };
 }
