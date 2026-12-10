@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
+import { creditOwed, round2 } from "../../../../lib/admission";
 
 function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
@@ -20,7 +21,7 @@ export async function GET() {
   // store's entire sales history on every dashboard load.
   const yearAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
 
-  const [items, todaySales, salesRows, refundRows] = await Promise.all([
+  const [items, todaySales, salesRows, refundRows, creditSales] = await Promise.all([
     db.medicineItem.findMany({
       where: { active: true },
       include: { batches: { where: { quantityRemaining: { gt: 0 } } }, _count: { select: { batches: true } } },
@@ -41,7 +42,38 @@ export async function GET() {
       where: { OR: [{ refundMode: "CASH", createdAt: { gte: yearAgo } }, { refundMode: "CREDIT", sale: { creditStatus: "SETTLED", settledAt: { gte: yearAgo } } }] },
       select: { createdAt: true, totalRefund: true, refundMode: true, sale: { select: { settledAt: true } } },
     }),
+    // Medicine issued to in-patients (ward admissions and OT cases) that the store has not yet marked paid.
+    db.medicineSale.findMany({
+      where: { creditStatus: "UNSETTLED", OR: [{ admissionId: { not: null } }, { otCaseId: { not: null } }] },
+      select: {
+        total: true,
+        creditStatus: true,
+        admissionId: true,
+        otCaseId: true,
+        returns: { select: { totalRefund: true, refundMode: true } },
+        admission: { select: { admissionNumber: true, patient: { select: { name: true, mrNumber: true } } } },
+        otCase: { select: { caseNumber: true, patient: { select: { name: true, mrNumber: true } } } },
+      },
+    }),
   ]);
+  // What in-patients still owe the store (CREDIT returns already taken off), in total and per patient.
+  const inPatientPending = round2(creditSales.reduce((sum, sale) => sum + creditOwed(sale), 0));
+  const owedByPatient = new Map<string, { key: string; name: string; mrNumber: string; reference: string; amount: number }>();
+  for (const sale of creditSales) {
+    const source = sale.admission ?? sale.otCase;
+    if (!source) continue;
+    const key = sale.admissionId ? `a${sale.admissionId}` : `o${sale.otCaseId}`;
+    const entry = owedByPatient.get(key) ?? {
+      key,
+      name: source.patient.name,
+      mrNumber: source.patient.mrNumber,
+      reference: sale.admission ? sale.admission.admissionNumber : sale.otCase!.caseNumber,
+      amount: 0,
+    };
+    entry.amount = round2(entry.amount + creditOwed(sale));
+    owedByPatient.set(key, entry);
+  }
+  const inPatientPendingList = [...owedByPatient.values()].filter((p) => p.amount > 0).sort((a, b) => b.amount - a.amount);
   const salesHistory = salesRows
     // credit = in-patient medicine paid at "Mark paid"; the dashboard splits revenue by source with it.
     .map((s) => ({ createdAt: s.settledAt ?? s.createdAt, total: Number(s.total), credit: s.creditStatus === "SETTLED" }))
@@ -95,6 +127,8 @@ export async function GET() {
     todayRevenue,
     todayRefunds,
     todaySalesCount: todaySales.length,
+    inPatientPending,
+    inPatientPendingList,
     lowStock: rows.filter((r) => r.lowStock),
     expiringSoon: rows.filter((r) => r.expiringSoon),
     expired: rows.filter((r) => r.expired),

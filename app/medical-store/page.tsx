@@ -4,9 +4,9 @@ import { DateInput } from "../date-input";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePolling } from "../use-polling";
 import { Box, Button, Flex, Grid, Heading, HStack, NativeSelect, Text, VStack } from "@chakra-ui/react";
-import { faCashRegister, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faHospitalUser, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
+import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { StatCard } from "../stat-card";
@@ -26,6 +26,8 @@ type SalesHistoryEntry = { createdAt: string; total: number; credit?: boolean };
 type DashboardData = {
   todayRevenue: number;
   todaySalesCount: number;
+  inPatientPending: number;
+  inPatientPendingList: { key: string; name: string; mrNumber: string; reference: string; amount: number }[];
   lowStock: StockRow[];
   expiringSoon: StockRow[];
   expired: StockRow[];
@@ -96,11 +98,6 @@ function buildSalesTrend(sales: SalesHistoryEntry[], refunds: SalesHistoryEntry[
       count: slotSales.length,
     };
   });
-}
-
-function hourLabel(hour: number) {
-  const h = hour % 12 === 0 ? 12 : hour % 12;
-  return `${h} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 type StatsPeriod = "today" | "yesterday" | "weekly" | "monthly" | "custom";
@@ -189,6 +186,13 @@ export default function MedicalStoreDashboardPage() {
       color: "#22633e",
       footnote: data ? `${salesInRange.length} sale${salesInRange.length === 1 ? "" : "s"}${refundedInRange > 0 ? ` · ${money(refundedInRange)} refunded` : ""}` : undefined,
     },
+    {
+      // Always live (not tied to the revenue period): in-patient medicine the store has not yet marked paid.
+      label: "In-patients Pending Amount",
+      value: data ? money(data.inPatientPending) : "…",
+      icon: faHospitalUser,
+      color: "#0e7490",
+    },
     { label: "Low Stock Items", value: data ? String(data.lowStock.length) : "…", icon: faTriangleExclamation, color: "#b26732" },
     { label: "Expiring Within 30 Days", value: data ? String(data.expiringSoon.length) : "…", icon: faHourglassHalf, color: "#a34258" },
     { label: "Already Expired", value: data ? String(data.expired.length) : "…", icon: faSkullCrossbones, color: "#7c2d2d" },
@@ -209,11 +213,6 @@ export default function MedicalStoreDashboardPage() {
     { name: "In-patient (paid credit)", value: creditRevenue, color: SERIES_COLORS[1] },
   ].filter((slice) => slice.value > 0);
 
-  // Sales per hour of the day in the chosen period, from the first to the last hour that had a sale.
-  const hourCounts = Array.from({ length: 24 }, (_, hour) => salesInRange.filter((s) => new Date(s.createdAt).getHours() === hour).length);
-  const firstHour = hourCounts.findIndex((n) => n > 0);
-  const lastHour = 23 - [...hourCounts].reverse().findIndex((n) => n > 0);
-  const hourData = firstHour === -1 ? [] : hourCounts.slice(firstHour, lastHour + 1).map((count, i, all) => ({ label: hourLabel(firstHour + i), axisText: all.length <= 8 || i % 3 === 0 ? hourLabel(firstHour + i) : "", count }));
   const countFormat = (v: number) => `${v} sale${v === 1 ? "" : "s"}`;
 
   const stockPieData = data
@@ -415,7 +414,7 @@ export default function MedicalStoreDashboardPage() {
           )}
         </VStack>
 
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="8">
+        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(3, 1fr)", xl: "repeat(5, 1fr)" }} gap="4" mb="8">
           {stats.map((stat) => (
             <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} footnote={stat.footnote} />
           ))}
@@ -471,8 +470,24 @@ export default function MedicalStoreDashboardPage() {
             )}
           </ChartCard>
 
-          <ChartCard title="Busiest hours" subtitle={`Number of sales by hour · ${statsPeriodLabel[statsPeriod]}`}>
-            {loading ? <EmptyChart text="Loading…" /> : hourData.length === 0 ? <EmptyChart text="No sales in this period." /> : <SimpleBars data={hourData} series={[{ key: "count", name: "Sales", color: SERIES_COLORS[0] }]} format={countFormat} tickFormat={(v) => String(v)} />}
+          <ChartCard title="In-patients" subtitle="Medicine not yet paid, by patient">
+            {loading ? (
+              <EmptyChart text="Loading…" />
+            ) : (data?.inPatientPendingList.length ?? 0) === 0 ? (
+              <EmptyChart text="No in-patient owes the store." />
+            ) : (
+              <>
+                {/* The biggest balances get a bar each; the chart stays readable when many patients owe. */}
+                <RankedBars
+                  data={data!.inPatientPendingList.slice(0, 8).map((p) => ({ name: p.name, value: p.amount, detail: `${p.reference}${p.mrNumber ? ` · ${p.mrNumber}` : ""}` }))}
+                  color="#0e7490"
+                  detail
+                />
+                {data!.inPatientPendingList.length > 8 && (
+                  <Text fontSize="xs" color="#5b706b" mt="2">Top 8 of {data!.inPatientPendingList.length} in-patients shown.</Text>
+                )}
+              </>
+            )}
           </ChartCard>
         </Grid>
 
