@@ -1,12 +1,14 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync, appendFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import * as mariadb from "mariadb";
 import { db } from "./db";
 
 const execFileAsync = promisify(execFile);
 
-const BACKUPS_DIR = path.join(process.cwd(), "backups");
+// BACKUP_DIR lets a host point backups at a folder that survives deploys (the app folder itself is rebuilt).
+const BACKUPS_DIR = process.env.BACKUP_DIR?.trim() || path.join(process.cwd(), "backups");
 
 // The dev machine's MariaDB client tools aren't necessarily on PATH (this project connects
 // via Prisma's own driver, not a CLI) — these are the known install locations on this
@@ -82,10 +84,136 @@ export async function runBackup(labelPrefix = "backup"): Promise<{ filename: str
   try {
     await execFileAsync(mysqldumpPath(), args, { windowsHide: true });
   } catch (error) {
-    throw new Error(`mysqldump failed: ${error instanceof Error ? error.message : String(error)}`);
+    // Shared hosting (GoDaddy Node.js) has no mysqldump program: dump through the database connection instead.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      await nodeBackup(filePath);
+    } else {
+      throw new Error(`mysqldump failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   logDevAction(`BACKUP created: ${filename}`);
   return { filename, filePath };
+}
+
+// ---- Backup and restore without the mysqldump / mysql programs --------------------------------------------
+
+const NODE_BACKUP_MARKER = "-- Al Qamar node backup v1";
+
+const envSetting = (name: string, fallback: string) => (process.env[name] ?? fallback).trim().replace(/^["']|["']$/g, "");
+
+// Same connection settings as lib/db.ts (including SSL), but a plain connection, so rows come back as
+// the exact text stored (dateStrings, bigNumberStrings) and the dump does not shift dates or round numbers.
+function openConnection() {
+  const ssl = process.env.DB_SSL === "strict"
+    ? { ssl: true as const }
+    : process.env.DB_SSL === "off" || (process.env.NODE_ENV !== "production" && process.env.DB_SSL !== "true")
+      ? {}
+      : { ssl: { rejectUnauthorized: false } };
+  return mariadb.createConnection({
+    host: envSetting("DB_HOST", "localhost"),
+    port: Number(envSetting("DB_PORT", "3306")),
+    user: envSetting("DB_USER", "root"),
+    password: envSetting("DB_PASSWORD", ""),
+    database: envSetting("DB_NAME", "clinicdb"),
+    connectTimeout: 10000,
+    dateStrings: true,
+    bigNumberStrings: true,
+    ...ssl,
+  });
+}
+
+const SQL_ESCAPES: Record<string, string> = { "\\": "\\\\", "'": "\\'", "\0": "\\0", "\n": "\\n", "\r": "\\r", "\x1a": "\\Z" };
+
+function sqlLiteral(value: unknown): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "boolean") return value ? "1" : "0";
+  if (Buffer.isBuffer(value)) return value.length ? `0x${value.toString("hex")}` : "''";
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+  return `'${text.replace(/[\\'\0\n\r\x1a]/g, (c) => SQL_ESCAPES[c])}'`;
+}
+
+const ROWS_PER_INSERT = 200;
+
+async function nodeBackup(filePath: string) {
+  const conn = await openConnection();
+  try {
+    writeFileSync(
+      filePath,
+      `${NODE_BACKUP_MARKER}\n-- Created ${new Date().toISOString()}\nSET FOREIGN_KEY_CHECKS=0;\nSET UNIQUE_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\nSET NAMES utf8mb4;\n\n`,
+      "utf8"
+    );
+    // One consistent picture of the data, even while staff keep working.
+    await conn.query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    await conn.query("START TRANSACTION WITH CONSISTENT SNAPSHOT");
+    const tables: { name: string }[] = await conn.query(
+      "SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY TABLE_NAME"
+    );
+    for (const { name } of tables) {
+      const [create] = await conn.query(`SHOW CREATE TABLE \`${name}\``);
+      appendFileSync(filePath, `DROP TABLE IF EXISTS \`${name}\`;\n${create["Create Table"]};\n\n`, "utf8");
+
+      let columns: string[] | null = null;
+      let pending: string[] = [];
+      const flush = () => {
+        if (pending.length === 0 || !columns) return;
+        appendFileSync(filePath, `INSERT INTO \`${name}\` (${columns.map((c) => `\`${c}\``).join(",")}) VALUES\n${pending.join(",\n")};\n`, "utf8");
+        pending = [];
+      };
+      for await (const row of conn.queryStream(`SELECT * FROM \`${name}\``)) {
+        columns ??= Object.keys(row);
+        pending.push(`(${columns.map((c) => sqlLiteral(row[c])).join(",")})`);
+        if (pending.length >= ROWS_PER_INSERT) flush();
+      }
+      flush();
+      appendFileSync(filePath, "\n", "utf8");
+    }
+    appendFileSync(filePath, "SET FOREIGN_KEY_CHECKS=1;\nSET UNIQUE_CHECKS=1;\n", "utf8");
+    await conn.query("ROLLBACK");
+  } finally {
+    await conn.end();
+  }
+}
+
+// Splits a node backup into statements. A ";" inside a quoted value does not end a statement.
+function splitStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (quote) {
+      current += ch;
+      if (ch === "\\") current += sql[++i] ?? "";
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === "`") {
+      quote = ch;
+      current += ch;
+    } else if (ch === "-" && sql[i + 1] === "-" && (i === 0 || sql[i - 1] === "\n")) {
+      while (i < sql.length && sql[i] !== "\n") i++;
+    } else if (ch === ";") {
+      if (current.trim()) statements.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) statements.push(current.trim());
+  return statements;
+}
+
+async function nodeRestore(filePath: string) {
+  const sql = readFileSync(filePath, "utf8");
+  if (!sql.startsWith(NODE_BACKUP_MARKER)) {
+    throw new Error("This server has no mysql program, so it can only restore backups made by this console. Import other files with phpMyAdmin.");
+  }
+  const conn = await openConnection();
+  try {
+    for (const statement of splitStatements(sql)) await conn.query(statement);
+  } finally {
+    await conn.end();
+  }
 }
 
 export function listBackups() {
@@ -97,6 +225,15 @@ export function listBackups() {
       return { filename: f, sizeBytes: stat.size, createdAt: stat.mtime.toISOString() };
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+// The bytes of one backup file, for the Download button. Only plain .sql names inside the backups folder.
+export function readBackupFile(filename: string) {
+  const safeName = path.basename(filename);
+  if (safeName !== filename || !safeName.endsWith(".sql")) throw new Error("Invalid backup filename.");
+  const filePath = path.join(ensureBackupsDir(), safeName);
+  if (!existsSync(filePath)) throw new Error("Backup file not found.");
+  return readFileSync(filePath);
 }
 
 export async function runRestore(filename: string): Promise<void> {
@@ -115,21 +252,27 @@ export async function runRestore(filename: string): Promise<void> {
     database,
   ];
 
-  await new Promise<void>((resolve, reject) => {
-    const inputFd = openSync(filePath, "r");
-    const child = spawn(mysqlClientPath(), args, { stdio: [inputFd, "pipe", "pipe"], windowsHide: true });
-    let stderr = "";
-    child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    child.on("error", (err) => {
-      closeSync(inputFd);
-      reject(err);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const inputFd = openSync(filePath, "r");
+      const child = spawn(mysqlClientPath(), args, { stdio: [inputFd, "pipe", "pipe"], windowsHide: true });
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.on("error", (err) => {
+        closeSync(inputFd);
+        reject(err);
+      });
+      child.on("close", (code) => {
+        closeSync(inputFd);
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim() || `mysql exited with code ${code}`));
+      });
     });
-    child.on("close", (code) => {
-      closeSync(inputFd);
-      if (code === 0) resolve();
-      else reject(new Error(stderr.trim() || `mysql exited with code ${code}`));
-    });
-  });
+  } catch (error) {
+    // No mysql program on this host (GoDaddy Node.js): replay the file through the database connection.
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    await nodeRestore(filePath);
+  }
 
   logDevAction(`RESTORE applied: ${safeName}`);
 }

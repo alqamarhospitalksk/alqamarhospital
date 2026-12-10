@@ -297,6 +297,7 @@ export default function DevConsolePage() {
                 <Flex key={b.filename} justify="space-between" fontSize="xs" py="1.5" borderBottom="1px solid #f0f4f3">
                   <Text fontFamily="mono">{b.filename}</Text>
                   <HStack gap="3" color="#77908b">
+                    <a href={`/api/dev/backups/download?file=${encodeURIComponent(b.filename)}`} download style={{ color: "#126b68", fontWeight: 700 }}>Download</a>
                     <Text>{formatSize(b.sizeBytes)}</Text>
                     <Text>{new Date(b.createdAt).toLocaleString("en-GB", { hour12: true })}</Text>
                   </HStack>
