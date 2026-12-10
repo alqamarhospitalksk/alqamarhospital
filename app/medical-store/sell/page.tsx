@@ -6,6 +6,7 @@ import { Badge, Box, Button, Flex, Heading, HStack, Input, Link, NativeSelect, T
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { useConfirm } from "../../confirm-dialog";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -122,6 +123,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [inPatient, setInPatient] = useState<InPatient | null>(null);
   const [inPatientError, setInPatientError] = useState<string | null>(null);
   const [purpose, setPurpose] = useState(otCaseParam ? "OT" : "WARD");
+  const [confirm, confirmDialog] = useConfirm();
 
   // `query` is "admissionId=…" or "otCaseId=…".
   async function loadInPatient(query: string) {
@@ -307,6 +309,62 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       const med = medicines.find((m) => String(m.id) === l.medicineItemId);
       return { medicineItemId: Number(l.medicineItemId), quantity: lineUnits(l, med) };
     });
+    // Cost and margin are not shown on this page, but a discount that eats more than the profit
+    // (a sale at a loss) needs the seller's explicit OK. In-patient credit sales have no discount.
+    if (!inPatient) {
+      const discountAmount = Number(discount || 0);
+      if (!Number.isFinite(discountAmount) || discountAmount < 0) {
+        toast.error("Enter a valid discount amount.");
+        return;
+      }
+      // The discount is in PKR, so "more than 100%" is any amount above the sale total. That is never allowed.
+      if (discountAmount > subtotal) {
+        toast.error(`The discount (PKR ${discountAmount.toLocaleString("en-PK")}) is more than the sale total (PKR ${subtotal.toLocaleString("en-PK")}). Reduce it to ${subtotal.toLocaleString("en-PK")} or less.`);
+        return;
+      }
+      const cost = validLines.reduce((sum, l) => {
+        const med = medicines.find((m) => String(m.id) === l.medicineItemId);
+        return med ? sum + fefoCost(med, lineUnits(l, med)) : sum;
+      }, 0);
+      if (discountAmount > subtotal - cost) {
+        const free = discountAmount >= subtotal;
+        const margin = subtotal - cost;
+        const loss = discountAmount - margin;
+        // Cost and margin are shown only here, to the person who has to approve the loss.
+        const figures: [string, string, boolean?][] = [
+          ["Sale amount", pkr(subtotal)],
+          ["Cost (what the store paid)", pkr(cost)],
+          ["Margin (profit before discount)", pkr(margin)],
+          ["Discount given", pkr(discountAmount)],
+          ["Customer pays", pkr(subtotal - discountAmount)],
+          ["Loss to the store", pkr(loss), true],
+        ];
+        const proceed = await confirm({
+          title: free ? "Giving this away free?" : "Discount is more than the profit",
+          message: (
+            <Box>
+              <Text fontSize="sm" color="#3e5e58" lineHeight="1.6" mb="3">
+                {free
+                  ? "This discount covers the whole bill, so the customer pays nothing and the store loses what it paid for this medicine."
+                  : "This discount is more than the profit on this sale, so the store will sell below what it paid for the medicine."}{" "}
+                Do you want to proceed?
+              </Text>
+              <Box border="1px solid #e2e9e6" borderRadius="10px" overflow="hidden">
+                {figures.map(([label, value, bad]) => (
+                  <Flex key={label} justify="space-between" gap="3" px="3" py="2" fontSize="sm" borderBottom="1px solid #edf2f0" bg={bad ? "#fdf0f2" : "white"}>
+                    <Text color={bad ? "#a34258" : "#3e5e58"} fontWeight={bad ? "800" : "600"}>{label}</Text>
+                    <Text color={bad ? "#a34258" : "#123d3b"} fontWeight="800" whiteSpace="nowrap">{value}</Text>
+                  </Flex>
+                ))}
+              </Box>
+            </Box>
+          ),
+          confirmLabel: "Proceed with sale",
+          tone: "danger",
+        });
+        if (!proceed) return;
+      }
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/medical-store/sales", {
@@ -552,7 +610,6 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                   <Table.ColumnHeader>Medicine</Table.ColumnHeader>
                   <Table.ColumnHeader>Available</Table.ColumnHeader>
                   <Table.ColumnHeader>Price</Table.ColumnHeader>
-                  <Table.ColumnHeader>Cost / Margin</Table.ColumnHeader>
                   <Table.ColumnHeader>Quantity (by level)</Table.ColumnHeader>
                   <Table.ColumnHeader>Total Units</Table.ColumnHeader>
                   <Table.ColumnHeader>Line Total</Table.ColumnHeader>
@@ -625,24 +682,6 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{med ? `${med.totalQuantity} ${med.unit.toLowerCase()}` : "—"}</Table.Cell>
                       <Table.Cell fontSize="sm">{med ? `PKR ${med.salePrice}` : "—"}</Table.Cell>
-                      <Table.Cell fontSize="sm" whiteSpace="nowrap">
-                        {!med || med.sellableBatches.length === 0 ? (
-                          "—"
-                        ) : units > 0 ? (
-                          (() => {
-                            const cost = fefoCost(med, units);
-                            const margin = Number(med.salePrice) * units - cost;
-                            return (
-                              <>
-                                <Text>{pkr(cost)}</Text>
-                                <Text fontSize="xs" fontWeight="700" color={margin >= 0 ? "#22633e" : "#a34258"}>Margin {pkr(margin)}</Text>
-                              </>
-                            );
-                          })()
-                        ) : (
-                          <Text color="#607d76">{pkr(med.sellableBatches[0].unitCost)} / {med.unit.toLowerCase()}</Text>
-                        )}
-                      </Table.Cell>
                       <Table.Cell minW="220px">
                         <HStack gap="2" flexWrap="wrap">
                           {options.map((opt) => (
@@ -836,6 +875,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
         </Box>
       </Box>
 
+      {confirmDialog}
       {showSlipModal && sale && (
         <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
           <Box bg="white" borderRadius="16px" w="full" maxW="480px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
