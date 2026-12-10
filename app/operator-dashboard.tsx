@@ -12,6 +12,7 @@ import {
   faCashRegister,
   faChartColumn,
   faCircleCheck,
+  faDisplay,
   faClockRotateLeft,
   faFlask,
   faHeartPulse,
@@ -212,24 +213,29 @@ export default function OperatorDashboard() {
           </Flex>
         </Flex>
 
-        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={data ? 1 : 0.6}>
+        {/* Five cards a line on wide screens: counts, then the money taken at the desk, then the tests counter. */}
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={data ? 1 : 0.6}>
           <KpiTile label="OPD patients" value={formatNumber(data?.opd.visits ?? 0)} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Test receipts" value={formatNumber(data?.period.testReceipts ?? 0)} icon={faFlask} color={series.violet} />
           <KpiTile label="Emergency visits" value={formatNumber(data?.period.emergencyVisits ?? 0)} icon={faKitMedical} color={series.orange} />
           <KpiTile label="In-patients now" value={formatNumber(data?.admissions.inHouse ?? 0)} icon={faBedPulse} color="#0e7490" />
-          <KpiTile label="Open OT cases" value={formatNumber(otOpen)} icon={faBed} color={status.critical} />
+          {/* OT cases still open (booked, in progress or ready for discharge). */}
+          <KpiTile label="OT Cases" value={formatNumber(otOpen)} icon={faBed} color={status.critical} />
+
           {/* Falls to 0 once the operator has paid doctors and handed the rest over at "Close my day". */}
           <KpiTile label="Cash in hand (now)" value={<Money value={data?.collection.cashInHand ?? 0} size="inherit" />} icon={faVault} color={status.good} />
           <KpiTile label="OPD collected" value={<Money value={serviceAmount("OPD")} size="inherit" />} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Collected at desk" value={<Money value={data?.collection.total ?? 0} size="inherit" />} icon={faCashRegister} color={status.good} />
-          {/* Today's paid lab and X-ray slips, taken from the same desk collection total. */}
+          {/* OT money taken at the desk: advances and part-payments included. */}
+          <KpiTile label="OT collected" value={<Money value={serviceAmount("OT")} size="inherit" />} icon={faBed} color="#0e7490" />
+          <KpiTile label="Minor emergency collected" value={<Money value={serviceAmount("EMERGENCY")} size="inherit" />} icon={faKitMedical} color={series.orange} />
+
+          {/* Paid test slips per service, taken from the same desk collection total. */}
           <KpiTile label="Laboratory collected" value={<Money value={serviceAmount("LABORATORY")} size="inherit" />} icon={faFlask} color={series.orange} />
           <KpiTile label="X-Ray collected" value={<Money value={serviceAmount("X-RAY")} size="inherit" />} icon={faXRay} color={series.violet} />
           <KpiTile label="ECG collected" value={<Money value={serviceAmount("ECG")} size="inherit" />} icon={faHeartPulse} color={status.critical} />
           <KpiTile label="ECO collected" value={<Money value={serviceAmount("ECO")} size="inherit" />} icon={faWaveSquare} color={series.teal} />
-          {/* OT money taken at the desk today: advances and part-payments included. */}
-          <KpiTile label="OT collected" value={<Money value={serviceAmount("OT")} size="inherit" />} icon={faBed} color="#0e7490" />
-          <KpiTile label="Minor emergency collected" value={<Money value={serviceAmount("EMERGENCY")} size="inherit" />} icon={faKitMedical} color={series.orange} />
+          <KpiTile label="Ultrasound collected" value={<Money value={serviceAmount("ULTRASOUND")} size="inherit" />} icon={faDisplay} color={series.violet} />
         </Grid>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1.75fr) minmax(0, 1fr)" }} gap={{ base: "4", md: "5" }}>
