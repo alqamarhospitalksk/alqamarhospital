@@ -3,8 +3,9 @@ import { getCurrentUser } from "../../../lib/auth";
 import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { toDateColumnBoundary } from "../../../lib/date-range";
-import { doctorBalancesLifetime, doctorShareForPeriod } from "../../../lib/doctor-share";
+import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
 import { storeRefundsForPeriod } from "../../../lib/store-refunds";
+import { drawerSummary } from "../../../lib/operator-drawer";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
 
 
@@ -19,16 +20,35 @@ function serializeAmount(value: { toString(): string }) {
 }
 
 // The trend chart only needs one figure per day. Sending every payment of the past year made the
-// dashboard response grow with every patient, so the payments are added up per clinic day here.
-function dailyTotals(rows: { createdAt: Date; amount: { toString(): string } }[]) {
-  const byDay = new Map<string, number>();
+// dashboard response grow with every patient, so the payments are added up per clinic day here, next to
+// that day's expenses (doctor payouts left out, as in the cards) and the doctors' share, so the chart can
+// draw gross, expenses and net (gross - doctor share - expenses, the same sum as the Net revenue card).
+function dailyTotals(
+  rows: { createdAt: Date; amount: { toString(): string } }[],
+  expenseDays: { expenseDate: Date; _sum: { amount: { toString(): string } | null } }[],
+  doctorShares: Map<string, number>
+) {
+  const byDay = new Map<string, { amount: number; expenses: number; doctorShare: number }>();
+  const entry = (key: string) => {
+    let value = byDay.get(key);
+    if (!value) byDay.set(key, (value = { amount: 0, expenses: 0, doctorShare: 0 }));
+    return value;
+  };
   for (const row of rows) {
     const d = row.createdAt;
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    byDay.set(key, (byDay.get(key) ?? 0) + serializeAmount(row.amount));
+    entry(key).amount += serializeAmount(row.amount);
   }
+  // expenseDate is a @db.Date column: UTC midnight of the local date, so the UTC date is the clinic day.
+  for (const row of expenseDays) entry(row.expenseDate.toISOString().slice(0, 10)).expenses += serializeAmount(row._sum.amount ?? 0);
+  for (const [key, share] of doctorShares) entry(key).doctorShare += share;
   // Local midnight (no "Z"), so the browser files each total under the same calendar day.
-  return [...byDay.entries()].map(([key, amount]) => ({ createdAt: `${key}T00:00:00`, amount }));
+  return [...byDay.entries()].map(([key, value]) => ({
+    createdAt: `${key}T00:00:00`,
+    amount: value.amount,
+    expenses: value.expenses,
+    net: value.amount - value.doctorShare - value.expenses,
+  }));
 }
 
 export async function GET(request: Request) {
@@ -104,6 +124,24 @@ export async function GET(request: Request) {
     db.payment.findMany({ where: { createdAt: { gte: yearAgo }, status: "PAID" }, select: { createdAt: true, amount: true } }),
     // Patients in a bed right now (admitted, or invoiced but not yet discharged).
     db.admission.count({ where: { status: { in: ["ADMITTED", "INVOICED"] } } }),
+  ]);
+
+  const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash] = await Promise.all([
+    db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { not: "DOCTOR_PAYOUT" } }, _sum: { amount: true } }),
+    doctorShareByDay(yearAgo),
+    // NICU babies in a bed right now (same statuses as admittedNow).
+    db.admission.count({ where: { category: "NICU", status: { in: ["ADMITTED", "INVOICED"] } } }),
+    // OT cases opened in the period (cancelled ones left out).
+    db.otCase.count({ where: { status: { not: "CANCELLED" }, ...(allTime ? {} : { createdAt: { gte: start, lt: end } }) } }),
+    // Minor emergency visits in the period (visitDate is a @db.Date column, hence the date-column boundaries).
+    db.emergencyVisit.count({ where: allTime ? {} : { visitDate: { gte: dateColStart, lt: dateColEnd } } }),
+    // Cash each front-desk operator is holding right now (since their last "Close my day"), the same figure as
+    // their own "Cash in hand" card. Live, not tied to the period picker.
+    db.user
+      .findMany({ where: { role: "OPERATOR", active: true }, select: { id: true, name: true, username: true }, orderBy: { username: "asc" } })
+      .then((operators) =>
+        Promise.all(operators.map(async (op) => ({ operator: op.name || op.username, cash: (await drawerSummary(op.id, today)).expectedCash })))
+      ),
   ]);
 
   const totals: Record<string, number> = Object.fromEntries(serviceKeys.map((key) => [key, 0]));
@@ -288,6 +326,10 @@ export async function GET(request: Request) {
     supplierRefunds,
     netRevenue: hospitalShare - totalExpenses,
     patientsSeen: uniquePatients,
+    nicuNow,
+    emergencyVisits,
+    operatorCash,
+    otCasesInPeriod,
     opdReturns: { count: opdReturned._count._all, amount: serializeAmount(opdReturned._sum.consultationFee ?? 0) },
     opdDiscounts: { count: opdDiscounted._count._all, amount: serializeAmount(opdDiscounted._sum.discountAmount ?? 0) },
     allTime,
@@ -301,7 +343,7 @@ export async function GET(request: Request) {
     expenseDetail,
     doctorShareDetail,
     doctorPayoutDetail,
-    revenueHistory: dailyTotals(revenueHistory),
+    revenueHistory: dailyTotals(revenueHistory, expenseDays, shareByDay),
     // Collected, expenses and payment count per hour (one-day range), day (up to 62 days) or month; and money by method.
     trend: { granularity, points: trendPoints },
     byMethod: [...methodTotals.entries()].map(([method, value]) => ({ method, ...value })).filter((row) => row.amount !== 0 || row.count > 0).sort((a, b) => b.amount - a.amount),

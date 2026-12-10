@@ -19,7 +19,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Patients", icon: faPeopleGroup, href: "/patients", roles: ["OPERATOR"], group: "Front desk" },
   { label: "OPD desk", icon: faNotesMedical, href: "/opd", roles: ["OPERATOR"], group: "Front desk" },
   { label: "Minor emergency", icon: faKitMedical, href: "/emergency", roles: ["OPERATOR"], group: "Front desk" },
-  { label: "Doctor payout", icon: faHandHoldingDollar, href: "/doctor-payout", roles: ["OPERATOR"], group: "Front desk" },
+  { label: "Payout", icon: faHandHoldingDollar, href: "/doctor-payout", roles: ["OPERATOR"], group: "Front desk" },
   { label: "Tests", icon: faFlask, href: "/diagnostics", roles: ["OPERATOR"], group: "Diagnostics" },
   { label: "Lab results", icon: faVial, href: "/results", roles: ["OPERATOR"], group: "Diagnostics" },
   { label: "Admissions", icon: faHospitalUser, href: "/admissions", roles: ["OPERATOR"], group: "In-patients" },
@@ -27,7 +27,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   // Management
   { label: "Billing & reports", icon: faFileInvoiceDollar, href: "/reports", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Payouts", icon: faFileInvoiceDollar, href: "/payouts", roles: ["MANAGEMENT"], group: "Finance" },
-  { label: "Cash handovers", icon: faVault, href: "/handovers", roles: ["MANAGEMENT"], group: "Finance" },
+  { label: "Cash received", icon: faVault, href: "/handovers", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Expenses", icon: faCoins, href: "/expenses", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Doctors", icon: faUserDoctor, href: "/doctors", roles: ["MANAGEMENT"], group: "People" },
   { label: "Employees", icon: faUserTie, href: "/employees", roles: ["MANAGEMENT"], group: "People" },

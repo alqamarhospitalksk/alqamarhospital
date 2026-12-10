@@ -5,7 +5,7 @@
 // labelled legend, a funnel, and plain bar charts.
 import { useId, type ReactNode } from "react";
 import { Box, Flex, Heading, Text } from "@chakra-ui/react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 // Categorical colours in a fixed order (checked for colour-blind separation). A list longer than this folds
 // its tail into "Other" (OTHER_COLOR) instead of inventing new colours.
@@ -33,7 +33,8 @@ export function ChartCard({ title, subtitle, action, children }: { title: string
   return (
     <Box bg="white" border="1px solid #e1e9e6" borderRadius="16px" p={{ base: "4", md: "5" }} boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)" minW="0">
       <Flex align="flex-start" justify="space-between" gap="3" mb="3" flexWrap="wrap">
-        <Box minW="0">
+        {/* Takes the free width, so a long subtitle wraps under the title instead of pushing the action down a line. */}
+        <Box minW="0" flex="1 1 220px">
           <Heading size="sm" color="#0e2420">{title}</Heading>
           {subtitle && <Text fontSize="xs" color="#77908b" mt="0.5">{subtitle}</Text>}
         </Box>
@@ -220,5 +221,65 @@ export function RankedBars({ data, color = ACCENT, format = money, detail }: { d
         <Bar dataKey="value" fill={color} radius={[0, 4, 4, 0]} maxBarSize={22} />
       </BarChart>
     </ResponsiveContainer>
+  );
+}
+
+export type LineSeries = { key: string; name: string; color: string; dashed?: boolean };
+export type MultiTrendPoint = { label: string; axisText?: string; [key: string]: string | number | undefined };
+
+// Several measures over time as lines on one scale (e.g. gross, net and expenses), with a shared tooltip.
+// The legend is drawn by the card (LineLegend), so the chart keeps its full height for the lines.
+export function MultiTrendLines({ data, lines, height = 250, format = money }: { data: MultiTrendPoint[]; lines: LineSeries[]; height?: number; format?: (v: number) => string }) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={data} margin={{ top: 10, right: 24, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke={gridStroke} vertical={false} />
+        <XAxis
+          dataKey="label"
+          tick={axisTick}
+          axisLine={false}
+          tickLine={false}
+          interval={0}
+          tickFormatter={(_value, index) => (data[index]?.axisText as string | undefined) ?? (data[index]?.label as string) ?? ""}
+          minTickGap={0}
+        />
+        <YAxis tick={axisTick} axisLine={false} tickLine={false} width={52} tickFormatter={(v) => compactMoney(Number(v))} />
+        {/* Net can fall below zero on a day with big expenses: the zero line makes that easy to see. */}
+        <ReferenceLine y={0} stroke="#c9d6d2" />
+        <Tooltip
+          cursor={{ stroke: ACCENT, strokeWidth: 1, strokeDasharray: "4 4" }}
+          contentStyle={tooltipStyle}
+          labelStyle={tooltipLabelStyle}
+          formatter={(value, name) => [format(Number(value)), name]}
+        />
+        {lines.map((line) => (
+          <Line
+            key={line.key}
+            type="monotone"
+            dataKey={line.key}
+            name={line.name}
+            stroke={line.color}
+            strokeWidth={2.5}
+            strokeDasharray={line.dashed ? "6 4" : undefined}
+            dot={false}
+            activeDot={{ r: 5, fill: line.color, stroke: "#ffffff", strokeWidth: 2 }}
+          />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Colour key for a chart's lines, small enough to sit in a card's corner.
+export function LineLegend({ lines }: { lines: LineSeries[] }) {
+  return (
+    <Flex gap="3" flexWrap="wrap" align="center">
+      {lines.map((line) => (
+        <Flex key={line.key} align="center" gap="1.5">
+          <Box w="14px" h="3px" borderRadius="2px" bg={line.color} />
+          <Text fontSize="xs" fontWeight="600" color="#3e5e58">{line.name}</Text>
+        </Flex>
+      ))}
+    </Flex>
   );
 }

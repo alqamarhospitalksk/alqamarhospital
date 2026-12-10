@@ -96,7 +96,7 @@ export default function HandoversPage() {
     <Box minH="100%" bg="#eef2f0" color={ink.primary}>
       <DashboardHeader
         eyebrow="Finance"
-        title="Cash handovers"
+        title="Cash received"
         subtitle="Cash the front desk handed over at the end of duty. Confirm it when you receive it."
         actions={<RefreshButton onRefresh={() => reload()} />}
       />
@@ -107,7 +107,7 @@ export default function HandoversPage() {
         </Grid>
 
         <Panel
-          title="Handovers"
+          title="Cash received"
           icon={faVault}
           iconColor={series.teal}
           bodyPadding={false}

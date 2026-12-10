@@ -203,3 +203,59 @@ export async function doctorBalancesLifetime() {
   const totalPaid = byDoctor.reduce((sum, d) => sum + d.paid, 0);
   return { totalEarned, totalPaid, totalRemaining: totalEarned - totalPaid, byDoctor };
 }
+
+// Doctor share per clinic day ("YYYY-MM-DD") from `since` on, for the dashboard's net revenue line. The same
+// rules and dates as doctorTotals (OPD by visit date, OT and admissions by discharge, tests by receipt date),
+// worked out day by day. The database groups the rows by day, so a year costs four small queries.
+// Pakistan time has no daylight saving, so a DateTime column is moved to the clinic day with +5 hours.
+export async function doctorShareByDay(since: Date) {
+  const sinceDate = toDateColumnBoundary(since);
+  const [doctors, visits, cases, receipts, days] = await Promise.all([
+    db.doctor.findMany(),
+    db.$queryRaw<{ doctorId: number; d: string; s: unknown; n: bigint | number }[]>`
+      SELECT doctor_id AS doctorId, DATE_FORMAT(visit_date, '%Y-%m-%d') AS d, SUM(consultation_fee) AS s, COUNT(*) AS n
+      FROM opd_visits WHERE status = 'ACTIVE' AND visit_date >= ${sinceDate} GROUP BY doctor_id, d`,
+    db.$queryRaw<{ doctorId: number; d: string; s: unknown; n: bigint | number }[]>`
+      SELECT doctor_id AS doctorId, DATE_FORMAT(DATE_ADD(discharge_date, INTERVAL 5 HOUR), '%Y-%m-%d') AS d, SUM(doctor_fee) AS s, COUNT(*) AS n
+      FROM ot_cases WHERE status = 'DISCHARGED' AND discharge_date >= ${since} GROUP BY doctor_id, d`,
+    db.$queryRaw<{ doctorId: number; module: string; d: string; s: unknown }[]>`
+      SELECT doctor_id AS doctorId, module, DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m-%d') AS d, SUM(total) AS s
+      FROM diagnostic_receipts WHERE status = 'PAID' AND doctor_id IS NOT NULL AND created_at >= ${since} GROUP BY doctor_id, module, d`,
+    db.$queryRaw<{ doctorId: number; fee: unknown; d: string; n: bigint | number }[]>`
+      SELECT ad.doctor_id AS doctorId, ad.doctor_fee AS fee, DATE_FORMAT(DATE_ADD(a.discharged_at, INTERVAL 5 HOUR), '%Y-%m-%d') AS d, COUNT(*) AS n
+      FROM admission_days ad JOIN admissions a ON a.id = ad.admission_id
+      WHERE ad.doctor_visited = 1 AND a.status = 'DISCHARGED' AND a.discharged_at >= ${since} GROUP BY ad.doctor_id, ad.doctor_fee, d`,
+  ]);
+
+  // day -> doctor -> totals
+  const byDay = new Map<string, Map<number, DoctorTotals>>();
+  const entryFor = (day: string, doctorId: number) => {
+    let doctorsOfDay = byDay.get(day);
+    if (!doctorsOfDay) byDay.set(day, (doctorsOfDay = new Map()));
+    let entry = doctorsOfDay.get(doctorId);
+    if (!entry) doctorsOfDay.set(doctorId, (entry = emptyTotals()));
+    return entry;
+  };
+  for (const row of [...visits, ...cases]) {
+    const entry = entryFor(row.d, Number(row.doctorId));
+    entry.consultationSum += Number(String(row.s ?? 0));
+    entry.consultationCount += Number(row.n);
+  }
+  for (const row of receipts) {
+    const entry = entryFor(row.d, Number(row.doctorId));
+    entry.receiptsByModule[row.module] = (entry.receiptsByModule[row.module] ?? 0) + Number(String(row.s ?? 0));
+  }
+  for (const row of days) entryFor(row.d, Number(row.doctorId)).admissionDays.push({ fee: Number(String(row.fee ?? 0)), count: Number(row.n) });
+
+  const doctorById = new Map(doctors.map((doc) => [doc.id, doc]));
+  const shares = new Map<string, number>();
+  for (const [day, doctorsOfDay] of byDay) {
+    let total = 0;
+    for (const [doctorId, totals] of doctorsOfDay) {
+      const doc = doctorById.get(doctorId);
+      if (doc) total += shareFromTotals(doc, totals).doctorShare;
+    }
+    shares.set(day, total);
+  }
+  return shares;
+}

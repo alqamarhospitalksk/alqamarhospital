@@ -100,7 +100,7 @@ export async function GET(request: Request) {
   const [employees, rawDoctors, expenses, lifetimeTotals, periodTotals, paidTo] = await Promise.all([
     db.employee.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     db.doctor.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
-    db.expense.findMany({ where: ledgerWhere, orderBy: [{ expenseDate: "desc" }, { id: "desc" }], take: ledger ? 1000 : 50, include: { doctor: true, employee: true } }),
+    db.expense.findMany({ where: ledgerWhere, orderBy: [{ expenseDate: "desc" }, { id: "desc" }], take: ledger ? 1000 : 50, include: { doctor: true, employee: true, createdBy: { select: { name: true, username: true, role: true } } } }),
     needDoctors ? doctorTotals() : null,
     needDoctors && bounded ? doctorTotals({ since, until }) : null,
     needDoctors ? doctorPayoutTotals() : null,
@@ -165,6 +165,9 @@ export async function GET(request: Request) {
       expenseDate: expense.expenseDate.toISOString(),
       doctor: expense.doctor?.name ?? null,
       employee: expense.employee?.name ?? null,
+      // Who recorded it and when (the operator's drawer payouts and management's own payouts both land here).
+      createdAt: expense.createdAt.toISOString(),
+      createdBy: { name: expense.createdBy.name || expense.createdBy.username, role: expense.createdBy.role },
       edits: editRows
         .filter((row) => row.entityId === String(expense.id))
         .map((row) => ({ at: row.createdAt.toISOString(), by: row.user.name || row.user.username, reason: row.reason, before: parseJson(row.beforeJson), after: parseJson(row.afterJson) })),

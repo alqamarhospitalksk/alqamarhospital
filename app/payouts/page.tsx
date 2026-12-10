@@ -69,12 +69,16 @@ type PayoutTransaction = {
   note: string | null;
   doctor: string | null;
   employee: string | null;
+  createdAt: string;
+  createdBy: { name: string; role: string } | null;
   baseAmount: string | null;
   incentiveAmount: string | null;
   deductionAmount: string | null;
 };
 
 const payoutCategories = ["DOCTOR_PAYOUT", "SALARY"];
+const roleLabels: Record<string, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store" };
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
 const emptyPayout = {
   category: "DOCTOR_PAYOUT",
   amount: "",
@@ -463,14 +467,15 @@ value={customEnd}
                   <Table.ColumnHeader>Category</Table.ColumnHeader>
                   <Table.ColumnHeader>Paid To</Table.ColumnHeader>
                   <Table.ColumnHeader>Amount</Table.ColumnHeader>
-                  <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader whiteSpace="nowrap">Date &amp; Time</Table.ColumnHeader>
                   <Table.ColumnHeader>Payment Method</Table.ColumnHeader>
+                  <Table.ColumnHeader>Recorded By</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {transactions.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={5}>
+                    <Table.Cell colSpan={6}>
                       <Text py="8" textAlign="center" color="#77908b">
                         No payouts recorded yet.
                       </Text>
@@ -498,11 +503,19 @@ value={customEnd}
                           </Text>
                         )}
                       </Table.Cell>
-                      <Table.Cell fontSize="sm">{formatDate(item.expenseDate)}</Table.Cell>
+                      {/* The payout date chosen on the form, and the time it was actually entered. */}
+                      <Table.Cell fontSize="sm" whiteSpace="nowrap">
+                        <Text>{formatDate(item.expenseDate)}</Text>
+                        <Text fontSize="xs" color="#77908b">{timeOf(item.createdAt)}</Text>
+                      </Table.Cell>
                       <Table.Cell>
                         <Badge colorPalette="orange" borderRadius="full">
                           {item.method.replaceAll("_", " ")}
                         </Badge>
+                      </Table.Cell>
+                      <Table.Cell fontSize="sm">
+                        <Text fontWeight="700">{item.createdBy?.name ?? "—"}</Text>
+                        {item.createdBy && <Text fontSize="xs" color="#77908b">{roleLabels[item.createdBy.role] ?? item.createdBy.role}</Text>}
                       </Table.Cell>
                     </Table.Row>
                   ))

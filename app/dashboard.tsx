@@ -6,30 +6,31 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowTrendUp,
   faBed,
-  faBoxOpen,
   faCoins,
   faFlaskVial,
   faXRay,
+  faHeartPulse,
+  faWaveSquare,
+  faDisplay,
+  faBaby,
+  faKitMedical,
   faHandHoldingDollar,
-  faHospital,
   faHospitalUser,
-  faReceipt,
   faSackDollar,
   faUserDoctor,
   faUserGroup,
-  faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { DateInput } from "./date-input";
 import { RefreshButton } from "./refresh-button";
 import { usePolling } from "./use-polling";
+import { LatestPaymentsCard, RevenueTrendCard, type ActivityRow, type RevenueHistoryEntry } from "./finance-cards";
 import { formatDate } from "../lib/format-date";
-import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Headline, SERIES_COLORS, SimpleBars, TrendArea } from "./medical-store/store-charts";
-import { foldSlices, methodSlices, serviceSlices, trendBars, trendUnit, type MethodRow, type TrendData } from "./finance-chart-data";
+import { ChartCard, DonutWithLegend, EmptyChart, RankedBars } from "./medical-store/store-charts";
+import { foldSlices, serviceSlices, type MethodRow, type TrendData } from "./finance-chart-data";
 import {
   DashboardBody,
   DashboardHeader,
-  EmptyState,
   KpiTile,
   Money,
   Panel,
@@ -56,8 +57,6 @@ const serviceLabels: Record<string, string> = {
   OTHER: "Other / unlinked",
 };
 
-type RevenueHistoryEntry = { createdAt: string; amount: number };
-type ActivityRow = { id: number; patient: string; mrNumber: string; doctor: string; type: string; amount: number; method: string; createdAt: string };
 type Summary = {
   totals: Record<string, number>;
   collected: number;
@@ -71,6 +70,10 @@ type Summary = {
   supplierRefunds: number;
   netRevenue: number;
   patientsSeen: number;
+  nicuNow: number;
+  emergencyVisits: number;
+  operatorCash: { operator: string; cash: number }[];
+  otCasesInPeriod: number;
   opdReturns: { count: number; amount: number };
   opdDiscounts: { count: number; amount: number };
   patientCount: number;
@@ -97,6 +100,10 @@ const emptySummary: Summary = {
   supplierRefunds: 0,
   netRevenue: 0,
   patientsSeen: 0,
+  nicuNow: 0,
+  emergencyVisits: 0,
+  operatorCash: [],
+  otCasesInPeriod: 0,
   opdReturns: { count: 0, amount: 0 },
   opdDiscounts: { count: 0, amount: 0 },
   patientCount: 0,
@@ -111,7 +118,6 @@ const emptySummary: Summary = {
   byMethod: [],
 };
 
-const methodLabels: Record<string, string> = { CASH: "Cash", CARD: "Card", BANK_TRANSFER: "Bank", ONLINE: "Online", FREE: "Free" };
 
 function toDateStr(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -136,42 +142,6 @@ function periodRange(period: Exclude<Period, "custom" | "all">) {
   return { start: toDateStr(new Date(now.getFullYear(), now.getMonth(), 1)), end };
 }
 
-type TrendRange = "7d" | "30d" | "12m";
-
-function buildRevenueTrend(history: RevenueHistoryEntry[], range: TrendRange) {
-  const now = new Date();
-  if (range === "12m") {
-    return Array.from({ length: 12 }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
-      return {
-        label: d.toLocaleDateString("en-PK", { month: "short", year: "2-digit" }),
-        tooltip: d.toLocaleDateString("en-PK", { month: "long", year: "numeric" }),
-        total: history
-          .filter((p) => {
-            const pd = new Date(p.createdAt);
-            return pd.getFullYear() === d.getFullYear() && pd.getMonth() === d.getMonth();
-          })
-          .reduce((sum, p) => sum + p.amount, 0),
-      };
-    });
-  }
-  const days = range === "30d" ? 30 : 7;
-  const byDay = new Map<string, number>();
-  for (const p of history) {
-    const key = toDateStr(new Date(p.createdAt));
-    byDay.set(key, (byDay.get(key) ?? 0) + p.amount);
-  }
-  return Array.from({ length: days }, (_, i) => {
-    const d = addDays(now, -(days - 1 - i));
-    return {
-      // Labels stay unique per bar so the axis never merges two days into one tick.
-      label: days === 7 ? d.toLocaleDateString("en-PK", { weekday: "short", day: "numeric" }) : d.toLocaleDateString("en-PK", { day: "numeric", month: "short" }),
-      tooltip: d.toLocaleDateString("en-PK", { weekday: "long", day: "numeric", month: "long" }),
-      total: byDay.get(toDateStr(d)) ?? 0,
-    };
-  });
-}
-
 // All time sends ?all=1; the server then answers from database totals (see app/api/dashboard/route.ts).
 const summaryUrl = (start: string, end: string, all: boolean) => (all ? "/api/dashboard?all=1" : `/api/dashboard?start=${start}&end=${end}`);
 
@@ -187,7 +157,6 @@ async function fetchSummary(start: string, end: string, all = false): Promise<Su
   return null;
 }
 
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
 
 export default function Dashboard() {
   const [period, setPeriod] = useState<Period>("daily");
@@ -199,7 +168,6 @@ export default function Dashboard() {
   const allTime = period === "all";
   const rangeKey = allTime ? "all" : `${start}|${end}`;
   const loading = loadedRange !== rangeKey;
-  const [trendRange, setTrendRange] = useState<TrendRange>("7d");
 
   function show(data: Summary | null, range: string) {
     if (data) setSummary(data);
@@ -260,16 +228,9 @@ export default function Dashboard() {
     .sort((a, b) => b.value - a.value);
   const serviceTotal = serviceRows.reduce((sum, row) => sum + row.value, 0);
 
-  const trend = buildRevenueTrend(summary.revenueHistory, trendRange);
-  // The same shapes the store dashboard draws: a smooth area, and donuts that fold their small slices into "Other".
-  const trendPoints = trend.map((row, index) => ({ label: row.tooltip, axisText: trendRange === "30d" && index % 4 !== 0 ? "" : row.label, value: row.total }));
   const servicePie = serviceSlices(summary.totals, serviceLabels);
-  const methodPie = methodSlices(summary.byMethod);
   const doctorPie = foldSlices(summary.doctorShareDetail.map((row) => ({ name: row.doctor, value: row.amount })));
-  const trendTotal = trend.reduce((sum, row) => sum + row.total, 0);
-  const trendAverage = trend.length ? trendTotal / trend.length : 0;
 
-  const storeNet = summary.supplierRefunds - summary.medicineWastage;
 
   // How each rupee collected in the period was split. Only drawn when the split adds up to the gross.
   const split = [
@@ -325,18 +286,18 @@ export default function Dashboard() {
           </Flex>
         )}
 
-        {/* Money for the selected period. Net + doctor share + expenses add up to the gross collected. */}
-        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", "2xl": "repeat(8, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+        {/* Row 1, money for the selected period. Net + doctor share + expenses add up to the gross collected. */}
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "minmax(0, 1.6fr) repeat(3, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
           <Box
-            gridColumn={{ base: "span 2", md: "span 3", "2xl": "span 2" }}
+            gridColumn={{ base: "span 2", md: "span 3", xl: "auto" }}
             bg="linear-gradient(135deg, #0e2a27 0%, #12403b 100%)"
             color="white"
             borderRadius="14px"
             p={{ base: "4", md: "5" }}
             boxShadow="0 6px 20px rgba(14,42,39,0.22)"
             display="flex"
-            flexDirection={{ base: "column", md: "row", "2xl": "column" }}
-            gap={{ base: "4", md: "8", "2xl": "4" }}
+            flexDirection={{ base: "column", md: "row", xl: "column" }}
+            gap={{ base: "4", md: "8", xl: "4" }}
             justifyContent="space-between"
             minW="0"
           >
@@ -355,7 +316,7 @@ export default function Dashboard() {
               </Text>
             </Box>
             {showSplit ? (
-              <Box flex="1" minW="0" maxW={{ md: "520px", "2xl": "none" }} alignSelf={{ md: "center", "2xl": "stretch" }}>
+              <Box flex="1" minW="0" maxW={{ md: "520px", xl: "none" }} alignSelf={{ md: "center", xl: "stretch" }}>
                 <Flex h="10px" borderRadius="5px" overflow="hidden" gap="2px" bg="rgba(255,255,255,0.08)">
                   {split
                     .filter((part) => part.value > 0)
@@ -384,32 +345,28 @@ export default function Dashboard() {
           <KpiTile label="Gross collected" value={<Money value={summary.collected} size="inherit" />} icon={faArrowTrendUp} color={series.teal} />
           <KpiTile label="Doctor share" value={<Money value={summary.doctorShare} size="inherit" />} icon={faUserDoctor} color={series.violet} />
           <KpiTile label="Expenses" value={<Money value={summary.totalExpenses} size="inherit" />} icon={faCoins} color={series.orange} />
-          {/* Paid lab and X-ray slips (counter payments) in the selected period; already inside Gross collected. */}
-          <KpiTile label="Laboratory" value={<Money value={summary.totals.LABORATORY ?? 0} size="inherit" />} icon={faFlaskVial} color={series.orange} hint={periodName} />
-          <KpiTile label="X-Ray" value={<Money value={summary.totals["X-RAY"] ?? 0} size="inherit" />} icon={faXRay} color={series.violet} hint={periodName} />
-          <KpiTile label="Patients seen" value={formatNumber(summary.patientsSeen)} icon={faUserGroup} color={series.teal} />
+        </Grid>
+
+        {/* Row 2: paid test slips per service in the selected period; already inside Gross collected. */}
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+          <KpiTile label="Laboratory" value={<Money value={summary.totals.LABORATORY ?? 0} size="inherit" />} icon={faFlaskVial} color={series.orange} />
+          <KpiTile label="X-Ray" value={<Money value={summary.totals["X-RAY"] ?? 0} size="inherit" />} icon={faXRay} color={series.violet} />
+          <KpiTile label="ECG" value={<Money value={summary.totals.ECG ?? 0} size="inherit" />} icon={faHeartPulse} color={status.critical} />
+          <KpiTile label="ECO" value={<Money value={summary.totals.ECO ?? 0} size="inherit" />} icon={faWaveSquare} color={series.teal} />
+          <KpiTile label="Ultrasound" value={<Money value={summary.totals.ULTRASOUND ?? 0} size="inherit" />} icon={faDisplay} color={series.violet} />
+        </Grid>
+
+        {/* Row 3: patients and cases. OPD, minor emergency and OT follow the period; in-patients and NICU are who is in a bed right now. */}
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+          <KpiTile label="OPD patients seen" value={formatNumber(summary.patientsSeen)} icon={faUserGroup} color={series.teal} />
+          <KpiTile label="In-patients" value={formatNumber(summary.admittedNow)} icon={faHospitalUser} color="#0e7490" />
+          <KpiTile label="NICU patients" value={formatNumber(summary.nicuNow)} icon={faBaby} color={series.violet} />
+          <KpiTile label="OT cases" value={formatNumber(summary.otCasesInPeriod)} icon={faBed} color={status.critical} />
+          <KpiTile label="Minor emergency" value={formatNumber(summary.emergencyVisits)} icon={faKitMedical} color={series.orange} />
         </Grid>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1.75fr) minmax(0, 1fr)" }} gap={{ base: "4", md: "5" }}>
-          <ChartCard
-            title="Revenue trend"
-            subtitle={`Collected · average ${money(Math.round(trendAverage))} per ${trendRange === "12m" ? "month" : "day"}`}
-            action={
-              <Segmented
-                size="xs"
-                value={trendRange}
-                onChange={setTrendRange}
-                options={[
-                  { value: "7d", label: "7 days" },
-                  { value: "30d", label: "30 days" },
-                  { value: "12m", label: "12 months" },
-                ]}
-              />
-            }
-          >
-            <Headline value={money(trendTotal)} note={trendRange === "7d" ? "last 7 days" : trendRange === "30d" ? "last 30 days" : "last 12 months"} />
-            {!loading && summary.revenueHistory.length === 0 ? <EmptyChart text="No payments in the last year to chart yet." height={250} /> : <TrendArea data={trendPoints} />}
-          </ChartCard>
+          <RevenueTrendCard history={summary.revenueHistory} loading={loading} />
 
           <ChartCard title="Revenue by service" subtitle={`${periodName} · ${money(serviceTotal)} in total`}>
             {servicePie.length === 0 ? (
@@ -420,53 +377,14 @@ export default function Dashboard() {
           </ChartCard>
         </Grid>
 
-        <Grid templateColumns={{ base: "minmax(0, 1fr)", lg: "repeat(3, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
-          <ChartCard title="Collected vs expenses" subtitle={`${periodName} · by ${trendUnit(summary.trend)}${summary.trend.granularity === "hour" ? " (expenses are filed by date, not by hour)" : ""}`}>
-            {summary.trend.points.every((point) => point.collected === 0 && point.expenses === 0) ? (
-              <EmptyChart text="Nothing in this period yet." />
-            ) : (
-              <SimpleBars data={trendBars(summary.trend)} series={[{ key: "collected", name: "Collected", color: ACCENT }, { key: "expenses", name: "Expenses", color: SERIES_COLORS[1] }]} />
-            )}
-          </ChartCard>
-
-          <ChartCard title="Payment methods" subtitle={`${periodName} · money by how it was paid`}>
-            {methodPie.length === 0 ? (
-              <EmptyChart text="No payments in this period yet." />
-            ) : (
-              <DonutWithLegend data={methodPie} centerValue={formatNumber(methodPie.reduce((sum, slice) => sum + slice.value, 0))} centerLabel="PKR paid" height={170} />
-            )}
-          </ChartCard>
-
-          <ChartCard title="Number of payments" subtitle={`${periodName} · by ${trendUnit(summary.trend)}`}>
-            {summary.trend.points.every((point) => point.payments === 0) ? (
-              <EmptyChart text="No payments in this period yet." />
-            ) : (
-              <SimpleBars data={trendBars(summary.trend)} series={[{ key: "payments", name: "Payments", color: ACCENT_LIGHT }]} format={(v) => `${v}`} tickFormat={(v) => String(v)} />
-            )}
-          </ChartCard>
-        </Grid>
-
         <Grid templateColumns={{ base: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
-          <Panel title="Doctor accounts" icon={faHandHoldingDollar} iconColor={series.violet}>
-            <Box bg={summary.doctorRemaining > 0 ? `${status.critical}0d` : `${status.good}0d`} border="1px solid" borderColor={summary.doctorRemaining > 0 ? `${status.critical}26` : `${status.good}26`} borderRadius="10px" px="3.5" py="3" mb="3">
-              <Text fontSize="11px" fontWeight="700" textTransform="uppercase" letterSpacing="0.06em" color={summary.doctorRemaining > 0 ? status.critical : status.good}>
-                {summary.doctorRemaining > 0 ? "Still owed to doctors" : "Doctors fully paid"}
-              </Text>
-              <Money value={summary.doctorRemaining} size="xl" color={summary.doctorRemaining > 0 ? status.critical : status.good} />
-            </Box>
-            <StatLine label={`Paid to doctors (${periodName.toLowerCase()})`} value={money(summary.doctorPayouts)} />
-            <StatLine label="Earned, all time" value={money(summary.doctorEarnedTotal)} />
-            <StatLine label="Paid, all time" value={money(summary.doctorPaidTotal)} />
-          </Panel>
-
-          <Panel title="Medical store adjustments" icon={faBoxOpen} iconColor={series.orange}>
-            <StatLine label="Wastage written off" value={<Text as="span" color={summary.medicineWastage > 0 ? status.critical : ink.primary}>{summary.medicineWastage > 0 ? "− " : ""}{money(summary.medicineWastage)}</Text>} />
-            <StatLine label="Supplier refunds received" value={<Text as="span" color={summary.supplierRefunds > 0 ? status.good : ink.primary}>{summary.supplierRefunds > 0 ? "+ " : ""}{money(summary.supplierRefunds)}</Text>} />
-            <StatLine strong label="Net effect" value={<Text as="span" color={storeNet < 0 ? status.critical : storeNet > 0 ? status.good : ink.primary}>{money(storeNet)}</Text>} />
-            <Text fontSize="xs" color={ink.muted} mt="3">
-              Cash cut for damaged or expired stock, against money suppliers paid back.
-            </Text>
-          </Panel>
+          <ChartCard title="Doctor share by doctor" subtitle={`${periodName} · earned by each doctor`}>
+            {doctorPie.length === 0 ? (
+              <EmptyChart text="No doctor earnings in this period." />
+            ) : (
+              <DonutWithLegend data={doctorPie} centerValue={formatNumber(summary.doctorShare)} centerLabel="PKR doctor share" height={170} />
+            )}
+          </ChartCard>
 
           <Panel title="OPD discounts and returns" icon={faHandHoldingDollar} iconColor={series.orange}>
             <StatLine label={`Slips discounted (${summary.opdDiscounts.count})`} value={<Text as="span" color={summary.opdDiscounts.amount > 0 ? status.critical : ink.primary}>{summary.opdDiscounts.amount > 0 ? "− " : ""}{money(summary.opdDiscounts.amount)}</Text>} />
@@ -476,57 +394,20 @@ export default function Dashboard() {
             </Text>
           </Panel>
 
-          <Panel title="Hospital at a glance" icon={faHospital} gridColumn={{ md: "span 2", xl: "auto" }}>
-            <StatLine icon={faHospitalUser} color="#0e7490" label="Currently admitted" value={formatNumber(summary.admittedNow)} />
-            <StatLine icon={faUserDoctor} color={series.violet} label="Active doctors" value={formatNumber(summary.doctorCount)} />
-            <StatLine icon={faUsers} color={series.teal} label="Registered patients" value={formatNumber(summary.patientCount)} />
-            <StatLine icon={faFlaskVial} color={series.orange} label="Lab receipts, all time" value={formatNumber(summary.labTestCount)} />
-            <StatLine icon={faBed} color={status.critical} label="OT cases, all time" value={formatNumber(summary.otCaseCount)} />
-          </Panel>
+          {/* Live: the cash each operator holds now (since their last "Close my day"), like their own Cash in hand card. */}
+          <Box gridColumn={{ md: "span 2", xl: "auto" }} minW="0">
+            <ChartCard title="Cash with each operator" subtitle={`Right now · ${money(summary.operatorCash.reduce((sum, row) => sum + row.cash, 0))} in total`}>
+              {summary.operatorCash.every((row) => row.cash === 0) ? (
+                <EmptyChart text="No operator is holding cash right now." />
+              ) : (
+                <RankedBars data={[...summary.operatorCash].sort((a, b) => b.cash - a.cash).map((row) => ({ name: row.operator, value: row.cash }))} color="#257de0" />
+              )}
+            </ChartCard>
+          </Box>
         </Grid>
 
-        <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1.75fr) minmax(0, 1fr)" }} gap={{ base: "4", md: "5" }}>
-          <Panel title="Latest payments" icon={faReceipt} bodyPadding={false}>
-            {summary.activity.length === 0 ? (
-              <Box px={{ base: "4", md: "5" }} pb="4">
-                <EmptyState text="No payments in this period yet." />
-              </Box>
-            ) : (
-              <Box>
-                {summary.activity.map((row) => (
-                  <Flex key={row.id} align="center" gap="3" px={{ base: "4", md: "5" }} py="2.5" borderTop={`1px solid ${ink.hairline}`} _hover={{ bg: ink.wash }}>
-                    <Text fontSize="xs" color={ink.muted} w="58px" flexShrink="0" style={{ fontVariantNumeric: "tabular-nums" }}>
-                      {timeOf(row.createdAt)}
-                    </Text>
-                    <Box flex="1" minW="0">
-                      <Text fontSize="sm" fontWeight="600" color={ink.primary} lineClamp={1}>
-                        {row.patient}
-                      </Text>
-                      <Text fontSize="xs" color={ink.muted} lineClamp={1}>
-                        {[row.type, row.mrNumber, row.doctor].filter(Boolean).join(" · ")}
-                      </Text>
-                    </Box>
-                    <Box textAlign="right" flexShrink="0">
-                      <Text fontSize="sm" fontWeight="700" color={row.amount < 0 ? status.critical : ink.primary} style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {money(row.amount)}
-                      </Text>
-                      <Text fontSize="xs" color={ink.muted}>
-                        {methodLabels[row.method] ?? row.method}
-                      </Text>
-                    </Box>
-                  </Flex>
-                ))}
-              </Box>
-            )}
-          </Panel>
-
-          <ChartCard title="Doctor share by doctor" subtitle={`${periodName} · earned by each doctor`}>
-            {doctorPie.length === 0 ? (
-              <EmptyChart text="No doctor earnings in this period." />
-            ) : (
-              <DonutWithLegend data={doctorPie} centerValue={formatNumber(summary.doctorShare)} centerLabel="PKR doctor share" height={170} />
-            )}
-          </ChartCard>
+        <Grid templateColumns="minmax(0, 1fr)" gap={{ base: "4", md: "5" }}>
+          <LatestPaymentsCard rows={summary.activity} />
         </Grid>
 
       </DashboardBody>

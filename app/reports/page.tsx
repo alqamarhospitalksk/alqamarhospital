@@ -5,14 +5,14 @@ import { useEffect, useState } from "react";
 import { Box, Button, Flex, Grid, Heading, HStack, Link, Text, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowLeft, faArrowTrendUp, faCoins, faDownload, faFileExcel, faFilePdf, faHandHoldingDollar, faHospital, faSackDollar, faUserDoctor, faUserGroup, faXmark } from "@fortawesome/free-solid-svg-icons";
-import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "react-toastify";
 import { StatCard } from "../stat-card";
 import { Segmented } from "../dashboard-ui";
 import { serviceLabels } from "../../lib/payment-source";
+import { LatestPaymentsCard, RevenueTrendCard, type ActivityRow, type RevenueHistoryEntry } from "../finance-cards";
 import { formatDate } from "../../lib/format-date";
-import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Funnel, Headline, SERIES_COLORS, SimpleBars, TrendArea } from "../medical-store/store-charts";
-import { foldSlices, methodSlices, serviceSlices, trendArea, trendBars, trendUnit, type MethodRow, type TrendData } from "../finance-chart-data";
+import { ChartCard, DonutWithLegend, EmptyChart } from "../medical-store/store-charts";
+import { serviceSlices, type MethodRow, type TrendData } from "../finance-chart-data";
 
 type TransactionRow = { id: number; patient: string; mrNumber: string; doctor: string; detail: string; type: string; amount: number; status: string; method: string; createdAt: string };
 type ExpenseRow = { id: number; category: string; linkedTo: string; amount: number; method: string; note: string; expenseDate: string };
@@ -32,7 +32,8 @@ type Report = {
   doctorShareDetail: { doctor: string; amount: number }[];
   firstActivity: string | null;
   allTime: boolean;
-  activity: { id: number; patient: string; detail: string; type: string; amount: number; status: string }[];
+  activity: ActivityRow[];
+  revenueHistory: RevenueHistoryEntry[];
   transactions: TransactionRow[];
   expenseDetail: ExpenseRow[];
 };
@@ -40,16 +41,7 @@ type Report = {
 const money = (value: number) =>
   `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 
-const chartTooltipStyle = { borderRadius: 8, border: "1px solid #e1e9e6", fontSize: 12, boxShadow: "0 8px 20px rgba(18,59,59,0.12)" };
-const chartAxisTick = { fontSize: 12, fill: "#898781" };
-const chartYAxisTick = { fontSize: 12, fill: "#3e5e58", fontWeight: 600 };
-const compactMoney = (val: number) => {
-  if (val >= 100000) return `${(val / 100000).toFixed(val % 100000 === 0 ? 0 : 1)}L`;
-  if (val >= 1000) return `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}K`;
-  return String(val);
-};
-
-const emptyReport: Report = { totals: {}, collected: 0, doctorShare: 0, doctorPayouts: 0, hospitalShare: 0, totalExpenses: 0, netRevenue: 0, patientsSeen: 0, opdReturns: { count: 0, amount: 0 }, opdDiscounts: { count: 0, amount: 0 }, trend: { granularity: "day", points: [] }, byMethod: [], doctorShareDetail: [], firstActivity: null, allTime: false, activity: [], transactions: [], expenseDetail: [] };
+const emptyReport: Report = { totals: {}, collected: 0, doctorShare: 0, doctorPayouts: 0, hospitalShare: 0, totalExpenses: 0, netRevenue: 0, patientsSeen: 0, opdReturns: { count: 0, amount: 0 }, opdDiscounts: { count: 0, amount: 0 }, trend: { granularity: "day", points: [] }, byMethod: [], doctorShareDetail: [], firstActivity: null, allTime: false, activity: [], revenueHistory: [], transactions: [], expenseDetail: [] };
 
 type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom" | "all";
 
@@ -383,16 +375,7 @@ export default function ReportsPage() {
 
   // The same chart shapes as the store dashboard (app/medical-store/store-charts.tsx).
   const servicePie = serviceSlices(report.totals, serviceLabels);
-  const methodPie = methodSlices(report.byMethod);
-  const doctorPie = foldSlices(report.doctorShareDetail.map((row) => ({ name: row.doctor, value: row.amount })));
   const periodName = period === "daily" ? "Today" : period === "yesterday" ? "Yesterday" : period === "weekly" ? "This week" : period === "monthly" ? "This month" : period === "all" ? "All time" : "Selected range";
-  const noTrendData = report.trend.points.every((point) => point.collected === 0 && point.expenses === 0 && point.payments === 0);
-  const unit = trendUnit(report.trend);
-  const averagePerUnit = report.trend.points.length > 0 ? report.collected / report.trend.points.length : 0;
-  // `key` stays unique per row (so the chart's category axis never collapses two
-  // same-named patients into one tick) while `name` — shown via the YAxis
-  // tickFormatter below — is what the axis actually prints.
-  const activityChartData = report.activity.map((row) => ({ key: `${row.patient}-${row.id}`, name: row.patient, amount: row.amount, type: row.type, detail: row.detail }));
 
   return (
     <Box minH="100vh" bg="#eef2f0" color="#0e2420">
@@ -511,10 +494,7 @@ export default function ReportsPage() {
 
         {/* Charts: the same building blocks as the Store Dashboard */}
         <Grid templateColumns={{ base: "1fr", xl: "2fr 1fr" }} gap="6" mb="6">
-          <ChartCard title="Revenue over time" subtitle={`${periodName} · collected per ${unit}, after medicine refunds`}>
-            <Headline value={money(report.collected)} note={`average ${money(Math.round(averagePerUnit))} per ${unit}`} />
-            {noTrendData ? <EmptyChart text="Nothing collected in this range." height={250} /> : <TrendArea data={trendArea(report.trend)} />}
-          </ChartCard>
+          <RevenueTrendCard title="Revenue over time" history={report.revenueHistory} loading={loading} />
 
           <ChartCard title="Income by service" subtitle={periodName}>
             {servicePie.length === 0 ? (
@@ -525,88 +505,8 @@ export default function ReportsPage() {
           </ChartCard>
         </Grid>
 
-        <Grid templateColumns={{ base: "1fr", lg: "repeat(3, 1fr)" }} gap="6" mb="6">
-          <ChartCard title="Collected vs expenses" subtitle={`${periodName} · by ${unit}${report.trend.granularity === "hour" ? " (expenses are filed by date, not by hour)" : ""}`}>
-            {noTrendData ? (
-              <EmptyChart text="Nothing in this range." />
-            ) : (
-              <SimpleBars data={trendBars(report.trend)} series={[{ key: "collected", name: "Collected", color: ACCENT }, { key: "expenses", name: "Expenses", color: SERIES_COLORS[1] }]} />
-            )}
-          </ChartCard>
-
-          <ChartCard title="Payment methods" subtitle={`${periodName} · money by how it was paid`}>
-            {methodPie.length === 0 ? (
-              <EmptyChart text="No payments in this range." />
-            ) : (
-              <DonutWithLegend data={methodPie} centerValue={methodPie.reduce((sum, slice) => sum + slice.value, 0).toLocaleString("en-PK", { maximumFractionDigits: 0 })} centerLabel="PKR paid" height={170} />
-            )}
-          </ChartCard>
-
-          <ChartCard title="Number of payments" subtitle={`${periodName} · by ${unit}`}>
-            {noTrendData ? (
-              <EmptyChart text="No payments in this range." />
-            ) : (
-              <SimpleBars data={trendBars(report.trend)} series={[{ key: "payments", name: "Payments", color: ACCENT_LIGHT }]} format={(v) => `${v}`} tickFormat={(v) => String(v)} />
-            )}
-          </ChartCard>
-        </Grid>
-
-        <Grid templateColumns={{ base: "1fr", lg: "repeat(2, 1fr)" }} gap="6" mb="6">
-          <ChartCard title="Where the money goes" subtitle={`${periodName} · gross, then what is left after the doctors and after expenses`}>
-            <Funnel
-              steps={[
-                { label: "Gross collected", value: report.collected },
-                { label: "Hospital share", value: report.hospitalShare, note: "after doctor share" },
-                { label: "Net revenue", value: report.netRevenue, note: "after expenses" },
-              ]}
-            />
-          </ChartCard>
-
-          <ChartCard title="Doctor share by doctor" subtitle={`${periodName} · earned by each doctor`}>
-            {doctorPie.length === 0 ? (
-              <EmptyChart text="No doctor earnings in this range." />
-            ) : (
-              <DonutWithLegend data={doctorPie} centerValue={report.doctorShare.toLocaleString("en-PK", { maximumFractionDigits: 0 })} centerLabel="PKR doctor share" height={170} />
-            )}
-          </ChartCard>
-        </Grid>
-
-        <ChartCard title="Latest payments" subtitle="The 8 most recent paid transactions in this range">
-          {activityChartData.length === 0 ? (
-            <EmptyChart text="No transactions in this range." />
-          ) : (
-            <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={activityChartData} margin={{ top: 24, right: 12, left: 4, bottom: 44 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e1e0d9" vertical={false} />
-                <XAxis
-                  dataKey="key"
-                  tick={chartAxisTick}
-                  axisLine={{ stroke: "#c3c2b7" }}
-                  tickLine={false}
-                  interval={0}
-                  angle={-35}
-                  textAnchor="end"
-                  height={60}
-                  tickFormatter={(_value, index) => activityChartData[index]?.name ?? ""}
-                />
-                <YAxis allowDecimals={false} tick={chartYAxisTick} axisLine={false} tickLine={false} width={54} tickFormatter={(value) => compactMoney(Number(value))} />
-                <Tooltip
-                  cursor={{ fill: "rgba(18,107,104,0.06)" }}
-                  contentStyle={chartTooltipStyle}
-                  labelStyle={{ color: "#123d3b", fontWeight: 700 }}
-                  labelFormatter={(_label, payloadArr) => (payloadArr?.[0]?.payload as { name?: string } | undefined)?.name ?? ""}
-                  formatter={(value, _name, item) => {
-                    const payload = item?.payload as { type?: string; detail?: string } | undefined;
-                    return [`${money(Number(value))} · ${payload?.type ?? ""}`, payload?.detail ?? "Amount"];
-                  }}
-                />
-                <Bar dataKey="amount" name="Amount" fill={ACCENT} radius={[4, 4, 0, 0]} maxBarSize={40}>
-                  <LabelList dataKey="amount" position="top" formatter={(value: unknown) => money(Number(value))} style={{ fontSize: 11, fontWeight: 700, fill: "#123d3b" }} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </ChartCard>
+        {/* The same list as the dashboard's Latest payments card. */}
+        <LatestPaymentsCard rows={report.activity} />
       </Box>
       {showDownload && (
         <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" zIndex="110" align="center" justify="center" p="4">
