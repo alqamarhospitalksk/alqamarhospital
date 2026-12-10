@@ -30,8 +30,10 @@ function resolveBinary(envVar: string, exeNames: string[]): string {
   return exeNames[0];
 }
 
-const mysqldumpPath = () => resolveBinary("MYSQLDUMP_PATH", ["mysqldump.exe", "mariadb-dump.exe"]);
-const mysqlClientPath = () => resolveBinary("MYSQL_PATH", ["mysql.exe", "mariadb.exe"]);
+// On Linux the programs have no ".exe", so the fallback name must not either.
+const isWindows = process.platform === "win32";
+const mysqldumpPath = () => resolveBinary("MYSQLDUMP_PATH", isWindows ? ["mysqldump.exe", "mariadb-dump.exe"] : ["mysqldump", "mariadb-dump"]);
+const mysqlClientPath = () => resolveBinary("MYSQL_PATH", isWindows ? ["mysql.exe", "mariadb.exe"] : ["mysql", "mariadb"]);
 
 function dbConfig() {
   return {
