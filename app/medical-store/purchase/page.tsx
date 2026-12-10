@@ -7,9 +7,10 @@ import { Box, Button, Flex, Heading, HStack, Input, NativeSelect, Table, Text } 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBoxesStacked, faPlus, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { useConfirm } from "../../confirm-dialog";
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
-type Medicine = { id: number; name: string; unit: string; packagingLevels: PackagingLevel[]; lastPurchaseCostPerPack: number | null; lastPurchaseUnitsPerPack: number | null };
+type Medicine = { id: number; name: string; unit: string; salePrice: string; packagingLevels: PackagingLevel[]; lastPurchaseCostPerPack: number | null; lastPurchaseUnitsPerPack: number | null };
 type Supplier = { id: number; name: string };
 type PurchaseLine = {
   medicineItemId: string;
@@ -42,7 +43,21 @@ function levelOptions(medicine: Medicine | undefined) {
   return [...packLevels, { name: medicine.unit, cumulativeUnits: 1 }];
 }
 
+const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+// A cost per unit this many times above or below the last purchase is most likely a typing slip
+// (a unit price typed as the total, or the other way round).
+const COST_JUMP_FACTOR = 3;
+
+// What one base unit costs on a line: the Total Cost is for the whole quantity, so divide by the units.
+function unitCostOf(line: PurchaseLine, medicine: Medicine | undefined) {
+  const chosen = levelOptions(medicine).find((o) => o.name === line.levelName);
+  const units = Number(line.quantityAtLevel || 0) * (chosen?.cumulativeUnits ?? 0);
+  const total = Number(line.totalCost);
+  return units > 0 && line.totalCost !== "" && Number.isFinite(total) ? total / units : null;
+}
+
 export default function PurchasePage() {
+  const [confirm, confirmDialog] = useConfirm();
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [history, setHistory] = useState<PurchaseHistoryItem[]>([]);
@@ -136,6 +151,38 @@ export default function PurchasePage() {
     if (validLines.length === 0) {
       toast.error("Add at least one complete purchase line (medicine, packaging level, quantity, total cost, expiry).");
       return;
+    }
+    // The Total Cost drives every profit figure, so ask before saving a cost that looks wrong.
+    const doubts: string[] = [];
+    for (const l of validLines) {
+      const medicine = medicines.find((m) => String(m.id) === l.medicineItemId);
+      const unitCost = unitCostOf(l, medicine);
+      if (!medicine || unitCost == null) continue;
+      const salePrice = Number(medicine.salePrice);
+      const lastUnitCost = medicine.lastPurchaseCostPerPack != null && medicine.lastPurchaseUnitsPerPack ? medicine.lastPurchaseCostPerPack / medicine.lastPurchaseUnitsPerPack : null;
+      if (salePrice > 0 && unitCost >= salePrice) {
+        doubts.push(`${medicine.name}: costs ${pkr(unitCost)} per ${medicine.unit.toLowerCase()}, which is not below its selling price of ${pkr(salePrice)}.`);
+      } else if (lastUnitCost && lastUnitCost > 0 && (unitCost > lastUnitCost * COST_JUMP_FACTOR || unitCost < lastUnitCost / COST_JUMP_FACTOR)) {
+        doubts.push(`${medicine.name}: costs ${pkr(unitCost)} per ${medicine.unit.toLowerCase()}, but the last purchase was ${pkr(lastUnitCost)}.`);
+      }
+    }
+    if (doubts.length > 0) {
+      const proceed = await confirm({
+        title: "Please check the Total Cost",
+        message: (
+          <Box>
+            <Text fontSize="sm" color="#3e5e58" lineHeight="1.6" mb="2">Total Cost is the full amount paid for the whole quantity, not the price of one unit. These lines look unusual:</Text>
+            <Box as="ul" pl="5" mb="2" fontSize="sm" color="#a34258" fontWeight="600">
+              {doubts.map((d) => <li key={d}>{d}</li>)}
+            </Box>
+            <Text fontSize="sm" color="#3e5e58">Is the Total Cost correct?</Text>
+          </Box>
+        ),
+        confirmLabel: "Yes, record purchase",
+        cancelLabel: "No, let me fix it",
+        tone: "danger",
+      });
+      if (!proceed) return;
     }
     setSaving(true);
     try {
@@ -300,6 +347,11 @@ export default function PurchasePage() {
                       </Table.Cell>
                       <Table.Cell w="130px">
                         <Input size="sm" type="number" min="0" step="0.01" value={line.totalCost} onChange={(e) => updateLine(index, { totalCost: e.target.value })} />
+                        {(() => {
+                          // Shown live so a total typed as a unit price is spotted straight away.
+                          const unitCost = unitCostOf(line, medicine);
+                          return unitCost != null && medicine ? <Text fontSize="10px" fontWeight="700" color="#126b68" mt="1">= {pkr(unitCost)} per {medicine.unit.toLowerCase()}</Text> : null;
+                        })()}
                         {medicine?.lastPurchaseCostPerPack != null && (
                           <Text fontSize="10px" color="#77908b" mt="1">Last paid: PKR {medicine.lastPurchaseCostPerPack} for {medicine.lastPurchaseUnitsPerPack} {medicine.unit.toLowerCase()}</Text>
                         )}
@@ -329,6 +381,7 @@ export default function PurchasePage() {
           </HStack>
         </Box>
 
+        {confirmDialog}
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Box p="5" borderBottom="1px solid #edf2f0">
             <Heading size="sm">Recent Purchases</Heading>
