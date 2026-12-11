@@ -267,10 +267,9 @@ export default function ResultsPage() {
       th { text-align: left; font-size: 10pt; border-bottom: 1.5px solid #1f3a8a; padding: 1.5mm 2mm; background: #e8eefc; color: #1f3a8a; }
       td { padding: 1.4mm 2mm; vertical-align: top; }
       td.heading { font-weight: 700; text-decoration: underline; padding-top: 3mm; }
-      /* Every result value in red; out-of-range ones stay bold with their (H)/(L) *. */
-      td.result { color: #dc2626; font-weight: 600; }
-      td.abn { font-weight: 800; }
-      .free { color: #dc2626; }
+      /* Normal results print plain black; only out-of-range ones (H, L or abnormal) are red and bold. */
+      td.result { color: #000; }
+      td.abn { color: #dc2626; font-weight: 800; }
       .free em { color: #64748b; }
       .free { white-space: pre-wrap; padding: 2mm; }
       .remarks { margin-top: 3mm; font-size: 10pt; }
