@@ -4,7 +4,7 @@ import { DateInput } from "../date-input";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePolling } from "../use-polling";
 import { Box, Button, Flex, Grid, Heading, HStack, NativeSelect, Text, VStack } from "@chakra-ui/react";
-import { faCashRegister, faHospitalUser, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
+import { faChartLine, faCoins, faFileInvoiceDollar, faHospitalUser, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
 import { toast } from "react-toastify";
@@ -129,8 +129,12 @@ const statsPeriodLabel: Record<StatsPeriod, string> = {
 };
 
 
+// The profit figures come from the same report the Reports page uses, so both always agree.
+type ProfitTotals = { costOfGoodsSold: number; grossProfit: number; salesDiscount: number; profitMarginPercent: number };
+
 export default function MedicalStoreDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [profit, setProfit] = useState<ProfitTotals | null>(null);
   const [loading, setLoading] = useState(true);
   const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("weekly");
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>("today");
@@ -142,9 +146,22 @@ export default function MedicalStoreDashboardPage() {
     setStatsPeriod(next);
     setCustomStart(range.start);
     setCustomEnd(range.end);
+    void loadProfit(range.start, range.end);
+  }
+
+  // Profit follows the period picker. A half-typed custom range (end before start) is skipped.
+  async function loadProfit(start = customStart, end = customEnd) {
+    if (!start || !end || start > end) return;
+    try {
+      const res = await fetch(`/api/medical-store/reports?start=${start}&end=${end}`);
+      if (res.ok) setProfit((await res.json()).totals);
+    } catch {
+      // The cards keep their last figures; the rest of the dashboard is unaffected.
+    }
   }
 
   async function load(silent = false) {
+    void loadProfit();
     if (!silent) setLoading(true);
     try {
       const res = await fetch("/api/medical-store/dashboard");
@@ -160,32 +177,19 @@ export default function MedicalStoreDashboardPage() {
 
   useEffect(() => {
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Refreshes quietly in the background; pauses while the tab is hidden and never overlaps requests.
   usePolling(() => load(true), 30000, { runNow: false });
 
-  // Revenue follows the period picker; the stock cards are "right now" snapshots and don't.
+  // The period picker drives the profit cards and the charts; the stock cards are "right now" snapshots and don't.
   const salesInRange = (data?.salesHistory ?? []).filter((s) => {
     const d = toDateStr(new Date(s.createdAt));
     return d >= customStart && d <= customEnd;
   });
-  const refundsInRange = (data?.refundsHistory ?? []).filter((r) => {
-    const d = toDateStr(new Date(r.createdAt));
-    return d >= customStart && d <= customEnd;
-  });
-  const refundedInRange = refundsInRange.reduce((sum, r) => sum + r.total, 0);
-  // Net of returns: a refunded sale is not revenue.
-  const revenueInRange = salesInRange.reduce((sum, s) => sum + s.total, 0) - refundedInRange;
 
   const stats = [
-    {
-      label: `Revenue ${statsPeriodLabel[statsPeriod]}`,
-      value: data ? money(revenueInRange) : "…",
-      icon: faCashRegister,
-      color: "#22633e",
-      footnote: data ? `${salesInRange.length} sale${salesInRange.length === 1 ? "" : "s"}${refundedInRange > 0 ? ` · ${money(refundedInRange)} refunded` : ""}` : undefined,
-    },
     {
       // Always live (not tied to the revenue period): in-patient medicine the store has not yet marked paid.
       label: "In-patients Pending Amount",
@@ -196,6 +200,15 @@ export default function MedicalStoreDashboardPage() {
     { label: "Low Stock Items", value: data ? String(data.lowStock.length) : "…", icon: faTriangleExclamation, color: "#b26732" },
     { label: "Expiring Within 30 Days", value: data ? String(data.expiringSoon.length) : "…", icon: faHourglassHalf, color: "#a34258" },
     { label: "Already Expired", value: data ? String(data.expired.length) : "…", icon: faSkullCrossbones, color: "#7c2d2d" },
+  ];
+
+  const periodLabel = statsPeriodLabel[statsPeriod];
+  const isLoss = Boolean(profit && profit.grossProfit < 0);
+  const profitStats: { label: string; value: string; icon: typeof faChartLine; color: string; valueColor?: string }[] = [
+    { label: `Gross Collected ${periodLabel}`, value: profit ? money(profit.costOfGoodsSold + profit.grossProfit + profit.salesDiscount) : "…", icon: faChartLine, color: "#126b68" },
+    { label: `Cost of medicines sold ${periodLabel}`, value: profit ? money(profit.costOfGoodsSold) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
+    { label: `Profit ${periodLabel}`, value: profit ? money(profit.grossProfit) : "…", icon: faCoins, color: isLoss ? "#a34258" : "#22633e", valueColor: isLoss ? "#a34258" : "#22633e" },
+    { label: `Profit margin ${periodLabel}`, value: profit ? `${profit.profitMarginPercent.toFixed(1)}%` : "…", icon: faChartLine, color: "#22633e" },
   ];
 
   // The trend nets refunds off the day they were paid back.
@@ -407,16 +420,20 @@ export default function MedicalStoreDashboardPage() {
 
           {statsPeriod === "custom" && (
             <HStack gap="2" flexWrap="wrap">
-              <DateInput size="sm" value={customStart} onChange={(event) => setCustomStart(event.target.value)} w="150px" borderRadius="8px" bg="white" />
+              <DateInput size="sm" value={customStart} onChange={(event) => { setCustomStart(event.target.value); void loadProfit(event.target.value, customEnd); }} w="150px" borderRadius="8px" bg="white" />
               <Text fontSize="sm" color="#77908b">to</Text>
-              <DateInput size="sm" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} w="150px" borderRadius="8px" bg="white" />
+              <DateInput size="sm" value={customEnd} onChange={(event) => { setCustomEnd(event.target.value); void loadProfit(customStart, event.target.value); }} w="150px" borderRadius="8px" bg="white" />
             </HStack>
           )}
         </VStack>
 
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(3, 1fr)", xl: "repeat(5, 1fr)" }} gap="4" mb="8">
+        {/* One grid, so every card has the same size: profit figures first, then the stock snapshot cards. */}
+        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gridAutoRows="1fr" gap="4" mb="8">
+          {profitStats.map((stat) => (
+            <StatCard key={stat.label} label={stat.label} value={stat.value} icon={stat.icon} color={stat.color} valueColor={stat.valueColor} />
+          ))}
           {stats.map((stat) => (
-            <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} footnote={stat.footnote} />
+            <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} />
           ))}
         </Grid>
 

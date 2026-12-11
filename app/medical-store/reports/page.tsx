@@ -344,9 +344,13 @@ export default function MedicalStoreReportsPage() {
   const trendData = slots.map((slot) => ({ label: slot.label, axisText: slot.axisText, value: slot.net }));
   const hasMoneyMovement = slots.some((slot) => slot.sales || slot.purchases || slot.refunds);
 
-  const stats = [
-    { label: "Sales Revenue", value: t ? money(t.salesRevenue) : "…", icon: faChartLine, color: "#126b68" },
-    { label: "Net Revenue (after sale returns)", value: t ? money(t.netRevenue) : "…", icon: faCoins, color: "#22633e" },
+  const loss = Boolean(t && t.grossProfit < 0);
+  // Row one: the profit figures. Row two: purchases, returns, stock and discounts (four cards a row on wide screens).
+  const stats: { label: string; value: string; icon: typeof faChartLine; color: string; valueColor?: string }[] = [
+    { label: "Sales (with known cost)", value: t ? money(t.costOfGoodsSold + t.grossProfit + t.salesDiscount) : "…", icon: faChartLine, color: "#126b68" },
+    { label: "Cost of medicines sold", value: t ? money(t.costOfGoodsSold) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
+    { label: "Profit", value: t ? money(t.grossProfit) : "…", icon: faCoins, color: loss ? "#a34258" : "#22633e", valueColor: loss ? "#a34258" : "#22633e" },
+    { label: "Profit margin", value: t ? `${t.profitMarginPercent.toFixed(1)}%` : "…", icon: faChartLine, color: "#22633e" },
     { label: "Purchases Cost", value: t ? money(t.purchasesCost) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
     { label: "Purchase Returns", value: t ? money(t.purchaseReturnsAmount) : "…", icon: faRotateLeft, color: "#a34258" },
     { label: "Current Stock Value", value: t ? money(t.stockValue) : "…", icon: faWarehouse, color: "#123d3b" },
@@ -434,9 +438,9 @@ export default function MedicalStoreReportsPage() {
           </VStack>
         </Flex>
 
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(3, 1fr)" }} gap="4" mb="8">
+        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="8">
           {stats.map((stat) => (
-            <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} />
+            <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} valueColor={stat.valueColor} />
           ))}
         </Grid>
 
@@ -487,18 +491,6 @@ export default function MedicalStoreReportsPage() {
         <Text fontSize="sm" color="#607d76" mb="4">
           Profit = what you sold medicines for, minus what you paid the supplier for them, minus discounts. Returned items are taken out.
         </Text>
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="4">
-          <StatCard label="Sales (with known cost)" value={loading || !t ? "…" : money(t.costOfGoodsSold + t.grossProfit + t.salesDiscount)} icon={faChartLine} color="#126b68" />
-          <StatCard label="Cost of medicines sold" value={loading || !t ? "…" : money(t.costOfGoodsSold)} icon={faFileInvoiceDollar} color="#b26732" />
-          <StatCard
-            label="Profit"
-            value={loading || !t ? "…" : money(t.grossProfit)}
-            icon={faCoins}
-            color={t && t.grossProfit < 0 ? "#a34258" : "#22633e"}
-            valueColor={t && t.grossProfit < 0 ? "#a34258" : "#22633e"}
-          />
-          <StatCard label="Profit margin" value={loading || !t ? "…" : `${t.profitMarginPercent.toFixed(1)}%`} icon={faChartLine} color="#22633e" />
-        </Grid>
         {t && t.linesWithoutCost > 0 && (
           <Text fontSize="xs" color="#b26732" bg="#fdf3e6" borderRadius="8px" px="3" py="2" mb="4">
             {t.linesWithoutCost} sold item{t.linesWithoutCost === 1 ? "" : "s"} (PKR {t.revenueWithoutCost.toLocaleString("en-PK")}) were sold before cost price was being saved, so they are not included in profit.
