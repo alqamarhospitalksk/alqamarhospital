@@ -31,6 +31,7 @@ import {
   faFlask,
   faPersonWalking,
   faPrint,
+  faTag,
   faUser,
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
@@ -102,6 +103,10 @@ export default function DiagnosticsPage() {
   const [cancelModalReceipt, setCancelModalReceipt] = useState<Receipt | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelAction, setCancelAction] = useState("CANCEL");
+  // Discount on a receipt that was already paid: part of it handed back with a reason.
+  const [discountModalReceipt, setDiscountModalReceipt] = useState<Receipt | null>(null);
+  const [paidDiscountAmount, setPaidDiscountAmount] = useState("");
+  const [paidDiscountReason, setPaidDiscountReason] = useState("");
 
   const [resultText, setResultText] = useState("");
   const [loading, setLoading] = useState(false);
@@ -318,6 +323,49 @@ export default function DiagnosticsPage() {
       }
     } catch {
       toast.error("Unable to reach the clinic server.");
+    }
+  }
+
+  function openDiscountModal(item: Receipt) {
+    setDiscountModalReceipt(item);
+    setPaidDiscountAmount("");
+    setPaidDiscountReason("");
+  }
+
+  async function submitPaidDiscount() {
+    if (!discountModalReceipt) return;
+    const value = Number(paidDiscountAmount || 0);
+    if (!Number.isFinite(value) || value <= 0) {
+      toast.error("Enter a discount amount greater than 0.");
+      return;
+    }
+    if (value > Number(discountModalReceipt.total)) {
+      toast.error(`The discount cannot be more than what was paid (PKR ${discountModalReceipt.total}).`);
+      return;
+    }
+    if (!paidDiscountReason.trim()) {
+      toast.error("Enter a reason for the discount.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await fetch(`/api/diagnostics/${discountModalReceipt.id}/discount`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: value, reason: paidDiscountReason.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to discount the receipt.");
+        return;
+      }
+      toast.success(`Discount saved on ${data.receiptNumber}. Hand back PKR ${data.refunded} to the patient.`);
+      setDiscountModalReceipt(null);
+      await loadHistory();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -775,6 +823,11 @@ export default function DiagnosticsPage() {
                       <Table.Cell fontSize="sm">{item.doctor.name}</Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">
                         PKR {item.total}
+                        {Number(item.discount ?? 0) > 0 && (
+                          <Text fontSize="xs" fontWeight="500" color="#b45309">
+                            after PKR {item.discount} discount
+                          </Text>
+                        )}
                       </Table.Cell>
                       <Table.Cell>
                         <Badge
@@ -793,6 +846,19 @@ export default function DiagnosticsPage() {
                             <FontAwesomeIcon icon={faPrint} />
                             &nbsp; View / Print
                           </Button>
+                          {item.status === "PAID" && item.paymentMethod !== "FREE" && Number(item.total) > 0 && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              borderColor="#fcd9a8"
+                              color="#b45309"
+                              _hover={{ bg: "#fffbeb" }}
+                              onClick={() => openDiscountModal(item)}
+                            >
+                              <FontAwesomeIcon icon={faTag} />
+                              &nbsp; Discount
+                            </Button>
+                          )}
                           {item.status === "PAID" && (
                             <Button
                               size="xs"
@@ -1104,6 +1170,107 @@ export default function DiagnosticsPage() {
               </Button>
               <Button bg="#a34258" color="white" loading={loading} _hover={{ bg: "#b84f66" }} onClick={submitCancellation}>
                 Confirm {cancelAction === "REFUND" ? "Refund" : "Cancellation"}
+              </Button>
+            </Flex>
+          </Box>
+        </Flex>
+      )}
+
+      {/* Discount on an already-paid receipt */}
+      {discountModalReceipt && (
+        <Flex
+          position="fixed"
+          inset="0"
+          bg="rgba(15, 30, 28, 0.55)"
+          backdropFilter="blur(3px)"
+          zIndex="100"
+          align="center"
+          justify="center"
+          p="4"
+        >
+          <Box bg="white" borderRadius="16px" w="full" maxW="520px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="28px" py="20px" bg="#b45309" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#fffbeb" color="#b45309" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faTag} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">Discount Receipt</Heading>
+                  <Text fontSize="xs" color="#fde7c7">
+                    Receipt #{discountModalReceipt.receiptNumber} · {discountModalReceipt.patient.name} · Paid PKR {discountModalReceipt.total}
+                  </Text>
+                </Box>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#92400e" }} p="2" minW="auto" onClick={() => setDiscountModalReceipt(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+
+            <Box p="28px">
+              <Text fontSize="sm" color="#334155" mb="4">
+                The patient has already paid. Part of the amount is handed back and the receipt stays paid.
+              </Text>
+              <VStack align="stretch" gap="4">
+                <Field.Root required>
+                  <Field.Label fontWeight="700">Amount to hand back (PKR)</Field.Label>
+                  <HStack w="full">
+                    <Input
+                      type="number"
+                      min="0"
+                      max={discountModalReceipt.total}
+                      placeholder="0"
+                      value={paidDiscountAmount}
+                      onChange={(event) => setPaidDiscountAmount(event.target.value)}
+                    />
+                    <Button variant="outline" borderColor="#fcd9a8" color="#b45309" onClick={() => setPaidDiscountAmount(String(discountModalReceipt.total))}>
+                      Full amount
+                    </Button>
+                  </HStack>
+                  {Number(paidDiscountAmount || 0) > Number(discountModalReceipt.total) && (
+                    <Text fontSize="xs" color="#dc2626">
+                      The discount cannot be more than what was paid (PKR {discountModalReceipt.total}).
+                    </Text>
+                  )}
+                </Field.Root>
+
+                <Field.Root required>
+                  <Field.Label fontWeight="700">Reason for discount</Field.Label>
+                  <Textarea
+                    placeholder="e.g. Doctor allowed a discount, deserving patient, staff family…"
+                    value={paidDiscountReason}
+                    maxLength={200}
+                    onChange={(event) => setPaidDiscountReason(event.target.value)}
+                    rows={3}
+                  />
+                </Field.Root>
+
+                {Number(paidDiscountAmount || 0) > 0 && Number(paidDiscountAmount) <= Number(discountModalReceipt.total) && (
+                  <Text fontSize="xs" color="#64748b">
+                    Hand back PKR {Number(paidDiscountAmount)} to the patient. The receipt will show PKR{" "}
+                    {Math.round((Number(discountModalReceipt.total) - Number(paidDiscountAmount)) * 100) / 100} as paid.
+                  </Text>
+                )}
+              </VStack>
+            </Box>
+
+            <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+              <Button variant="outline" borderColor="#c8dad5" onClick={() => setDiscountModalReceipt(null)}>
+                Dismiss
+              </Button>
+              <Button
+                bg="#b45309"
+                color="white"
+                loading={loading}
+                _hover={{ bg: "#92400e" }}
+                disabled={
+                  !paidDiscountReason.trim() ||
+                  !(Number(paidDiscountAmount) > 0) ||
+                  Number(paidDiscountAmount) > Number(discountModalReceipt.total)
+                }
+                onClick={submitPaidDiscount}
+              >
+                <FontAwesomeIcon icon={faTag} />
+                &nbsp; Confirm Discount
               </Button>
             </Flex>
           </Box>

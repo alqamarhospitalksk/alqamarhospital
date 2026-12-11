@@ -215,7 +215,8 @@ export async function GET(request: Request) {
     if (payment.createdById === user.id) mine += value;
     const entry = byService.get(source) ?? { amount: 0, count: 0 };
     entry.amount += value;
-    entry.count += 1;
+    // A negative row (money handed back after a discount) is not another payment.
+    if (value > 0) entry.count += 1;
     byService.set(source, entry);
     if (payment.method !== "FREE") byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + value);
   }

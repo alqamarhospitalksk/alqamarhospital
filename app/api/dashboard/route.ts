@@ -197,9 +197,9 @@ export async function GET(request: Request) {
   let firstActivity: string | null = null;
   if (allTime) {
     const [paymentMonths, expenseMonths, methods, firsts] = await Promise.all([
-      db.$queryRaw<{ ym: string; total: unknown; n: bigint | number }[]>`SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m') AS ym, SUM(amount) AS total, COUNT(*) AS n FROM payments WHERE status = 'PAID' GROUP BY ym`,
+      db.$queryRaw<{ ym: string; total: unknown; n: bigint | number }[]>`SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m') AS ym, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' GROUP BY ym`,
       db.$queryRaw<{ ym: string; total: unknown }[]>`SELECT DATE_FORMAT(expense_date, '%Y-%m') AS ym, SUM(amount) AS total FROM expenses WHERE category <> 'DOCTOR_PAYOUT' GROUP BY ym`,
-      db.$queryRaw<{ method: string; total: unknown; n: bigint | number }[]>`SELECT method, SUM(amount) AS total, COUNT(*) AS n FROM payments WHERE status = 'PAID' GROUP BY method`,
+      db.$queryRaw<{ method: string; total: unknown; n: bigint | number }[]>`SELECT method, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' GROUP BY method`,
       db.$queryRaw<{ p: Date | null; e: Date | null }[]>`SELECT (SELECT MIN(created_at) FROM payments WHERE status = 'PAID') AS p, (SELECT MIN(expense_date) FROM expenses) AS e`,
     ]);
     for (const row of paymentMonths) {
@@ -214,11 +214,14 @@ export async function GET(request: Request) {
   } else {
     for (const payment of payments) {
       const entry = bucket(keyOf(payment.createdAt));
+      // A negative row is money handed back (a discount after payment, an excess advance): it lowers the
+      // amount but is not another payment.
+      const counted = serializeAmount(payment.amount) > 0 ? 1 : 0;
       entry.collected += serializeAmount(payment.amount);
-      entry.payments += 1;
+      entry.payments += counted;
       const method = methodTotals.get(payment.method) ?? { amount: 0, count: 0 };
       method.amount += serializeAmount(payment.amount);
-      method.count += 1;
+      method.count += counted;
       methodTotals.set(payment.method, method);
     }
     // A hourly view has no expenses: they are filed by date, not by time.

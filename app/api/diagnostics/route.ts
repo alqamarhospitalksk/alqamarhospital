@@ -33,7 +33,8 @@ export async function GET(request: Request) {
         patient: true,
         doctor: true,
         items: true,
-        payments: true,
+        // Oldest first: payments[0] is the original payment, not a later discount's hand-back row.
+        payments: { orderBy: { id: "asc" } },
         opdVisit: true,
       },
     });

@@ -26,6 +26,7 @@ import {
   faNotesMedical,
   faPrint,
   faRotateLeft,
+  faTag,
   faUser,
   faUserDoctor,
   faXmark,
@@ -176,6 +177,11 @@ export default function OpdPage() {
   const [returnedMainSlip, setReturnedMainSlip] = useState(false);
   const [returnedDoctorReceipt, setReturnedDoctorReceipt] = useState(false);
   const [returnedPatientReceipt, setReturnedPatientReceipt] = useState(false);
+  // Discount on a slip that was already paid: part of the fee handed back with a reason.
+  const [discountVisitItem, setDiscountVisitItem] = useState<Visit | null>(null);
+  const [paidDiscountAmount, setPaidDiscountAmount] = useState("");
+  const [paidDiscountReason, setPaidDiscountReason] = useState("");
+  const [isDiscounting, setIsDiscounting] = useState(false);
 
   // Patient search combobox state
   const [patientSearch, setPatientSearch] = useState("");
@@ -447,6 +453,55 @@ export default function OpdPage() {
       toast.error("Network error while returning the OPD slip.");
     } finally {
       setIsReturning(false);
+    }
+  }
+
+  function openDiscountModal(item: Visit) {
+    setDiscountVisitItem(item);
+    setPaidDiscountAmount("");
+    setPaidDiscountReason("");
+  }
+
+  function closeDiscountModal() {
+    setDiscountVisitItem(null);
+    setPaidDiscountAmount("");
+    setPaidDiscountReason("");
+  }
+
+  async function handleDiscountVisit() {
+    if (!discountVisitItem?.id) return;
+    const value = Number(paidDiscountAmount || 0);
+    if (!Number.isFinite(value) || value <= 0) {
+      toast.error("Enter a discount amount greater than 0.");
+      return;
+    }
+    if (value > Number(discountVisitItem.consultationFee)) {
+      toast.error(`The discount cannot be more than what was paid (PKR ${discountVisitItem.consultationFee}).`);
+      return;
+    }
+    if (!paidDiscountReason.trim()) {
+      toast.error("Enter a reason for the discount.");
+      return;
+    }
+    setIsDiscounting(true);
+    try {
+      const res = await fetch(`/api/opd/${discountVisitItem.id}/discount`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: value, reason: paidDiscountReason.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to discount the OPD slip.");
+        return;
+      }
+      toast.success(`Discount saved. Hand back PKR ${data.refunded} to the patient.`);
+      closeDiscountModal();
+      await loadInitialData();
+    } catch {
+      toast.error("Network error while discounting the OPD slip.");
+    } finally {
+      setIsDiscounting(false);
     }
   }
 
@@ -1006,6 +1061,18 @@ export default function OpdPage() {
                           <Button
                             size="xs"
                             variant="outline"
+                            borderColor="#fcd9a8"
+                            color="#b45309"
+                            _hover={{ bg: "#fffbeb" }}
+                            disabled={item.status === "RETURNED" || item.paymentMethod === "FREE" || Number(item.consultationFee) <= 0}
+                            onClick={() => openDiscountModal(item)}
+                          >
+                            <FontAwesomeIcon icon={faTag} />
+                            &nbsp; Discount
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
                             borderColor="#fecaca"
                             color="#dc2626"
                             _hover={{ bg: "#fef2f2" }}
@@ -1385,6 +1452,107 @@ export default function OpdPage() {
               >
                 <FontAwesomeIcon icon={faRotateLeft} />
                 &nbsp; Confirm Return
+              </Button>
+            </Flex>
+          </Box>
+        </Flex>
+      )}
+
+      {/* Discount on an already-paid slip */}
+      {discountVisitItem && (
+        <Flex
+          position="fixed"
+          inset="0"
+          bg="rgba(15, 30, 28, 0.55)"
+          backdropFilter="blur(3px)"
+          zIndex="110"
+          align="center"
+          justify="center"
+          p="4"
+        >
+          <Box bg="white" borderRadius="16px" w="full" maxW="480px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="24px" py="16px" bg="#b45309" color="white">
+              <HStack gap="2">
+                <FontAwesomeIcon icon={faTag} />
+                <Heading size="sm">Discount OPD Slip</Heading>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#92400e" }} p="2" minW="auto" onClick={closeDiscountModal}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <Box p="24px" maxH="70vh" overflowY="auto">
+              <Text fontSize="sm" color="#334155" mb="3">
+                The patient has already paid. Part of the fee is handed back and the slip stays active.
+              </Text>
+              <Box bg="#fffbeb" border="1px solid #fcd9a8" borderRadius="8px" p="3" mb="4">
+                <Text fontSize="xs" fontWeight="700" color="#92400e">
+                  OPD Number: {discountVisitItem.opdNumber}
+                </Text>
+                <Text fontSize="xs" color="#92400e">
+                  Token: #{discountVisitItem.dailyToken} &nbsp;•&nbsp; Patient: {discountVisitItem.patient.name} ({discountVisitItem.patient.mrNumber})
+                </Text>
+                <Text fontSize="xs" color="#92400e">
+                  Doctor: {discountVisitItem.doctor.name} &nbsp;•&nbsp; Paid: PKR {discountVisitItem.consultationFee}
+                </Text>
+              </Box>
+
+              <Text fontSize="sm" fontWeight="700" mb="2">
+                Amount to hand back (PKR) <Box as="span" color="#dc2626">*</Box>
+              </Text>
+              <HStack mb="1">
+                <Input
+                  type="number"
+                  min="0"
+                  max={discountVisitItem.consultationFee}
+                  placeholder="0"
+                  value={paidDiscountAmount}
+                  onChange={(event) => setPaidDiscountAmount(event.target.value)}
+                />
+                <Button variant="outline" borderColor="#fcd9a8" color="#b45309" onClick={() => setPaidDiscountAmount(String(discountVisitItem.consultationFee))}>
+                  Full fee
+                </Button>
+              </HStack>
+              {Number(paidDiscountAmount || 0) > Number(discountVisitItem.consultationFee) && (
+                <Text fontSize="xs" color="#dc2626" mb="2">
+                  The discount cannot be more than what was paid (PKR {discountVisitItem.consultationFee}).
+                </Text>
+              )}
+
+              <Text fontSize="sm" fontWeight="700" mb="2" mt="3">
+                Reason for discount <Box as="span" color="#dc2626">*</Box>
+              </Text>
+              <Textarea
+                placeholder="e.g. Doctor allowed a discount, follow-up visit, staff family…"
+                value={paidDiscountReason}
+                maxLength={200}
+                onChange={(event) => setPaidDiscountReason(event.target.value)}
+              />
+
+              {Number(paidDiscountAmount || 0) > 0 && Number(paidDiscountAmount) <= Number(discountVisitItem.consultationFee) && (
+                <Text fontSize="xs" color="#64748b" mt="3">
+                  Hand back PKR {Number(paidDiscountAmount)} to the patient. The slip will show PKR{" "}
+                  {Math.round((Number(discountVisitItem.consultationFee) - Number(paidDiscountAmount)) * 100) / 100} as paid.
+                </Text>
+              )}
+            </Box>
+            <Flex justify="flex-end" gap="3" px="24px" py="14px" bg="#f8fafc" borderTop="1px solid #e2e8f0">
+              <Button variant="outline" borderColor="#cbd5e1" onClick={closeDiscountModal}>
+                Cancel
+              </Button>
+              <Button
+                bg="#b45309"
+                color="white"
+                _hover={{ bg: "#92400e" }}
+                loading={isDiscounting}
+                disabled={
+                  !paidDiscountReason.trim() ||
+                  !(Number(paidDiscountAmount) > 0) ||
+                  Number(paidDiscountAmount) > Number(discountVisitItem.consultationFee)
+                }
+                onClick={handleDiscountVisit}
+              >
+                <FontAwesomeIcon icon={faTag} />
+                &nbsp; Confirm Discount
               </Button>
             </Flex>
           </Box>
