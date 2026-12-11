@@ -4,7 +4,7 @@ import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
-import { STORE_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
+import { PROFIT_EXCLUDED_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
 import { drawerSummary } from "../../../lib/operator-drawer";
 import { adminWallet } from "../../../lib/admin-wallet";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
@@ -84,7 +84,7 @@ export async function GET(request: Request) {
     allTime
       ? db.payment.findMany({ where: { status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "desc" }, take: 8, include: paymentInclude }).then((rows) => rows.reverse())
       : db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
-    allTime ? Promise.resolve([]) : db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: STORE_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
+    allTime ? Promise.resolve([]) : db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: PROFIT_EXCLUDED_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
     // Returned slips were refunded, so they are not patients seen (their payment is REFUNDED, so they are also out of collected).
     allTime
       ? db.$queryRaw<{ c: bigint | number }[]>`SELECT COUNT(DISTINCT patient_id) AS c FROM opd_visits WHERE status = 'ACTIVE'`.then((rows) => Number(rows[0]?.c ?? 0))
@@ -113,7 +113,7 @@ export async function GET(request: Request) {
             LEFT JOIN admissions ad ON ad.id = p.admission_id
           WHERE p.status = 'PAID' AND p.medicine_sale_id IS NULL GROUP BY src`
       : Promise.resolve([]),
-    allTime ? db.expense.groupBy({ by: ["category"], where: { category: { notIn: STORE_EXPENSE_CATEGORIES } }, _sum: { amount: true } }) : Promise.resolve([]),
+    allTime ? db.expense.groupBy({ by: ["category"], where: { category: { notIn: PROFIT_EXCLUDED_EXPENSE_CATEGORIES } }, _sum: { amount: true } }) : Promise.resolve([]),
     db.patient.count(),
     db.doctor.count({ where: { active: true } }),
     // Lifetime totals (not date-range scoped), like patientCount/doctorCount above.
@@ -125,7 +125,7 @@ export async function GET(request: Request) {
   ]);
 
   const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash] = await Promise.all([
-    db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...STORE_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
+    db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...PROFIT_EXCLUDED_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
     doctorShareByDay(yearAgo),
     // NICU babies in a bed right now (same statuses as admittedNow).
     db.admission.count({ where: { category: "NICU", status: { in: ["ADMITTED", "INVOICED"] } } }),
@@ -190,9 +190,9 @@ export async function GET(request: Request) {
   if (allTime) {
     const [paymentMonths, expenseMonths, methods, firsts] = await Promise.all([
       db.$queryRaw<{ ym: string; total: unknown; n: bigint | number }[]>`SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m') AS ym, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL GROUP BY ym`,
-      db.$queryRaw<{ ym: string; total: unknown }[]>`SELECT DATE_FORMAT(expense_date, '%Y-%m') AS ym, SUM(amount) AS total FROM expenses WHERE category NOT IN ('DOCTOR_PAYOUT', 'MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT') GROUP BY ym`,
+      db.$queryRaw<{ ym: string; total: unknown }[]>`SELECT DATE_FORMAT(expense_date, '%Y-%m') AS ym, SUM(amount) AS total FROM expenses WHERE category NOT IN ('DOCTOR_PAYOUT', 'MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT', 'INVENTORY', 'INVENTORY_SALE') GROUP BY ym`,
       db.$queryRaw<{ method: string; total: unknown; n: bigint | number }[]>`SELECT method, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL GROUP BY method`,
-      db.$queryRaw<{ p: Date | null; e: Date | null }[]>`SELECT (SELECT MIN(created_at) FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL) AS p, (SELECT MIN(expense_date) FROM expenses WHERE category NOT IN ('MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT')) AS e`,
+      db.$queryRaw<{ p: Date | null; e: Date | null }[]>`SELECT (SELECT MIN(created_at) FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL) AS p, (SELECT MIN(expense_date) FROM expenses WHERE category NOT IN ('MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT', 'INVENTORY', 'INVENTORY_SALE')) AS e`,
     ]);
     for (const row of paymentMonths) {
       const entry = bucket(row.ym);

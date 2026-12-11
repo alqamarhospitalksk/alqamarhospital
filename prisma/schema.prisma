@@ -412,6 +412,9 @@ model Expense {
   incentiveNote   String?  @map("incentive_note") @db.VarChar(255)
   deductionAmount Decimal? @map("deduction_amount") @db.Decimal(12, 2)
   deductionNote   String?  @map("deduction_note") @db.VarChar(255)
+  // True when the money came out of (or, if negative, went back into) the admin wallet: inventory purchases and
+  // sales. The wallet is cash received from operators, less owner payouts, less these (lib/admin-wallet.ts).
+  fromAdminWallet Boolean   @default(false) @map("from_admin_wallet")
   createdById Int           @map("created_by_id")
   createdAt   DateTime      @default(now()) @map("created_at")
   doctor      Doctor?       @relation(fields: [doctorId], references: [id])
@@ -512,6 +515,8 @@ model InventoryItem {
   quantity     Decimal                @default(0) @db.Decimal(12, 2)
   lowStockAt   Decimal                @default(0) @map("low_stock_at") @db.Decimal(12, 2)
   unitPrice    Decimal                @default(0) @map("unit_price") @db.Decimal(12, 2)
+  // Units declared faulty: still owned (so they can be sold as scrap or disposed) but not usable, and not in `quantity`.
+  faultyQuantity Decimal              @default(0) @map("faulty_quantity") @db.Decimal(12, 2)
   active       Boolean                @default(true)
   createdAt    DateTime               @default(now()) @map("created_at")
   updatedAt    DateTime               @updatedAt @map("updated_at")
@@ -526,8 +531,11 @@ model InventoryTransaction {
   id              Int           @id @default(autoincrement())
   inventoryItemId Int           @map("inventory_item_id")
   userId          Int           @map("user_id")
+  // RESTOCK, FAULTY, SELL or DISPOSE.
   type            String        @db.VarChar(20)
   quantity        Decimal       @db.Decimal(12, 2)
+  // Money for a RESTOCK (cost paid) or a SELL (proceeds); 0 for FAULTY and DISPOSE.
+  amount          Decimal       @default(0) @db.Decimal(12, 2)
   reason          String?       @db.VarChar(500)
   createdAt       DateTime      @default(now()) @map("created_at")
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])

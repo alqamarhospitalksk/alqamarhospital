@@ -4,7 +4,7 @@ import { db } from "./db";
 // store wastage, salary, doctor payouts) are written by their own pages, so they are never offered here
 // and a custom category may not reuse their names.
 export const BUILT_IN_EXPENSE_CATEGORIES = ["GENERAL", "LABORATORY", "ECO", "ECG", "X-RAY", "ULTRASOUND", "OT"];
-const RESERVED_NAMES = [...BUILT_IN_EXPENSE_CATEGORIES, "INVENTORY", "MEDICAL_STORE_WASTAGE", "SUPPLIER_REFUND", "SUPPLIER_PAYMENT", "SALARY", "DOCTOR_PAYOUT"];
+const RESERVED_NAMES = [...BUILT_IN_EXPENSE_CATEGORIES, "INVENTORY", "INVENTORY_SALE", "MEDICAL_STORE_WASTAGE", "SUPPLIER_REFUND", "SUPPLIER_PAYMENT", "SALARY", "DOCTOR_PAYOUT"];
 
 export const CATEGORY_NAME_MAX = 40;
 

@@ -14,7 +14,7 @@ import { splitPayout, toPaisa, type PayoutShare } from "../../lib/fixed-assets";
 // the Cash received page, less what has been paid to the owner. A payout is divided among the shareholders by what
 // each holds in the fixed assets (see lib/fixed-assets.ts). It is not an expense.
 
-type Wallet = { received: number; paidToOwner: number; balance: number };
+type Wallet = { received: number; paidToOwner: number; inventoryNet: number; balance: number };
 type Holder = { id: number; name: string; value: number; percent: number };
 type OwnerPayoutRow = { id: number; amount: number; note: string | null; createdAt: string; by: string; split: PayoutShare[] };
 type PageData = { wallet: Wallet; shareholders: Holder[]; payouts: OwnerPayoutRow[] };
@@ -105,7 +105,7 @@ export function OwnerPayoutSection() {
   return (
     <Box mb="6">
       <Grid templateColumns={{ base: "1fr", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap="4" mb="4">
-        <StatCard label="Admin wallet" value={wallet ? money(wallet.balance) : "…"} icon={faWallet} color="#1f8a4c" footnote={wallet ? `Received ${money(wallet.received)} · paid to owner ${money(wallet.paidToOwner)}` : undefined} />
+        <StatCard label="Admin wallet" value={wallet ? money(wallet.balance) : "…"} icon={faWallet} color="#1f8a4c" footnote={wallet ? `Received ${money(wallet.received)} · paid to owner ${money(wallet.paidToOwner)}${wallet.inventoryNet !== 0 ? ` · inventory ${money(wallet.inventoryNet)}` : ""}` : undefined} />
       </Grid>
 
       <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" boxShadow="0 2px 12px rgba(14,36,32,0.04)" overflow="hidden">

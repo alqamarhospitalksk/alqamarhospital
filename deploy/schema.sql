@@ -264,6 +264,7 @@ CREATE TABLE `expenses` (
     `incentive_note` VARCHAR(255) NULL,
     `deduction_amount` DECIMAL(12, 2) NULL,
     `deduction_note` VARCHAR(255) NULL,
+    `from_admin_wallet` BOOLEAN NOT NULL DEFAULT false,
     `created_by_id` INTEGER NOT NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
@@ -349,6 +350,7 @@ CREATE TABLE `inventory_items` (
     `quantity` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `low_stock_at` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `unit_price` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    `faulty_quantity` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `active` BOOLEAN NOT NULL DEFAULT true,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `updated_at` DATETIME(3) NOT NULL,
@@ -364,6 +366,7 @@ CREATE TABLE `inventory_transactions` (
     `user_id` INTEGER NOT NULL,
     `type` VARCHAR(20) NOT NULL,
     `quantity` DECIMAL(12, 2) NOT NULL,
+    `amount` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `reason` VARCHAR(500) NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 

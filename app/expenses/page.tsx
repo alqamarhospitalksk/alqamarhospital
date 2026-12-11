@@ -79,7 +79,7 @@ export default function ExpensesPage() {
       return;
     }
     const custom = await loadCustomCategories();
-    setTransactions((data.expenses ?? []).filter((e: ExpenseTransaction) => expenseCategories.includes(e.category) || custom.includes(e.category)));
+    setTransactions((data.expenses ?? []).filter((e: ExpenseTransaction) => expenseCategories.includes(e.category) || e.category === "INVENTORY_SALE" || custom.includes(e.category)));
   }
 
   async function loadCustomCategories() {

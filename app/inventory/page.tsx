@@ -4,8 +4,16 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faBoxOpen, faPlus, faRotate, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faBoxOpen, faCoins, faPlus, faRotate, faScrewdriverWrench, faTrashCan, faTriangleExclamation, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { StatCard } from "../stat-card";
+import { useConfirm } from "../confirm-dialog";
+import { INVENTORY_TYPES, inventoryTypeLabel } from "../../lib/inventory";
+
+// Hospital inventory: stuff the hospital buys and uses (disposables, instruments, linen ...), separate from the fixed
+// assets. Buying (add / restock) is paid from the admin wallet and listed as an expense. A unit can be declared faulty,
+// sold (the money goes back into the admin wallet and comes off the expenses) or disposed (written off, no money).
+// None of it changes the hospital profit.
 
 type InventoryItem = {
   id: number;
@@ -13,16 +21,39 @@ type InventoryItem = {
   category: string;
   unit: string;
   quantity: string;
+  faultyQuantity: string;
   lowStockAt: string;
   unitPrice: string;
 };
+type Activity = { id: number; type: string; item: string; unit: string; quantity: number; amount: number; reason: string | null; by: string; createdAt: string };
+type ActionMode = "faulty" | "sell" | "dispose";
 
-const categories = ["MEDICINE", "TOOL", "CONSUMABLE"];
-const emptyForm = { name: "", category: "MEDICINE", unit: "piece", quantity: "", lowStockAt: "", unitPrice: "", method: "CASH" };
+const emptyForm = { name: "", category: "DISPOSABLE", unit: "piece", quantity: "", lowStockAt: "", unitPrice: "" };
+const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+const stamp = (value: string) => {
+  const at = new Date(value);
+  return `${at.toLocaleDateString("en-GB")} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
+};
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+const activityStyle: Record<string, { label: string; palette: string }> = {
+  RESTOCK: { label: "Bought", palette: "blue" },
+  FAULTY: { label: "Faulty", palette: "orange" },
+  SELL: { label: "Sold", palette: "green" },
+  DISPOSE: { label: "Disposed", palette: "red" },
+};
+
+const actionCopy: Record<ActionMode, { title: string; subtitle: string; button: string; icon: typeof faRotate }> = {
+  faulty: { title: "Declare faulty", subtitle: "Moves units out of the usable stock. They stay owned, so they can still be sold or disposed.", button: "Declare faulty", icon: faTriangleExclamation },
+  sell: { title: "Sell", subtitle: "The money received is added to the admin wallet and deducted from the expense amount. The hospital profit is not affected.", button: "Sell and add to wallet", icon: faCoins },
+  dispose: { title: "Dispose", subtitle: "Writes the units off the stock. No money moves.", button: "Dispose", icon: faTrashCan },
+};
 
 export default function InventoryPage() {
   const router = useRouter();
   const [items, setItems] = useState<InventoryItem[]>([]);
+  const [activity, setActivity] = useState<Activity[]>([]);
+  const [wallet, setWallet] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [form, setForm] = useState(emptyForm);
@@ -32,14 +63,25 @@ export default function InventoryPage() {
   const [reason, setReason] = useState("");
   const [costPaid, setCostPaid] = useState("");
   const [costPaidTouched, setCostPaidTouched] = useState(false);
-  const [restockMethod, setRestockMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
+  // Faulty / sell / dispose share one dialog.
+  const [action, setAction] = useState<{ mode: ActionMode; item: InventoryItem } | null>(null);
+  const [actionQty, setActionQty] = useState("");
+  const [actionFrom, setActionFrom] = useState<"GOOD" | "FAULTY">("GOOD");
+  const [actionReason, setActionReason] = useState("");
+  const [saleAmount, setSaleAmount] = useState("");
+  const [saleAmountTouched, setSaleAmountTouched] = useState(false);
+  const [buyer, setBuyer] = useState("");
+  const [confirm, confirmDialog] = useConfirm();
 
   async function loadItems() {
     const response = await fetch("/api/inventory");
     const data = await response.json();
-    if (response.ok) setItems(data.items);
-    else toast.error(data.error ?? "Unable to load inventory.");
+    if (response.ok) {
+      setItems(data.items);
+      setActivity(data.activity ?? []);
+      setWallet(data.walletBalance ?? 0);
+    } else toast.error(data.error ?? "Unable to load inventory.");
   }
 
   useEffect(() => {
@@ -68,7 +110,6 @@ export default function InventoryPage() {
     setReason("");
     setCostPaid("");
     setCostPaidTouched(false);
-    setRestockMethod("CASH");
   }
 
   // Defaults the cost to qty × unit price, but only until the user manually edits it —
@@ -76,9 +117,27 @@ export default function InventoryPage() {
   function updateRestockQuantity(value: string) {
     setRestock(value);
     if (!costPaidTouched && restockItem) {
-      const qty = Number(value || 0);
-      const estimated = qty * Number(restockItem.unitPrice);
+      const estimated = round2(Number(value || 0) * Number(restockItem.unitPrice));
       setCostPaid(estimated > 0 ? String(estimated) : "");
+    }
+  }
+
+  function openAction(mode: ActionMode, item: InventoryItem) {
+    setAction({ mode, item });
+    setActionQty("");
+    // Faulty units are what usually gets sold or disposed, so they are the default when there are any.
+    setActionFrom(mode !== "faulty" && Number(item.faultyQuantity) > 0 ? "FAULTY" : "GOOD");
+    setActionReason("");
+    setSaleAmount("");
+    setSaleAmountTouched(false);
+    setBuyer("");
+  }
+
+  function updateActionQuantity(value: string) {
+    setActionQty(value);
+    if (!saleAmountTouched && action) {
+      const estimated = round2(Number(value || 0) * Number(action.item.unitPrice));
+      setSaleAmount(estimated > 0 ? String(estimated) : "");
     }
   }
 
@@ -89,12 +148,7 @@ export default function InventoryPage() {
       const response = await fetch("/api/inventory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          quantity: Number(form.quantity || 0),
-          lowStockAt: Number(form.lowStockAt || 0),
-          unitPrice: Number(form.unitPrice || 0),
-        }),
+        body: JSON.stringify({ ...form, quantity: Number(form.quantity || 0), lowStockAt: Number(form.lowStockAt || 0), unitPrice: Number(form.unitPrice || 0) }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -120,7 +174,7 @@ export default function InventoryPage() {
       const response = await fetch(`/api/inventory/${restockItem.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ restock: Number(restock), reason, costPaid, method: restockMethod }),
+        body: JSON.stringify({ restock: Number(restock), reason, costPaid }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -141,11 +195,65 @@ export default function InventoryPage() {
     }
   }
 
+  async function submitAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!action) return;
+    const { mode, item } = action;
+    if (mode === "dispose") {
+      const ok = await confirm({
+        title: `Dispose ${item.name}?`,
+        message: `${actionQty} ${item.unit} will be written off the ${actionFrom === "FAULTY" ? "faulty" : "usable"} stock. This cannot be undone.`,
+        confirmLabel: "Dispose",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/inventory/${item.id}/${mode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantity: Number(actionQty), from: actionFrom, reason: actionReason, amount: Number(saleAmount), buyer, note: actionReason }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to save.");
+        return;
+      }
+      toast.success(
+        mode === "faulty"
+          ? `${actionQty} ${item.unit} of ${item.name} declared faulty.`
+          : mode === "sell"
+            ? `Sold ${actionQty} ${item.unit} of ${item.name} for ${money(Number(saleAmount))}. Added to the admin wallet.`
+            : `${actionQty} ${item.unit} of ${item.name} disposed.`
+      );
+      setAction(null);
+      await loadItems();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const lowStockCount = items.filter((item) => Number(item.quantity) <= Number(item.lowStockAt)).length;
+  const faultyUnits = items.reduce((sum, item) => sum + Number(item.faultyQuantity), 0);
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
   const visibleItems = items.slice((page - 1) * pageSize, page * pageSize);
   const firstRecord = items.length === 0 ? 0 : (page - 1) * pageSize + 1;
   const lastRecord = Math.min(page * pageSize, items.length);
+
+  const addCost = round2(Number(form.quantity || 0) * Number(form.unitPrice || 0));
+  const restockCost = Number(costPaid || 0);
+  const walletShort = (cost: number) => wallet !== null && cost > wallet + 0.005;
+
+  const actionGood = action ? Number(action.item.quantity) : 0;
+  const actionFaulty = action ? Number(action.item.faultyQuantity) : 0;
+  const actionAvailable = action ? (action.mode === "faulty" || actionFrom === "GOOD" ? actionGood : actionFaulty) : 0;
+  const qtyNumber = Number(actionQty);
+  const qtyBad = !Number.isFinite(qtyNumber) || qtyNumber <= 0 || qtyNumber > actionAvailable + 0.0001;
+  const saleNumber = Number(saleAmount);
+  const actionInvalid = !action || qtyBad || (action.mode === "sell" && !(saleNumber > 0)) || (action.mode === "dispose" && !actionReason.trim());
 
   return (
     <Box minH="100vh" bg="#eef2f0" color="#0e2420">
@@ -161,13 +269,7 @@ export default function InventoryPage() {
             </Heading>
           </Box>
         </HStack>
-        <Button
-          bg="#11695e"
-          color="white"
-          fontWeight="700"
-          _hover={{ bg: "#0d5850" }}
-          onClick={openAddModal}
-        >
+        <Button bg="#11695e" color="white" fontWeight="700" _hover={{ bg: "#0d5850" }} onClick={openAddModal}>
           <FontAwesomeIcon icon={faPlus} />
           &nbsp; Add Inventory Item
         </Button>
@@ -175,31 +277,23 @@ export default function InventoryPage() {
 
       {/* Main Content */}
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
-        <Flex justify="space-between" align="center" mb="6">
-          <Box>
-            <Text fontWeight="700" mt="1">
-              {items.length} items · {lowStockCount} low-stock
-            </Text>
-          </Box>
-          <Badge colorPalette={lowStockCount ? "red" : "green"} borderRadius="full" px="3">
-            {lowStockCount ? `${lowStockCount} items low-stock` : "Stock healthy"}
-          </Badge>
-        </Flex>
-
-
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap="4" mb="6">
+          <StatCard label="Items" value={String(items.length)} icon={faBoxOpen} color="#126b68" />
+          <StatCard label="Low-stock items" value={String(lowStockCount)} icon={faTriangleExclamation} color={lowStockCount ? "#a34258" : "#1f8a4c"} />
+          <StatCard label="Faulty units" value={String(round2(faultyUnits))} icon={faScrewdriverWrench} color="#b26732" />
+          <StatCard label="Admin wallet" value={wallet === null ? "…" : money(wallet)} icon={faWallet} color="#1f8a4c" footnote="Purchases are paid from it" />
+        </Grid>
 
         {/* Stock Register Table */}
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
+        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)" mb="6">
           <Box p="5" borderBottom="1px solid #edf2f0">
-            <HStack justify="space-between">
-              <HStack gap="3">
-                <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
-                  <FontAwesomeIcon icon={faBoxOpen} />
-                </Flex>
-                <Box>
-                  <Heading size="sm">Stock Register</Heading>
-                </Box>
-              </HStack>
+            <HStack gap="3">
+              <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
+                <FontAwesomeIcon icon={faBoxOpen} />
+              </Flex>
+              <Box>
+                <Heading size="sm">Stock Register</Heading>
+              </Box>
             </HStack>
           </Box>
 
@@ -208,8 +302,9 @@ export default function InventoryPage() {
               <Table.Header>
                 <Table.Row bg="#fafcfb">
                   <Table.ColumnHeader>Item Name</Table.ColumnHeader>
-                  <Table.ColumnHeader>Category</Table.ColumnHeader>
+                  <Table.ColumnHeader>Type</Table.ColumnHeader>
                   <Table.ColumnHeader>On Hand</Table.ColumnHeader>
+                  <Table.ColumnHeader>Faulty</Table.ColumnHeader>
                   <Table.ColumnHeader>Low-Stock Threshold</Table.ColumnHeader>
                   <Table.ColumnHeader>Unit Price</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Action</Table.ColumnHeader>
@@ -218,7 +313,7 @@ export default function InventoryPage() {
               <Table.Body>
                 {items.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}>
+                    <Table.Cell colSpan={7}>
                       <Text py="8" textAlign="center" color="#77908b">
                         No inventory items configured.
                       </Text>
@@ -227,24 +322,43 @@ export default function InventoryPage() {
                 ) : (
                   visibleItems.map((item) => {
                     const low = Number(item.quantity) <= Number(item.lowStockAt);
+                    const good = Number(item.quantity);
+                    const faulty = Number(item.faultyQuantity);
                     return (
                       <Table.Row key={item.id} _hover={{ bg: "#f9fbfa" }}>
                         <Table.Cell fontWeight="700">{item.name}</Table.Cell>
-                        <Table.Cell fontSize="sm">{item.category}</Table.Cell>
+                        <Table.Cell fontSize="sm">{inventoryTypeLabel(item.category)}</Table.Cell>
                         <Table.Cell>
                           <Text fontWeight="800" color={low ? "#a34258" : "#126b68"}>
                             {item.quantity} {item.unit}
                           </Text>
+                        </Table.Cell>
+                        <Table.Cell>
+                          {faulty > 0 ? <Badge colorPalette="orange" borderRadius="full" px="2">{item.faultyQuantity} {item.unit}</Badge> : <Text color="#a0aeaa">—</Text>}
                         </Table.Cell>
                         <Table.Cell fontSize="sm">
                           {item.lowStockAt} {item.unit}
                         </Table.Cell>
                         <Table.Cell fontWeight="700">PKR {item.unitPrice}</Table.Cell>
                         <Table.Cell textAlign="right">
-                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openRestockModal(item)}>
-                            <FontAwesomeIcon icon={faRotate} />
-                            &nbsp; Restock
-                          </Button>
+                          <HStack gap="2" justify="flex-end" flexWrap="wrap">
+                            <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openRestockModal(item)}>
+                              <FontAwesomeIcon icon={faRotate} />
+                              &nbsp; Restock
+                            </Button>
+                            <Button size="xs" variant="outline" borderColor="#f0d3b0" color="#b26732" disabled={good <= 0} title={good <= 0 ? "No usable units to declare faulty." : undefined} onClick={() => openAction("faulty", item)}>
+                              <FontAwesomeIcon icon={faTriangleExclamation} />
+                              &nbsp; Faulty
+                            </Button>
+                            <Button size="xs" variant="outline" borderColor="#bfe0cb" color="#1f8a4c" disabled={good + faulty <= 0} title={good + faulty <= 0 ? "Nothing in stock to sell." : undefined} onClick={() => openAction("sell", item)}>
+                              <FontAwesomeIcon icon={faCoins} />
+                              &nbsp; Sell
+                            </Button>
+                            <Button size="xs" variant="outline" borderColor="#efc4cc" color="#a34258" disabled={good + faulty <= 0} title={good + faulty <= 0 ? "Nothing in stock to dispose." : undefined} onClick={() => openAction("dispose", item)}>
+                              <FontAwesomeIcon icon={faTrashCan} />
+                              &nbsp; Dispose
+                            </Button>
+                          </HStack>
                         </Table.Cell>
                       </Table.Row>
                     );
@@ -253,15 +367,7 @@ export default function InventoryPage() {
               </Table.Body>
             </Table.Root>
           </Box>
-          <Flex
-            px="5"
-            py="4"
-            borderTop="1px solid #edf2f0"
-            justify="space-between"
-            align={{ base: "stretch", md: "center" }}
-            direction={{ base: "column", md: "row" }}
-            gap="3"
-          >
+          <Flex px="5" py="4" borderTop="1px solid #edf2f0" justify="space-between" align={{ base: "stretch", md: "center" }} direction={{ base: "column", md: "row" }} gap="3">
             <Text fontSize="sm" color="#607d76">
               {items.length ? `Showing ${firstRecord}-${lastRecord} of ${items.length}` : "No records"}
             </Text>
@@ -285,14 +391,7 @@ export default function InventoryPage() {
                 Previous
               </Button>
               {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
+                <Button key={p} size="sm" variant={p === page ? "solid" : "outline"} bg={p === page ? "#123d3b" : undefined} color={p === page ? "white" : undefined} onClick={() => setPage(p)}>
                   {p}
                 </Button>
               ))}
@@ -302,28 +401,69 @@ export default function InventoryPage() {
             </HStack>
           </Flex>
         </Box>
+
+        {/* Recent activity */}
+        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
+          <Box p="5" borderBottom="1px solid #edf2f0">
+            <HStack gap="3">
+              <Flex w="34px" h="34px" bg="#f8e8d8" color="#b26732" borderRadius="9px" align="center" justify="center">
+                <FontAwesomeIcon icon={faCoins} />
+              </Flex>
+              <Box>
+                <Heading size="sm">Recent activity</Heading>
+                <Text fontSize="xs" color="#77908b">Purchases, faulty declarations, sales and disposals (latest 50).</Text>
+              </Box>
+            </HStack>
+          </Box>
+          <Box overflowX="auto">
+            <Table.Root size="sm">
+              <Table.Header>
+                <Table.Row bg="#fafcfb">
+                  <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader>Item</Table.ColumnHeader>
+                  <Table.ColumnHeader>Action</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Quantity</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Amount</Table.ColumnHeader>
+                  <Table.ColumnHeader>Note / by</Table.ColumnHeader>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {activity.length === 0 ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={6}>
+                      <Text py="6" textAlign="center" color="#77908b" fontSize="sm">No activity yet.</Text>
+                    </Table.Cell>
+                  </Table.Row>
+                ) : (
+                  activity.map((row) => {
+                    const style = activityStyle[row.type] ?? { label: row.type, palette: "gray" };
+                    return (
+                      <Table.Row key={row.id} verticalAlign="top">
+                        <Table.Cell fontSize="sm" whiteSpace="nowrap">{stamp(row.createdAt)}</Table.Cell>
+                        <Table.Cell fontWeight="700" fontSize="sm">{row.item}</Table.Cell>
+                        <Table.Cell><Badge colorPalette={style.palette} borderRadius="full" px="2">{style.label}</Badge></Table.Cell>
+                        <Table.Cell textAlign="right" fontSize="sm" whiteSpace="nowrap">{row.quantity} {row.unit}</Table.Cell>
+                        <Table.Cell textAlign="right" fontSize="sm" fontWeight="700" whiteSpace="nowrap" color={row.type === "SELL" ? "#1f8a4c" : row.type === "RESTOCK" && row.amount > 0 ? "#a34258" : undefined}>
+                          {row.amount > 0 ? `${row.type === "SELL" ? "+" : "−"} ${money(row.amount)}` : "—"}
+                        </Table.Cell>
+                        <Table.Cell fontSize="xs" color="#4b6862">
+                          {row.reason && <Text maxW="320px">{row.reason}</Text>}
+                          <Text color="#77908b">{row.by}</Text>
+                        </Table.Cell>
+                      </Table.Row>
+                    );
+                  })
+                )}
+              </Table.Body>
+            </Table.Root>
+          </Box>
+        </Box>
       </Box>
 
       {/* Add Inventory Item Modal */}
       {showAddModal && (
-        <Flex
-          position="fixed"
-          inset="0"
-          bg="rgba(15, 30, 28, 0.55)"
-          backdropFilter="blur(3px)"
-          zIndex="100"
-          align="center"
-          justify="center"
-          p="4"
-        >
-          <Box
-            bg="white"
-            borderRadius="16px"
-            w="full"
-            maxW="620px"
-            boxShadow="0 20px 40px rgba(0,0,0,0.2)"
-            overflow="hidden"
-          >
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="620px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
             <Flex justify="space-between" align="center" px="28px" py="20px" bg="#123d3b" color="white">
               <HStack gap="3">
                 <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
@@ -331,48 +471,28 @@ export default function InventoryPage() {
                 </Flex>
                 <Box>
                   <Heading size="sm">Add New Inventory Item</Heading>
-                  <Text fontSize="xs" color="#a8c5bd">
-                    Medicine, surgical tool, or consumable.
-                  </Text>
+                  <Text fontSize="xs" color="#a8c5bd">A purchase: the cost is paid from the admin wallet.</Text>
                 </Box>
               </HStack>
-              <Button
-                variant="ghost"
-                color="white"
-                _hover={{ bg: "#255d58" }}
-                p="2"
-                minW="auto"
-                onClick={() => setShowAddModal(false)}
-              >
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setShowAddModal(false)}>
                 <FontAwesomeIcon icon={faXmark} size="lg" />
               </Button>
             </Flex>
 
             <form onSubmit={addItem}>
               <Box p="28px" maxH="75vh" overflowY="auto">
-
-
                 <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)" }} gap="5">
                   <Field.Root required gridColumn={{ md: "span 2" }}>
                     <Field.Label fontWeight="700">Item Name</Field.Label>
-                    <Input
-                      placeholder="e.g. Ceftriaxone 1g Injection"
-                      value={form.name}
-                      onChange={(event) => setForm({ ...form, name: event.target.value })}
-                    />
+                    <Input placeholder="e.g. Disposable syringe 5ml" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
                   </Field.Root>
 
                   <Field.Root required>
-                    <Field.Label fontWeight="700">Category</Field.Label>
+                    <Field.Label fontWeight="700">Type</Field.Label>
                     <NativeSelect.Root>
-                      <NativeSelect.Field
-                        value={form.category}
-                        onChange={(event) => setForm({ ...form, category: event.target.value })}
-                      >
-                        {categories.map((category) => (
-                          <option key={category} value={category}>
-                            {category}
-                          </option>
+                      <NativeSelect.Field value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+                        {INVENTORY_TYPES.map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
                         ))}
                       </NativeSelect.Field>
                     </NativeSelect.Root>
@@ -380,72 +500,35 @@ export default function InventoryPage() {
 
                   <Field.Root required>
                     <Field.Label fontWeight="700">Unit</Field.Label>
-                    <Input
-                      placeholder="e.g. vial, piece, box"
-                      value={form.unit}
-                      onChange={(event) => setForm({ ...form, unit: event.target.value })}
-                    />
+                    <Input placeholder="e.g. box, piece, pack" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} />
                   </Field.Root>
 
                   <Field.Root>
-                    <Field.Label fontWeight="700">Opening Quantity</Field.Label>
-                    <Input
-                      type="number"
-                      min="0"
-                      placeholder="100"
-                      value={form.quantity}
-                      onChange={(event) => setForm({ ...form, quantity: event.target.value })}
-                    />
-                  </Field.Root>
-
-                  <Field.Root>
-                    <Field.Label fontWeight="700">Low-Stock Alert Level</Field.Label>
-                    <Input
-                      type="number"
-                      min="0"
-                      placeholder="15"
-                      value={form.lowStockAt}
-                      onChange={(event) => setForm({ ...form, lowStockAt: event.target.value })}
-                    />
+                    <Field.Label fontWeight="700">Quantity Bought</Field.Label>
+                    <Input type="number" min="0" step="0.01" placeholder="100" value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} />
                   </Field.Root>
 
                   <Field.Root>
                     <Field.Label fontWeight="700">Unit Price (PKR)</Field.Label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="450"
-                      value={form.unitPrice}
-                      onChange={(event) => setForm({ ...form, unitPrice: event.target.value })}
-                    />
+                    <Input type="number" min="0" step="0.01" placeholder="450" value={form.unitPrice} onChange={(event) => setForm({ ...form, unitPrice: event.target.value })} />
                   </Field.Root>
 
                   <Field.Root>
-                    <Field.Label fontWeight="700">Payment Method</Field.Label>
-                    <NativeSelect.Root>
-                      <NativeSelect.Field value={form.method} onChange={(event) => setForm({ ...form, method: event.target.value })}>
-                        <option value="CASH">Cash</option>
-                        <option value="CARD">Card</option>
-                        <option value="BANK_TRANSFER">Bank transfer</option>
-                        <option value="ONLINE">Online</option>
-                      </NativeSelect.Field>
-                    </NativeSelect.Root>
+                    <Field.Label fontWeight="700">Low-Stock Alert Level</Field.Label>
+                    <Input type="number" min="0" step="0.01" placeholder="15" value={form.lowStockAt} onChange={(event) => setForm({ ...form, lowStockAt: event.target.value })} />
                   </Field.Root>
 
-                  {Number(form.quantity || 0) > 0 && Number(form.unitPrice || 0) > 0 && (
-                    <Text fontSize="xs" color="#77908b" gridColumn={{ md: "span 2" }}>
-                      This opening stock (PKR {(Number(form.quantity) * Number(form.unitPrice)).toLocaleString("en-PK")}) will be recorded as an Inventory expense.
+                  {addCost > 0 && (
+                    <Text fontSize="sm" fontWeight="700" gridColumn={{ md: "span 2" }} color={walletShort(addCost) ? "#c0392b" : "#4b6862"}>
+                      {money(addCost)} will be deducted from the admin wallet{wallet !== null ? ` (available: ${money(wallet)})` : ""}.{walletShort(addCost) ? " That is more than the wallet holds." : ""}
                     </Text>
                   )}
                 </Grid>
               </Box>
 
               <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
-                <Button variant="outline" borderColor="#c8dad5" onClick={() => setShowAddModal(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setShowAddModal(false)}>Cancel</Button>
+                <Button type="submit" loading={saving} disabled={walletShort(addCost)} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   Save Item
                 </Button>
               </Flex>
@@ -456,24 +539,8 @@ export default function InventoryPage() {
 
       {/* Restock Item Modal */}
       {restockItem && (
-        <Flex
-          position="fixed"
-          inset="0"
-          bg="rgba(15, 30, 28, 0.55)"
-          backdropFilter="blur(3px)"
-          zIndex="100"
-          align="center"
-          justify="center"
-          p="4"
-        >
-          <Box
-            bg="white"
-            borderRadius="16px"
-            w="full"
-            maxW="520px"
-            boxShadow="0 20px 40px rgba(0,0,0,0.2)"
-            overflow="hidden"
-          >
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="520px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
             <Flex justify="space-between" align="center" px="28px" py="20px" bg="#123d3b" color="white">
               <HStack gap="3">
                 <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
@@ -481,19 +548,10 @@ export default function InventoryPage() {
                 </Flex>
                 <Box>
                   <Heading size="sm">Restock {restockItem.name}</Heading>
-                  <Text fontSize="xs" color="#a8c5bd">
-                    Current stock: {restockItem.quantity} {restockItem.unit}
-                  </Text>
+                  <Text fontSize="xs" color="#a8c5bd">Current stock: {restockItem.quantity} {restockItem.unit}</Text>
                 </Box>
               </HStack>
-              <Button
-                variant="ghost"
-                color="white"
-                _hover={{ bg: "#255d58" }}
-                p="2"
-                minW="auto"
-                onClick={() => setRestockItem(null)}
-              >
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setRestockItem(null)}>
                 <FontAwesomeIcon icon={faXmark} size="lg" />
               </Button>
             </Flex>
@@ -503,14 +561,7 @@ export default function InventoryPage() {
                 <Grid templateColumns="1fr" gap="5">
                   <Field.Root required>
                     <Field.Label fontWeight="700">Quantity to Add ({restockItem.unit})</Field.Label>
-                    <Input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      placeholder="e.g. 50"
-                      value={restock}
-                      onChange={(event) => updateRestockQuantity(event.target.value)}
-                    />
+                    <Input type="number" min="0.01" step="0.01" placeholder="e.g. 50" value={restock} onChange={(event) => updateRestockQuantity(event.target.value)} />
                   </Field.Root>
 
                   <Field.Root>
@@ -526,39 +577,21 @@ export default function InventoryPage() {
                         setCostPaidTouched(true);
                       }}
                     />
-                    <Text fontSize="xs" color="#77908b" mt="1">
-                      Defaults to quantity × unit price (PKR {restockItem.unitPrice}); recorded as an Inventory expense.
+                    <Text fontSize="xs" color={walletShort(restockCost) ? "#c0392b" : "#77908b"} mt="1">
+                      Defaults to quantity × unit price (PKR {restockItem.unitPrice}); deducted from the admin wallet{wallet !== null ? ` (available: ${money(wallet)})` : ""}.{walletShort(restockCost) ? " That is more than the wallet holds." : ""}
                     </Text>
                   </Field.Root>
 
                   <Field.Root>
-                    <Field.Label fontWeight="700">Payment Method</Field.Label>
-                    <NativeSelect.Root>
-                      <NativeSelect.Field value={restockMethod} onChange={(event) => setRestockMethod(event.target.value)}>
-                        <option value="CASH">Cash</option>
-                        <option value="CARD">Card</option>
-                        <option value="BANK_TRANSFER">Bank transfer</option>
-                        <option value="ONLINE">Online</option>
-                      </NativeSelect.Field>
-                    </NativeSelect.Root>
-                  </Field.Root>
-
-                  <Field.Root>
                     <Field.Label fontWeight="700">Reason / Reference Note</Field.Label>
-                    <Input
-                      placeholder="e.g. Vendor delivery invoice #1042"
-                      value={reason}
-                      onChange={(event) => setReason(event.target.value)}
-                    />
+                    <Input placeholder="e.g. Vendor delivery invoice #1042" value={reason} onChange={(event) => setReason(event.target.value)} />
                   </Field.Root>
                 </Grid>
               </Box>
 
               <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
-                <Button variant="outline" borderColor="#c8dad5" onClick={() => setRestockItem(null)}>
-                  Cancel
-                </Button>
-                <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setRestockItem(null)}>Cancel</Button>
+                <Button type="submit" loading={saving} disabled={walletShort(restockCost)} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   Confirm Restock
                 </Button>
               </Flex>
@@ -566,6 +599,93 @@ export default function InventoryPage() {
           </Box>
         </Flex>
       )}
+
+      {/* Faulty / Sell / Dispose dialog */}
+      {action && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="520px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="28px" py="20px" bg="#123d3b" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={actionCopy[action.mode].icon} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">{actionCopy[action.mode].title}: {action.item.name}</Heading>
+                  <Text fontSize="xs" color="#a8c5bd">Usable: {action.item.quantity} {action.item.unit} · Faulty: {action.item.faultyQuantity} {action.item.unit}</Text>
+                </Box>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setAction(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+
+            <form onSubmit={submitAction}>
+              <Box p="28px">
+                <Text fontSize="sm" color="#4b6862" mb="4">{actionCopy[action.mode].subtitle}</Text>
+                <Grid templateColumns="1fr" gap="5">
+                  {action.mode !== "faulty" && (
+                    <Field.Root>
+                      <Field.Label fontWeight="700">From</Field.Label>
+                      <NativeSelect.Root>
+                        <NativeSelect.Field value={actionFrom} onChange={(event) => setActionFrom(event.target.value as "GOOD" | "FAULTY")}>
+                          <option value="GOOD" disabled={actionGood <= 0}>Usable stock ({actionGood} {action.item.unit})</option>
+                          <option value="FAULTY" disabled={actionFaulty <= 0}>Faulty stock ({actionFaulty} {action.item.unit})</option>
+                        </NativeSelect.Field>
+                      </NativeSelect.Root>
+                    </Field.Root>
+                  )}
+
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Quantity ({action.item.unit})</Field.Label>
+                    <Input type="number" min="0.01" step="0.01" max={actionAvailable} placeholder={`up to ${actionAvailable}`} value={actionQty} onChange={(event) => updateActionQuantity(event.target.value)} />
+                    {actionQty !== "" && qtyNumber > actionAvailable + 0.0001 && <Text fontSize="xs" color="#c0392b" mt="1">Only {actionAvailable} {action.item.unit} available.</Text>}
+                  </Field.Root>
+
+                  {action.mode === "sell" && (
+                    <>
+                      <Field.Root required>
+                        <Field.Label fontWeight="700">Amount received (PKR, total)</Field.Label>
+                        <Input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={saleAmount}
+                          onChange={(event) => {
+                            setSaleAmount(event.target.value);
+                            setSaleAmountTouched(true);
+                          }}
+                        />
+                        <Text fontSize="xs" color="#77908b" mt="1">Defaults to quantity × unit price (PKR {action.item.unitPrice}); change it to what the buyer really paid.</Text>
+                      </Field.Root>
+                      <Field.Root>
+                        <Field.Label fontWeight="700">Buyer (optional)</Field.Label>
+                        <Input maxLength={120} value={buyer} onChange={(event) => setBuyer(event.target.value)} placeholder="e.g. scrap dealer" />
+                      </Field.Root>
+                    </>
+                  )}
+
+                  <Field.Root required={action.mode === "dispose"}>
+                    <Field.Label fontWeight="700">{action.mode === "dispose" ? "Reason (required)" : "Note (optional)"}</Field.Label>
+                    <Input maxLength={300} value={actionReason} onChange={(event) => setActionReason(event.target.value)} placeholder={action.mode === "faulty" ? "e.g. cracked, not working" : action.mode === "dispose" ? "e.g. expired, beyond repair" : "e.g. sold as scrap"} />
+                  </Field.Root>
+
+                  {action.mode === "sell" && saleNumber > 0 && (
+                    <Text fontSize="sm" fontWeight="700" color="#1f6a3d">{money(saleNumber)} will be added to the admin wallet and deducted from the expenses.</Text>
+                  )}
+                </Grid>
+              </Box>
+
+              <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setAction(null)}>Cancel</Button>
+                <Button type="submit" loading={saving} disabled={actionInvalid} bg={action.mode === "dispose" ? "#a34258" : "#11695e"} color="white" _hover={{ bg: action.mode === "dispose" ? "#8a3447" : "#0d5850" }}>
+                  {actionCopy[action.mode].button}
+                </Button>
+              </Flex>
+            </form>
+          </Box>
+        </Flex>
+      )}
+      {confirmDialog}
     </Box>
   );
 }

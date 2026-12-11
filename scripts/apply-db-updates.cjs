@@ -457,6 +457,21 @@ const updates = [
       ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     },
   },
+  // Same statements as prisma/migrations/20261212200000_inventory_actions/migration.sql.
+  // Inventory: faulty stock, the money on each inventory movement, and expenses paid from the admin wallet.
+  // Columns only; every existing row gets 0 / false.
+  {
+    name: "inventory actions",
+    needed: async (conn) =>
+      !(await columnExists(conn, "inventory_items", "faulty_quantity")) ||
+      !(await columnExists(conn, "inventory_transactions", "amount")) ||
+      !(await columnExists(conn, "expenses", "from_admin_wallet")),
+    run: async (conn) => {
+      if (!(await columnExists(conn, "inventory_items", "faulty_quantity"))) await conn.query("ALTER TABLE `inventory_items` ADD COLUMN `faulty_quantity` DECIMAL(12, 2) NOT NULL DEFAULT 0");
+      if (!(await columnExists(conn, "inventory_transactions", "amount"))) await conn.query("ALTER TABLE `inventory_transactions` ADD COLUMN `amount` DECIMAL(12, 2) NOT NULL DEFAULT 0");
+      if (!(await columnExists(conn, "expenses", "from_admin_wallet"))) await conn.query("ALTER TABLE `expenses` ADD COLUMN `from_admin_wallet` BOOLEAN NOT NULL DEFAULT false");
+    },
+  },
 ];
 
 async function connect(ssl) {
