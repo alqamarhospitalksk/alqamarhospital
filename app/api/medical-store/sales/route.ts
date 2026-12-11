@@ -4,6 +4,7 @@ import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { MEDICINE_PURPOSES, OPEN_OT_STATUSES } from "../../../../lib/admission";
+import { batchSalePrice } from "../../../../lib/medicine-sale-price";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
@@ -139,7 +140,8 @@ export async function POST(request: Request) {
       for (const line of lines) {
         const batches = await transaction.medicineBatch.findMany({
           where: { medicineItemId: line.medicineItemId, quantityRemaining: { gt: 0 }, expiryDate: { gte: new Date() } },
-          orderBy: { expiryDate: "asc" },
+          // Same order as the Sell page's estimate (medicines API): earliest expiry, then oldest batch.
+          orderBy: [{ expiryDate: "asc" }, { id: "asc" }],
           include: { medicineItem: true },
         });
 
@@ -153,7 +155,11 @@ export async function POST(request: Request) {
         for (const batch of batches) {
           if (remaining <= 0) break;
           const takeFromBatch = Math.min(remaining, Number(batch.quantityRemaining));
-          const unitPrice = batch.salePriceOverride ? Number(batch.salePriceOverride) : Number(batch.medicineItem.salePrice);
+          // Each batch sells at the price it was bought in with (lib/medicine-sale-price.ts).
+          const unitPrice = batchSalePrice(batch.salePriceOverride, batch.medicineItem.salePrice);
+          if (!(unitPrice > 0)) {
+            throw new Error(`${batch.medicineItem.name} has no sale price. Set it under Medicine Catalog > Sale Prices first.`);
+          }
           const beforeQuantity = Number(batch.quantityRemaining);
           await transaction.medicineBatch.update({
             where: { id: batch.id },

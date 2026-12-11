@@ -23,7 +23,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const genericName = body?.genericName === undefined ? undefined : (text(body.genericName) || null);
   const category = body?.category === undefined ? undefined : text(body.category).toUpperCase();
   const unit = body?.unit === undefined ? undefined : text(body.unit).toUpperCase();
-  const salePrice = body?.salePrice === undefined ? undefined : Number(body.salePrice);
+  // The sale price is not edited here: it is set per batch at Purchase, or under Sale Prices (batches/[id]/price).
   const reorderLevel = body?.reorderLevel === undefined ? undefined : Number(body.reorderLevel);
   const active = typeof body?.active === "boolean" ? body.active : undefined;
   const packagingLevels = body?.packagingLevels === undefined ? undefined : parsePackagingLevels(body.packagingLevels);
@@ -36,7 +36,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     (name !== undefined && !name) ||
     (category !== undefined && !categories.includes(category)) ||
     (unit !== undefined && !units.includes(unit)) ||
-    [salePrice, reorderLevel].some((v) => v !== undefined && (!Number.isFinite(v) || v < 0)) ||
+    (reorderLevel !== undefined && (!Number.isFinite(reorderLevel) || reorderLevel < 0)) ||
     (packagingLevels !== undefined && packagingLevels === null)
   ) {
     return NextResponse.json({ error: "Enter valid medicine details." }, { status: 400 });
@@ -66,7 +66,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           ...(genericName === undefined ? {} : { genericName }),
           ...(category === undefined ? {} : { category }),
           ...(unit === undefined ? {} : { unit }),
-          ...(salePrice === undefined ? {} : { salePrice }),
           ...(reorderLevel === undefined ? {} : { reorderLevel }),
           ...(active === undefined ? {} : { active }),
         },

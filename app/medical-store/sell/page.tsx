@@ -15,9 +15,9 @@ type Medicine = {
   name: string;
   unit: string;
   packagingLevels: PackagingLevel[];
-  salePrice: string;
   totalQuantity: number;
-  sellableBatches: { quantity: number; unitCost: number }[];
+  // Each batch sells at its own price (set when it was bought in), earliest expiry first, like the sale itself.
+  sellableBatches: { id: number; quantity: number; unitCost: number; unitPrice: number }[];
 };
 
 // What `units` will cost, drawing from batches the same way the sale does (earliest expiry
@@ -33,6 +33,26 @@ function fefoCost(med: Medicine, units: number) {
   }
   return cost;
 }
+
+// What `units` will be charged, batch by batch, exactly as the sale will charge them (same order, same rounding).
+function fefoPrice(med: Medicine, units: number) {
+  let remaining = units;
+  let total = 0;
+  const parts: { quantity: number; unitPrice: number }[] = [];
+  for (const batch of med.sellableBatches) {
+    if (remaining <= 0) break;
+    const take = Math.min(remaining, batch.quantity);
+    total += Math.round(take * batch.unitPrice * 100) / 100;
+    const last = parts[parts.length - 1];
+    if (last && last.unitPrice === batch.unitPrice) last.quantity += take;
+    else parts.push({ quantity: take, unitPrice: batch.unitPrice });
+    remaining -= take;
+  }
+  return { total: Math.round(total * 100) / 100, parts };
+}
+
+// The price the next unit sells at (the first batch a sale draws from).
+const nextPrice = (med: Medicine) => med.sellableBatches[0]?.unitPrice ?? null;
 const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 type SaleLine = { medicineItemId: string; quantities: Record<string, string>; search: string };
 type HospitalSettings = { name: string; logoDataUrl?: string | null };
@@ -273,7 +293,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
 
   const subtotal = lines.reduce((sum, l) => {
     const med = medicines.find((m) => String(m.id) === l.medicineItemId);
-    return sum + (med ? Number(med.salePrice) * lineUnits(l, med) : 0);
+    return sum + (med ? fefoPrice(med, lineUnits(l, med)).total : 0);
   }, 0);
   const total = Math.max(0, subtotal - Number(discount || 0));
 
@@ -671,7 +691,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                                     onClick={() => selectMedicine(index, String(m.id))}
                                   >
                                     <Text fontSize="sm" fontWeight="700" color="#123d3b">{m.name}</Text>
-                                    <Text fontSize="xs" color="#77908b">{m.totalQuantity} {m.unit.toLowerCase()} available · PKR {m.salePrice}</Text>
+                                    <Text fontSize="xs" color="#77908b">{m.totalQuantity} {m.unit.toLowerCase()} available{nextPrice(m) != null ? ` · PKR ${nextPrice(m)} per ${m.unit.toLowerCase()}` : ""}</Text>
                                   </Box>
                                 ))
                               )}
@@ -681,7 +701,20 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                         </Box>
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{med ? `${med.totalQuantity} ${med.unit.toLowerCase()}` : "—"}</Table.Cell>
-                      <Table.Cell fontSize="sm">{med ? `PKR ${med.salePrice}` : "—"}</Table.Cell>
+                      <Table.Cell fontSize="sm">
+                        {(() => {
+                          if (!med) return "—";
+                          const priced = fefoPrice(med, units);
+                          // Older stock keeps its old price, so a line can draw from two prices: show how it splits.
+                          if (priced.parts.length > 1) {
+                            return priced.parts.map((part) => (
+                              <Text key={`${part.unitPrice}-${part.quantity}`} fontSize="xs" whiteSpace="nowrap">{part.quantity} × PKR {part.unitPrice}</Text>
+                            ));
+                          }
+                          const price = nextPrice(med);
+                          return price != null ? `PKR ${price}` : "—";
+                        })()}
+                      </Table.Cell>
                       <Table.Cell minW="220px">
                         <HStack gap="2" flexWrap="wrap">
                           {options.map((opt) => (
@@ -703,7 +736,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                       <Table.Cell fontSize="sm" fontWeight="700" color="#126b68">
                         {units > 0 ? `${units} ${med?.unit.toLowerCase() ?? "units"}` : "—"}
                       </Table.Cell>
-                      <Table.Cell fontWeight="700">{med ? `PKR ${(Number(med.salePrice) * units).toFixed(2)}` : "—"}</Table.Cell>
+                      <Table.Cell fontWeight="700">{med ? `PKR ${fefoPrice(med, units).total.toFixed(2)}` : "—"}</Table.Cell>
                       <Table.Cell>
                         <Button size="xs" variant="ghost" color="#a34258" onClick={() => removeLine(index)} disabled={lines.length === 1}>
                           <FontAwesomeIcon icon={faTrash} />

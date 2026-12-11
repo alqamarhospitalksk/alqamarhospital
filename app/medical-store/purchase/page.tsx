@@ -19,7 +19,9 @@ type PurchaseLine = {
   levelName: string;
   quantityAtLevel: string;
   totalCost: string;
-  salePriceOverride: string;
+  // Selling price of one salePriceLevel pack (carton, box, strip, tablet...). The server turns it into a price per base unit.
+  salePrice: string;
+  salePriceLevel: string;
   expiryDate: string;
 };
 type PurchaseHistoryItem = {
@@ -29,10 +31,10 @@ type PurchaseHistoryItem = {
   totalCost: string;
   createdAt: string;
   createdBy: string;
-  batches: { medicineName: string; batchNumber: string | null; packsReceived: string | null; receivedLevelName: string | null; quantityReceived: string; expiryDate: string }[];
+  batches: { medicineName: string; batchNumber: string | null; packsReceived: string | null; receivedLevelName: string | null; quantityReceived: string; salePrice: number; unit: string; expiryDate: string }[];
 };
 
-const emptyLine: PurchaseLine = { medicineItemId: "", search: "", batchNumber: "", levelName: "", quantityAtLevel: "", totalCost: "", salePriceOverride: "", expiryDate: "" };
+const emptyLine: PurchaseLine = { medicineItemId: "", search: "", batchNumber: "", levelName: "", quantityAtLevel: "", totalCost: "", salePrice: "", salePriceLevel: "", expiryDate: "" };
 
 function levelOptions(medicine: Medicine | undefined) {
   if (!medicine) return [];
@@ -41,6 +43,28 @@ function levelOptions(medicine: Medicine | undefined) {
   // regardless of what order the levels happened to be entered in on the Catalog page.
   const packLevels = medicine.packagingLevels.slice().sort((a, b) => b.cumulativeUnits - a.cumulativeUnits).map((l) => ({ name: l.name, cumulativeUnits: l.cumulativeUnits }));
   return [...packLevels, { name: medicine.unit, cumulativeUnits: 1 }];
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const lower = (name: string) => name.toLowerCase();
+
+// How many base units one pack of `levelName` holds (1 for the base unit).
+function unitsOf(medicine: Medicine | undefined, levelName: string) {
+  return levelOptions(medicine).find((o) => o.name === levelName)?.cumulativeUnits ?? 0;
+}
+
+// The typed sale price as a price per base unit, the way the server stores it.
+function salePricePerUnit(line: PurchaseLine, medicine: Medicine | undefined) {
+  const units = unitsOf(medicine, line.salePriceLevel);
+  const price = Number(line.salePrice);
+  return units > 0 && line.salePrice !== "" && Number.isFinite(price) && price > 0 ? round2(price / units) : null;
+}
+
+// The same price for a different pack size, so switching "per Box" to "per Strip" keeps the price, not the number.
+function convertPrice(value: string, fromUnits: number, toUnits: number) {
+  const price = Number(value);
+  if (value === "" || !Number.isFinite(price) || fromUnits <= 0 || toUnits <= 0) return value;
+  return String(round2((price / fromUnits) * toUnits));
 }
 
 const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
@@ -123,12 +147,17 @@ export default function PurchasePage() {
   function selectMedicine(index: number, medicineItemId: string) {
     const medicine = medicines.find((m) => String(m.id) === medicineItemId);
     const options = levelOptions(medicine);
+    const level = options[0]?.name ?? "";
+    // The sale price starts as the last purchase's, for the same pack; staff only change it when the price changed.
+    const latest = Number(medicine?.salePrice ?? 0);
     updateLine(index, {
       medicineItemId,
       search: medicine?.name ?? "",
-      levelName: options[0]?.name ?? "",
+      levelName: level,
       quantityAtLevel: "",
       totalCost: "",
+      salePriceLevel: level,
+      salePrice: latest > 0 ? String(round2(latest * (options[0]?.cumulativeUnits ?? 1))) : "",
     });
     setOpenMedicineDropdown(null);
   }
@@ -149,7 +178,12 @@ export default function PurchasePage() {
     }
     const validLines = lines.filter((l) => l.medicineItemId && l.levelName && l.quantityAtLevel && l.totalCost && l.expiryDate);
     if (validLines.length === 0) {
-      toast.error("Add at least one complete purchase line (medicine, packaging level, quantity, total cost, expiry).");
+      toast.error("Add at least one complete purchase line (medicine, packaging level, quantity, total cost, sale price, expiry).");
+      return;
+    }
+    const unpriced = validLines.find((l) => salePricePerUnit(l, medicines.find((m) => String(m.id) === l.medicineItemId)) == null);
+    if (unpriced) {
+      toast.error(`Enter the sale price for ${unpriced.search || "every line"}.`);
       return;
     }
     // The Total Cost drives every profit figure, so ask before saving a cost that looks wrong.
@@ -158,24 +192,24 @@ export default function PurchasePage() {
       const medicine = medicines.find((m) => String(m.id) === l.medicineItemId);
       const unitCost = unitCostOf(l, medicine);
       if (!medicine || unitCost == null) continue;
-      const salePrice = Number(medicine.salePrice);
+      const salePrice = salePricePerUnit(l, medicine) ?? 0;
       const lastUnitCost = medicine.lastPurchaseCostPerPack != null && medicine.lastPurchaseUnitsPerPack ? medicine.lastPurchaseCostPerPack / medicine.lastPurchaseUnitsPerPack : null;
       if (salePrice > 0 && unitCost >= salePrice) {
-        doubts.push(`${medicine.name}: costs ${pkr(unitCost)} per ${medicine.unit.toLowerCase()}, which is not below its selling price of ${pkr(salePrice)}.`);
+        doubts.push(`${medicine.name}: costs ${pkr(unitCost)} per ${medicine.unit.toLowerCase()}, but it would sell for only ${pkr(salePrice)}. Check the Total Cost and the Sale Price (and its "per box / strip / tablet").`);
       } else if (lastUnitCost && lastUnitCost > 0 && (unitCost > lastUnitCost * COST_JUMP_FACTOR || unitCost < lastUnitCost / COST_JUMP_FACTOR)) {
         doubts.push(`${medicine.name}: costs ${pkr(unitCost)} per ${medicine.unit.toLowerCase()}, but the last purchase was ${pkr(lastUnitCost)}.`);
       }
     }
     if (doubts.length > 0) {
       const proceed = await confirm({
-        title: "Please check the Total Cost",
+        title: "Please check the cost and sale price",
         message: (
           <Box>
-            <Text fontSize="sm" color="#3e5e58" lineHeight="1.6" mb="2">Total Cost is the full amount paid for the whole quantity, not the price of one unit. These lines look unusual:</Text>
+            <Text fontSize="sm" color="#3e5e58" lineHeight="1.6" mb="2">Total Cost is the full amount paid for the whole quantity, not the price of one unit, and the Sale Price is for the pack chosen next to it. These lines look unusual:</Text>
             <Box as="ul" pl="5" mb="2" fontSize="sm" color="#a34258" fontWeight="600">
               {doubts.map((d) => <li key={d}>{d}</li>)}
             </Box>
-            <Text fontSize="sm" color="#3e5e58">Is the Total Cost correct?</Text>
+            <Text fontSize="sm" color="#3e5e58">Are these figures correct?</Text>
           </Box>
         ),
         confirmLabel: "Yes, record purchase",
@@ -197,7 +231,8 @@ export default function PurchasePage() {
             levelName: l.levelName,
             quantityAtLevel: Number(l.quantityAtLevel),
             totalCost: Number(l.totalCost),
-            salePriceOverride: l.salePriceOverride || undefined,
+            salePrice: Number(l.salePrice),
+            salePriceLevel: l.salePriceLevel,
             expiryDate: l.expiryDate,
           })),
         }),
@@ -261,7 +296,7 @@ export default function PurchasePage() {
                   <Table.ColumnHeader>Quantity</Table.ColumnHeader>
                   <Table.ColumnHeader whiteSpace="nowrap">Total Units</Table.ColumnHeader>
                   <Table.ColumnHeader whiteSpace="nowrap">Total Cost (PKR)</Table.ColumnHeader>
-                  <Table.ColumnHeader whiteSpace="nowrap">Sale Price Override</Table.ColumnHeader>
+                  <Table.ColumnHeader whiteSpace="nowrap">Sale Price (PKR)</Table.ColumnHeader>
                   <Table.ColumnHeader>Expiry Date</Table.ColumnHeader>
                   <Table.ColumnHeader></Table.ColumnHeader>
                 </Table.Row>
@@ -333,7 +368,18 @@ export default function PurchasePage() {
                       <Table.Cell><Input size="sm" value={line.batchNumber} onChange={(e) => updateLine(index, { batchNumber: e.target.value })} /></Table.Cell>
                       <Table.Cell w="130px">
                         <NativeSelect.Root size="sm">
-                          <NativeSelect.Field value={line.levelName} onChange={(e) => updateLine(index, { levelName: e.target.value })}>
+                          <NativeSelect.Field
+                            value={line.levelName}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              // A sale price that was for the received pack follows it to the new pack size.
+                              if (line.salePriceLevel === line.levelName) {
+                                updateLine(index, { levelName: next, salePriceLevel: next, salePrice: convertPrice(line.salePrice, unitsOf(medicine, line.levelName), unitsOf(medicine, next)) });
+                              } else {
+                                updateLine(index, { levelName: next });
+                              }
+                            }}
+                          >
                             {options.length === 0 && <option value="">Select medicine first</option>}
                             {options.map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}
                           </NativeSelect.Field>
@@ -356,7 +402,35 @@ export default function PurchasePage() {
                           <Text fontSize="10px" color="#77908b" mt="1">Last paid: PKR {medicine.lastPurchaseCostPerPack} for {medicine.lastPurchaseUnitsPerPack} {medicine.unit.toLowerCase()}</Text>
                         )}
                       </Table.Cell>
-                      <Table.Cell w="140px"><Input size="sm" type="number" min="0" step="0.01" placeholder="optional" value={line.salePriceOverride} onChange={(e) => updateLine(index, { salePriceOverride: e.target.value })} /></Table.Cell>
+                      <Table.Cell minW="190px">
+                        <HStack gap="1">
+                          <Input size="sm" w="90px" type="number" min="0" step="0.01" placeholder="required" value={line.salePrice} onChange={(e) => updateLine(index, { salePrice: e.target.value })} />
+                          <NativeSelect.Root size="sm" w="100px">
+                            <NativeSelect.Field
+                              value={line.salePriceLevel}
+                              onChange={(e) => updateLine(index, { salePriceLevel: e.target.value, salePrice: convertPrice(line.salePrice, unitsOf(medicine, line.salePriceLevel), unitsOf(medicine, e.target.value)) })}
+                            >
+                              {options.length === 0 && <option value="">—</option>}
+                              {options.map((o) => <option key={o.name} value={o.name}>per {lower(o.name)}</option>)}
+                            </NativeSelect.Field>
+                          </NativeSelect.Root>
+                        </HStack>
+                        {(() => {
+                          // Spells out what one base unit will sell for, so a box price typed "per strip" is spotted.
+                          const perUnit = salePricePerUnit(line, medicine);
+                          if (!medicine) return null;
+                          return (
+                            <>
+                              {perUnit != null && line.salePriceLevel !== medicine.unit && (
+                                <Text fontSize="10px" fontWeight="700" color="#126b68" mt="1">= {pkr(perUnit)} per {lower(medicine.unit)}</Text>
+                              )}
+                              {Number(medicine.salePrice) > 0 && (
+                                <Text fontSize="10px" color="#77908b" mt="1">Last price: {pkr(Number(medicine.salePrice))} per {lower(medicine.unit)}</Text>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </Table.Cell>
                       <Table.Cell w="160px"><DateInput size="sm" value={line.expiryDate} onChange={(e) => updateLine(index, { expiryDate: e.target.value })} /></Table.Cell>
                       <Table.Cell>
                         <Button size="xs" variant="ghost" color="#a34258" onClick={() => removeLine(index)} disabled={lines.length === 1}>
@@ -407,7 +481,7 @@ export default function PurchasePage() {
                       <Table.Cell fontSize="sm">{p.supplier}</Table.Cell>
                       <Table.Cell fontSize="xs" color="#556e68">
                         {p.batches
-                          .map((b) => (b.packsReceived ? `${b.medicineName} (${b.packsReceived} ${b.receivedLevelName ?? "unit"} = ${b.quantityReceived})` : `${b.medicineName} (${b.quantityReceived})`))
+                          .map((b) => `${b.packsReceived ? `${b.medicineName} (${b.packsReceived} ${b.receivedLevelName ?? "unit"} = ${b.quantityReceived})` : `${b.medicineName} (${b.quantityReceived})`} @ PKR ${b.salePrice}/${lower(b.unit)}`)
                           .join(", ")}
                       </Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">PKR {p.totalCost}</Table.Cell>

@@ -19,12 +19,14 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - Low Stock, Expiring Soon, and Expired bar-chart panels.
 
 ### Medicine Catalog — `/medical-store/catalog`
-- Add/edit medicines: Name, Generic Name, Category (Tablet/Syrup/Injection/Capsule/Ointment/Other), Base Unit (Strip/Bottle/Box/Piece/Vial), Sale Price (per base unit), Low-Stock reorder threshold.
+- Add/edit medicines: Name, Generic Name, Category (Tablet/Syrup/Injection/Capsule/Ointment/Other), Base Unit (Strip/Bottle/Box/Piece/Vial), Low-Stock reorder threshold. There is no price field: prices are set per batch at Purchase. The list shows what the stock on the shelf sells at (older stock first).
+- **Sale Prices** (per medicine): every batch on the shelf with its price per base unit, and a way to correct one (typed per carton/box/strip/tablet, converted to the base unit). Sales already made keep their price.
 - **Dynamic packaging levels** — configure however a medicine is actually packed, e.g. "1 Strip = 10 Tablets", "1 Box = 10 Strips", with a live "1 X = N units" preview. Levels are unlimited and medicine-specific.
 
 ### Purchase / Stock In — `/medical-store/purchase`
 - Pick a supplier, then add one line per medicine received.
-- Per line: batch number, which packaging level it was received as (e.g. "Box"), quantity at that level, total cost paid, optional sale-price override for this batch, expiry date.
+- Per line: batch number, which packaging level it was received as (e.g. "Box"), quantity at that level, total cost paid, **sale price** (required, typed for a chosen pack: "per carton / box / strip / tablet", filled in with the last price), expiry date.
+- The sale price is converted to a price per base unit and stored on the batch. **Each batch keeps its own price until it runs out**: after a new consignment at a higher price, older stock still sells at its old price. The latest purchase's price is kept on the medicine to fill in the next purchase.
 - The system converts the entered level + quantity into base units automatically and back-calculates the cost per base unit.
 - Every purchase creates a new, separately tracked **batch** — nothing merges into existing stock.
 - Recent Purchases history table below the form.
@@ -82,7 +84,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 ```
 1. Catalog setup
    Add the medicine → define its packaging levels (e.g. Strip → Box → Carton)
-   → set its default sale price and low-stock threshold.
+   → set its low-stock threshold. (The sale price is entered at Purchase.)
 
 2. Supplier setup
    Add the supplier you buy this medicine from.
@@ -122,7 +124,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - **"Expiring soon" means one real calendar month out**, not a fixed 30 days, so the count doesn't drift across shorter/longer months.
 - **Packaging levels are cumulative** — each level is defined relative to the level below it (e.g. "1 Box = 10 Strips", "1 Strip = 10 Tablets" → 1 Box = 100 Tablets), computed automatically wherever quantities are shown.
 - **Purchase cost is derived, not typed in per unit** — staff enter the total cost paid for the received quantity, and the system works out the cost per base unit for that batch.
-- **A batch can override the catalog sale price** — useful when a specific batch needs to sell at a different price than the item's default.
+- **Each batch has its own sale price** — set at Purchase (lib/medicine-sale-price.ts). A sale that spans two batches charges each part at its own batch's price, and the Sell page shows that split before saving. Stock bought in before prices were set per purchase follows the medicine's price until the next purchase or price change fixes it at that price. A batch with no price cannot be sold.
 - **Medicine sales feed the hospital's shared revenue system** — a medicine sale posts into the same central Payment records used by OPD/Lab/OT/Emergency, so it counts toward hospital-wide revenue reporting, not just the Medical Store's own numbers.
 - **Every stock movement is logged** — purchases, sales, adjustments, and both return types all write to an internal stock ledger with before/after quantities, for a full audit trail per medicine and per batch.
 

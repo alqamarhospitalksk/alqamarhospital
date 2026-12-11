@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { MEDICINE_BASE_UNITS, MEDICINE_CATEGORIES, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
 import { customMedicineOptions } from "../../../../lib/medicine-options";
+import { batchSalePrice } from "../../../../lib/medicine-sale-price";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
@@ -46,6 +47,7 @@ export async function GET() {
         category: item.category,
         unit: item.unit,
         packagingLevels,
+        // The latest purchase's price per base unit (fills in the next purchase). What stock actually sells at is per batch, below.
         salePrice: item.salePrice.toString(),
         reorderLevel: item.reorderLevel.toString(),
         active: item.active,
@@ -58,12 +60,17 @@ export async function GET() {
         expiringSoon: nearestExpiry != null && nearestExpiry >= now && nearestExpiry <= soon,
         lastPurchaseCostPerPack: lastPurchaseCostPerPack != null ? Number(lastPurchaseCostPerPack.toFixed(2)) : null,
         lastPurchaseUnitsPerPack: lastPurchaseUnitsPerPack,
-        // Sellable stock in the order a sale draws it (earliest expiry first, expired skipped) —
-        // lets the Sell page show the real cost of a line before it's recorded.
+        // Sellable stock in the order a sale draws it (earliest expiry first, then oldest batch, expired skipped),
+        // with each batch's own price — lets the Sell page show the exact price and cost of a line before it's recorded.
         sellableBatches: activeBatches
           .filter((b) => b.expiryDate >= now)
-          .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime())
-          .map((b) => ({ quantity: Number(b.quantityRemaining), unitCost: Number(b.purchasePrice) })),
+          .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime() || a.id - b.id)
+          .map((b) => ({ id: b.id, quantity: Number(b.quantityRemaining), unitCost: Number(b.purchasePrice), unitPrice: batchSalePrice(b.salePriceOverride, item.salePrice) })),
+        // All stock on the shelf (expired too), for the catalog's Sale Prices window.
+        stockBatches: activeBatches
+          .slice()
+          .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime() || a.id - b.id)
+          .map((b) => ({ id: b.id, batchNumber: b.batchNumber, expiryDate: b.expiryDate, receivedAt: b.receivedAt, quantity: Number(b.quantityRemaining), unitPrice: batchSalePrice(b.salePriceOverride, item.salePrice) })),
       };
     }),
   });
@@ -79,7 +86,6 @@ export async function POST(request: Request) {
   const genericName = text(body?.genericName) || null;
   const category = text(body?.category).toUpperCase();
   const unit = text(body?.unit).toUpperCase();
-  const salePrice = Number(body?.salePrice ?? 0);
   const reorderLevel = Number(body?.reorderLevel ?? 0);
   const packagingLevels = parsePackagingLevels(body?.packagingLevels ?? []);
   // Built-in names plus the ones added from the catalog ("Add new category / unit").
@@ -91,11 +97,10 @@ export async function POST(request: Request) {
     !name ||
     !categories.includes(category) ||
     !units.includes(unit) ||
-    !Number.isFinite(salePrice) || salePrice < 0 ||
     !Number.isFinite(reorderLevel) || reorderLevel < 0 ||
     packagingLevels === null
   ) {
-    return NextResponse.json({ error: "Enter a valid medicine name, category, unit, price, reorder level, and packaging levels." }, { status: 400 });
+    return NextResponse.json({ error: "Enter a valid medicine name, category, unit, reorder level, and packaging levels." }, { status: 400 });
   }
   if (!baseUnitAllowed(category, unit, custom.units)) {
     return NextResponse.json({ error: `${unit} is not a base unit for ${category}. Choose one of the units offered for this category.` }, { status: 400 });
@@ -105,7 +110,8 @@ export async function POST(request: Request) {
 
   try {
     const item = await db.$transaction(async (transaction) => {
-      const created = await transaction.medicineItem.create({ data: { name, genericName, category, unit, salePrice, reorderLevel } });
+      // No price yet: it is set when the medicine is first bought in (Purchase).
+      const created = await transaction.medicineItem.create({ data: { name, genericName, category, unit, reorderLevel } });
       if (packagingLevels.length > 0) {
         await transaction.medicinePackagingLevel.createMany({
           data: packagingLevels.map((l, index) => ({ medicineItemId: created.id, level: index + 1, name: l.name, unitsInLevel: l.unitsInLevel })),
@@ -113,7 +119,7 @@ export async function POST(request: Request) {
       }
       return created;
     });
-    await db.auditLog.create({ data: { action: "CREATE", entity: "MedicineItem", entityId: String(item.id), userId: user.id, afterJson: JSON.stringify({ name, category, salePrice }) } });
+    await db.auditLog.create({ data: { action: "CREATE", entity: "MedicineItem", entityId: String(item.id), userId: user.id, afterJson: JSON.stringify({ name, category }) } });
     return NextResponse.json({
       item: {
         ...item,

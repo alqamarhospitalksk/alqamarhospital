@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
 import { withCumulativeFactors } from "../../../../lib/medical-store-packaging";
+import { batchSalePrice, perBaseUnit, setLatestSalePrice, unitsInLevel } from "../../../../lib/medicine-sale-price";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
@@ -19,7 +20,8 @@ type PurchaseLine = {
   cumulativeFactor: number;
   quantityReceived: number;
   purchasePrice: number;
-  salePriceOverride: number | null;
+  // Selling price of one base unit of this batch (typed in for salePriceLevel, converted here).
+  salePrice: number;
   expiryDate: string;
 };
 
@@ -53,6 +55,8 @@ export async function GET() {
         quantityReceived: b.quantityReceived.toString(),
         quantityRemaining: b.quantityRemaining.toString(),
         purchasePrice: b.purchasePrice.toString(),
+        salePrice: batchSalePrice(b.salePriceOverride, b.medicineItem.salePrice),
+        unit: b.medicineItem.unit,
         expiryDate: b.expiryDate,
       })),
     })),
@@ -92,8 +96,9 @@ export async function POST(request: Request) {
     const medicineItemId = Number(record?.medicineItemId);
     const expiryDate = text(record?.expiryDate);
     const batchNumber = text(record?.batchNumber) || null;
-    const salePriceOverrideRaw = record?.salePriceOverride;
-    const salePriceOverride = salePriceOverrideRaw !== undefined && salePriceOverrideRaw !== "" ? Number(salePriceOverrideRaw) : null;
+    // The sale price is typed for one pack of salePriceLevel (carton, box, strip, tablet...).
+    const salePriceTyped = Number(record?.salePrice);
+    const salePriceLevel = text(record?.salePriceLevel).toUpperCase();
 
     const levelName = text(record?.levelName).toUpperCase();
     const quantityAtLevel = Number(record?.quantityAtLevel);
@@ -112,17 +117,26 @@ export async function POST(request: Request) {
     const medicine = await resolveMedicine(medicineItemId);
     if (!medicine) return NextResponse.json({ error: "One of the selected medicines was not found." }, { status: 400 });
 
-    const cumulativeFactor = levelName === medicine.unit
-      ? 1
-      : medicine.levels.find((l) => l.name === levelName)?.cumulativeUnits;
+    const cumulativeFactor = unitsInLevel(levelName, medicine.unit, medicine.levels);
     if (!cumulativeFactor) {
       return NextResponse.json({ error: `"${levelName}" is not a configured packaging level for this medicine.` }, { status: 400 });
+    }
+    if (!Number.isFinite(salePriceTyped) || salePriceTyped <= 0) {
+      return NextResponse.json({ error: "Enter the sale price for each purchase line." }, { status: 400 });
+    }
+    const salePriceUnits = unitsInLevel(salePriceLevel || levelName, medicine.unit, medicine.levels);
+    if (!salePriceUnits) {
+      return NextResponse.json({ error: `"${salePriceLevel}" is not a configured packaging level for this medicine.` }, { status: 400 });
+    }
+    const salePrice = perBaseUnit(salePriceTyped, salePriceUnits);
+    if (salePrice <= 0) {
+      return NextResponse.json({ error: "The sale price is too small: one unit would sell for less than 1 paisa." }, { status: 400 });
     }
 
     const quantityReceived = quantityAtLevel * cumulativeFactor;
     const purchasePrice = totalCost / quantityReceived;
 
-    lines.push({ medicineItemId, batchNumber, levelName, quantityAtLevel, cumulativeFactor, quantityReceived, purchasePrice, lineTotalCost: totalCost, salePriceOverride, expiryDate });
+    lines.push({ medicineItemId, batchNumber, levelName, quantityAtLevel, cumulativeFactor, quantityReceived, purchasePrice, lineTotalCost: totalCost, salePrice, expiryDate });
   }
 
   if (!Number.isInteger(supplierId) || lines.length === 0) {
@@ -146,6 +160,11 @@ export async function POST(request: Request) {
         data: { purchaseNumber, supplierId, totalCost, createdById: user.id },
       });
 
+      // Each batch keeps its own price; the medicine's latest price (which fills in the next purchase) becomes
+      // this purchase's. Done before the batches are created, so only older stock is fixed at its current price.
+      const latestPrice = new Map(lines.map((line) => [line.medicineItemId, line.salePrice]));
+      for (const [medicineItemId, price] of latestPrice) await setLatestSalePrice(transaction, medicineItemId, price);
+
       for (const line of lines) {
         const batch = await transaction.medicineBatch.create({
           data: {
@@ -158,7 +177,7 @@ export async function POST(request: Request) {
             quantityReceived: line.quantityReceived,
             quantityRemaining: line.quantityReceived,
             purchasePrice: line.purchasePrice,
-            salePriceOverride: line.salePriceOverride,
+            salePriceOverride: line.salePrice,
             expiryDate: new Date(line.expiryDate),
           },
         });

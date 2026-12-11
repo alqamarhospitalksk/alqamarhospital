@@ -94,6 +94,7 @@ Domain notes:
   - Status ADMITTED → INVOICED (charges stop at `invoicedAt`; REOPEN is allowed) → DISCHARGED, or CANCELLED.
   - Discharge needs the hospital balance at exactly 0 (an excess advance is handed back as a negative Payment) and no unsettled store credit.
 - **Medical store**: medicines have packaging levels (`lib/medical-store-packaging.ts`). Stock lives in expiry-dated batches and sales draw first-expiry-first-out. Every movement is a `MedicineStockTransaction`. Details in `MEDICAL-STORE.md`.
+  - Sale prices are per batch (`MedicineBatch.salePriceOverride`, per base unit), set at Purchase; each batch keeps its price until it runs out. `MedicineItem.salePrice` is only the latest purchase's price (and the price of old batches without one). Use `lib/medicine-sale-price.ts`; the catalog no longer edits the price.
   - In-patient medicine is a `MedicineSale` with `admissionId` or `otCaseId` (an OT case outside any admission), `purpose` (WARD/OT/HOME) and `creditStatus` UNSETTLED. It has no Payment until the store's "Mark paid" (`app/api/medical-store/inpatients`) creates it. `creditOwed`/`creditNet` in `lib/admission.ts` compute what is owed.
   - A return on an unsettled credit sale has `refundMode` CREDIT. It is excluded from cash refunds (`lib/store-refunds.ts`, day closing).
   - Store revenue (store dashboard, `lib/medical-store-report.ts`): counter sales count when sold. Credit sales count only once SETTLED, dated `settledAt`, and their CREDIT returns come off on that date.

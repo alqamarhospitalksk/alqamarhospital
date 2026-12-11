@@ -3,15 +3,19 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faPen, faPlus, faPrescriptionBottleMedical, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faPen, faPlus, faPrescriptionBottleMedical, faTag, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { MEDICINE_CATEGORIES, baseUnitsFor } from "../../../lib/medical-store-packaging";
+import { formatDate } from "../../../lib/format-date";
 
 const categories = MEDICINE_CATEGORIES;
 // Value of the last entry in the Category and Base Unit lists: it opens the "Add new" window instead of choosing a value.
 const ADD_NEW = "__add_new__";
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
+
+// Stock on the shelf with what each batch sells for (per base unit), earliest expiry first.
+type StockBatch = { id: number; batchNumber: string | null; expiryDate: string; receivedAt: string; quantity: number; unitPrice: number };
 
 type MedicineItem = {
   id: number;
@@ -20,7 +24,9 @@ type MedicineItem = {
   category: string;
   unit: string;
   packagingLevels: PackagingLevel[];
+  // The latest purchase's price per base unit. Prices are set at Purchase, per batch.
   salePrice: string;
+  stockBatches: StockBatch[];
   reorderLevel: string;
   active: boolean;
   totalQuantity: number;
@@ -33,7 +39,13 @@ type MedicineItem = {
 
 type LevelRow = { name: string; unitsInLevel: string };
 
-const emptyForm = { name: "", genericName: "", category: "TABLET", unit: "TABLET", salePrice: "", reorderLevel: "" };
+const emptyForm = { name: "", genericName: "", category: "TABLET", unit: "TABLET", reorderLevel: "" };
+
+// Pack sizes a price can be typed for, biggest first, ending with the base unit.
+function priceLevels(item: MedicineItem) {
+  const packs = item.packagingLevels.slice().sort((a, b) => b.cumulativeUnits - a.cumulativeUnits).map((l) => ({ name: l.name, units: l.cumulativeUnits }));
+  return [...packs, { name: item.unit, units: 1 }];
+}
 
 function daysUntil(dateStr: string) {
   // Compare pure calendar dates in UTC on both sides — the expiry date is stored as
@@ -93,6 +105,10 @@ export default function MedicineCatalogPage() {
   const [addingOption, setAddingOption] = useState<"CATEGORY" | "UNIT" | null>(null);
   const [optionName, setOptionName] = useState("");
   const [optionSaving, setOptionSaving] = useState(false);
+  // "Sale Prices" window: what each batch on the shelf sells for, with a way to correct it.
+  const [priceItemId, setPriceItemId] = useState<number | null>(null);
+  const [priceEdits, setPriceEdits] = useState<Record<number, { price: string; level: string }>>({});
+  const [savingBatchId, setSavingBatchId] = useState<number | null>(null);
 
   async function loadOptions() {
     const res = await fetch("/api/medical-store/medicine-options").catch(() => null);
@@ -170,7 +186,6 @@ export default function MedicineCatalogPage() {
       genericName: item.genericName ?? "",
       category: item.category,
       unit: item.unit,
-      salePrice: item.salePrice,
       reorderLevel: item.reorderLevel,
     });
     setLevelRows(
@@ -180,6 +195,44 @@ export default function MedicineCatalogPage() {
         .map((l) => ({ name: l.name, unitsInLevel: String(l.unitsInLevel) }))
     );
     setShowModal(true);
+  }
+
+  function openPriceModal(item: MedicineItem) {
+    setPriceItemId(item.id);
+    setPriceEdits({});
+  }
+
+  async function saveBatchPrice(item: MedicineItem, batch: StockBatch) {
+    const edit = priceEdits[batch.id];
+    const price = Number(edit?.price);
+    if (!edit || !Number.isFinite(price) || price <= 0) {
+      toast.error("Enter a sale price greater than 0.");
+      return;
+    }
+    setSavingBatchId(batch.id);
+    try {
+      const res = await fetch(`/api/medical-store/batches/${batch.id}/price`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ price, level: edit.level || item.unit }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error ?? "Unable to change the sale price.");
+        return;
+      }
+      toast.success(`${item.name}${batch.batchNumber ? ` (batch ${batch.batchNumber})` : ""} now sells at PKR ${data.batch.unitPrice} per ${item.unit.toLowerCase()}.`);
+      setPriceEdits((current) => {
+        const next = { ...current };
+        delete next[batch.id];
+        return next;
+      });
+      await load();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setSavingBatchId(null);
+    }
   }
 
   function addLevelRow() {
@@ -303,7 +356,25 @@ export default function MedicineCatalogPage() {
                       </Table.Cell>
                       <Table.Cell>{item.totalQuantity} {item.unit.toLowerCase()}</Table.Cell>
                       <Table.Cell fontSize="sm">{item.nearestExpiry ? new Date(item.nearestExpiry).toLocaleDateString("en-GB") : "—"}</Table.Cell>
-                      <Table.Cell fontWeight="700" color="#126b68">PKR {item.salePrice}</Table.Cell>
+                      <Table.Cell fontSize="sm">
+                        {(() => {
+                          const unit = item.unit.toLowerCase();
+                          // Prices of the stock on the shelf, in the order it sells (older stock keeps its old price).
+                          const prices = [...new Set(item.stockBatches.map((b) => b.unitPrice))];
+                          if (prices.length === 0) {
+                            return Number(item.salePrice) > 0
+                              ? <Text fontSize="xs" color="#77908b">Last: PKR {item.salePrice}/{unit}</Text>
+                              : <Text fontSize="xs" color="#a0aeaa">Set at purchase</Text>;
+                          }
+                          if (prices.some((p) => !(p > 0))) return <Badge colorPalette="red" borderRadius="full">No price</Badge>;
+                          return (
+                            <>
+                              <Text fontWeight="700" color="#126b68">PKR {prices[0]}/{unit}</Text>
+                              {prices.length > 1 && <Text fontSize="xs" color="#b45309">then {prices.slice(1).map((p) => `PKR ${p}`).join(", ")}</Text>}
+                            </>
+                          );
+                        })()}
+                      </Table.Cell>
                       <Table.Cell>
                         <HStack gap="1" flexWrap="wrap">
                           {item.expired && <Badge colorPalette="red" borderRadius="full">Expired</Badge>}
@@ -318,10 +389,16 @@ export default function MedicineCatalogPage() {
                         </HStack>
                       </Table.Cell>
                       <Table.Cell textAlign="right">
-                        <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openEditModal(item)}>
-                          <FontAwesomeIcon icon={faPen} />
-                          &nbsp; Edit
-                        </Button>
+                        <HStack justify="flex-end" gap="2">
+                          <Button size="xs" variant="outline" borderColor="#fcd9a8" color="#b45309" disabled={item.stockBatches.length === 0} onClick={() => openPriceModal(item)}>
+                            <FontAwesomeIcon icon={faTag} />
+                            &nbsp; Sale Prices
+                          </Button>
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => openEditModal(item)}>
+                            <FontAwesomeIcon icon={faPen} />
+                            &nbsp; Edit
+                          </Button>
+                        </HStack>
                       </Table.Cell>
                     </Table.Row>
                   ))
@@ -436,10 +513,9 @@ export default function MedicineCatalogPage() {
                       </NativeSelect.Field>
                     </NativeSelect.Root>
                   </Field.Root>
-                  <Field.Root required>
-                    <Field.Label fontWeight="700">Sale Price (PKR, per {form.unit.toLowerCase() || "unit"})</Field.Label>
-                    <Input type="number" min="0" step="0.01" value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} />
-                  </Field.Root>
+                  <Box gridColumn={{ md: "span 2" }} order={{ md: 1 }} fontSize="xs" color="#556e68" bg="#fffbeb" border="1px solid #fcd9a8" borderRadius="8px" p="3">
+                    <b>Sale price</b> is entered when the stock is bought in (Purchase), for each batch. Each batch sells at its own price until it runs out. To correct a price, use <b>Sale Prices</b> in the list.
+                  </Box>
                   <Field.Root required>
                     <Field.Label fontWeight="700">Low Stock</Field.Label>
                     <Input type="number" min="0" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} />
@@ -508,6 +584,84 @@ export default function MedicineCatalogPage() {
           </Box>
         </Flex>
       )}
+
+      {/* Sale Prices: what each batch on the shelf sells for, and a way to correct one */}
+      {(() => {
+        const item = items.find((i) => i.id === priceItemId);
+        if (!item) return null;
+        const unit = item.unit.toLowerCase();
+        const levels = priceLevels(item);
+        return (
+          <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+            <Box bg="white" borderRadius="16px" w="full" maxW="760px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+              <Flex justify="space-between" align="center" px="24px" py="18px" bg="#b45309" color="white">
+                <Box>
+                  <Heading size="sm" color="white">Sale Prices · {item.name}</Heading>
+                  <Text fontSize="xs" color="#fde7c7">Each batch sells at its own price, earliest expiry first.</Text>
+                </Box>
+                <Button variant="ghost" color="white" _hover={{ bg: "#92400e" }} p="2" minW="auto" onClick={() => setPriceItemId(null)}>
+                  <FontAwesomeIcon icon={faXmark} size="lg" />
+                </Button>
+              </Flex>
+              <Box p="20px" maxH="70vh" overflowY="auto">
+                {item.stockBatches.length === 0 ? (
+                  <Text py="6" textAlign="center" color="#77908b">No stock on the shelf.</Text>
+                ) : (
+                  <Box overflowX="auto">
+                    <Table.Root size="sm">
+                      <Table.Header>
+                        <Table.Row bg="#fafcfb">
+                          <Table.ColumnHeader>Batch</Table.ColumnHeader>
+                          <Table.ColumnHeader>Expiry</Table.ColumnHeader>
+                          <Table.ColumnHeader>In Stock</Table.ColumnHeader>
+                          <Table.ColumnHeader>Sells At</Table.ColumnHeader>
+                          <Table.ColumnHeader>New Price</Table.ColumnHeader>
+                        </Table.Row>
+                      </Table.Header>
+                      <Table.Body>
+                        {item.stockBatches.map((batch) => {
+                          const edit = priceEdits[batch.id] ?? { price: "", level: item.unit };
+                          const editUnits = levels.find((l) => l.name === edit.level)?.units ?? 1;
+                          const typed = Number(edit.price);
+                          const perUnit = edit.price !== "" && typed > 0 ? Math.round((typed / editUnits) * 100) / 100 : null;
+                          return (
+                            <Table.Row key={batch.id}>
+                              <Table.Cell fontSize="sm">
+                                {batch.batchNumber || "—"}
+                                <Text fontSize="10px" color="#77908b">Bought {formatDate(batch.receivedAt)}</Text>
+                              </Table.Cell>
+                              <Table.Cell fontSize="sm">{formatDate(batch.expiryDate)}</Table.Cell>
+                              <Table.Cell fontSize="sm">{batch.quantity} {unit}</Table.Cell>
+                              <Table.Cell fontWeight="700" color={batch.unitPrice > 0 ? "#126b68" : "#dc2626"}>
+                                {batch.unitPrice > 0 ? `PKR ${batch.unitPrice}/${unit}` : "No price"}
+                              </Table.Cell>
+                              <Table.Cell minW="300px">
+                                <HStack gap="1">
+                                  <Input size="sm" w="90px" type="number" min="0" step="0.01" placeholder="PKR" value={edit.price} onChange={(e) => setPriceEdits((c) => ({ ...c, [batch.id]: { ...edit, price: e.target.value } }))} />
+                                  <NativeSelect.Root size="sm" w="110px">
+                                    <NativeSelect.Field value={edit.level} onChange={(e) => setPriceEdits((c) => ({ ...c, [batch.id]: { ...edit, level: e.target.value } }))}>
+                                      {levels.map((l) => <option key={l.name} value={l.name}>per {l.name.toLowerCase()}</option>)}
+                                    </NativeSelect.Field>
+                                  </NativeSelect.Root>
+                                  <Button size="sm" bg="#b45309" color="white" _hover={{ bg: "#92400e" }} loading={savingBatchId === batch.id} disabled={perUnit == null} onClick={() => saveBatchPrice(item, batch)}>
+                                    Save
+                                  </Button>
+                                </HStack>
+                                {perUnit != null && edit.level !== item.unit && <Text fontSize="10px" fontWeight="700" color="#126b68" mt="1">= PKR {perUnit} per {unit}</Text>}
+                              </Table.Cell>
+                            </Table.Row>
+                          );
+                        })}
+                      </Table.Body>
+                    </Table.Root>
+                  </Box>
+                )}
+                <Text fontSize="xs" color="#64748b" mt="3">Changing a price does not change sales already made. New stock gets its price when it is bought in (Purchase).</Text>
+              </Box>
+            </Box>
+          </Flex>
+        );
+      })()}
 
       {/* "Add new category" / "Add new unit": opened from the last entry of those lists in the medicine window */}
       {addingOption && (
