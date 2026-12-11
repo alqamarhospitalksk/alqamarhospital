@@ -7,7 +7,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { doctorShareForPeriod } from "../../../../lib/doctor-share";
-import { storeRefundsForPeriod } from "../../../../lib/store-refunds";
+import { STORE_EXPENSE_CATEGORIES } from "../../../../lib/store-separation";
 import { describePaymentParty, paymentInclude, paymentSource, serviceLabels } from "../../../../lib/payment-source";
 
 const BRAND = "FF123D3B";
@@ -106,12 +106,11 @@ export async function GET(request: Request) {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
-  const [payments, allExpenses, hospitalSettings, doctorShares, storeRefunds] = await Promise.all([
-    db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID" }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
-    db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
+  const [payments, allExpenses, hospitalSettings, doctorShares] = await Promise.all([
+    db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
+    db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: STORE_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
     db.hospitalSettings.findUnique({ where: { id: 1 } }),
     doctorShareForPeriod(start, end),
-    storeRefundsForPeriod(start, end),
   ]);
 
   // Doctor payouts settle money owed to doctors (their share is already taken off the gross below),
@@ -120,8 +119,8 @@ export async function GET(request: Request) {
   const doctorPayouts = allExpenses.filter((expense) => expense.category === "DOCTOR_PAYOUT").reduce((sum, expense) => sum + Number(expense.amount), 0);
 
   const hospitalName = hospitalSettings?.name || "Al Qamar General Hospital";
-  // Medicine returns were paid back to customers, so they come off the gross (and the medical-store line).
-  const collected = payments.reduce((sum, payment) => sum + Number(payment.amount), 0) - storeRefunds.total;
+  // The medical store keeps its own books, so its sales, refunds and expenses are not in this report (lib/store-separation.ts).
+  const collected = payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
   const doctorShare = doctorShares.total;
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
   const periodLabel = `Period: ${formatDate(localDateKey(start))} to ${formatDate(localDateKey(reportEndInclusive))}  ·  Generated: ${new Date().toLocaleString("en-GB", { hour12: true })}`;
@@ -131,7 +130,6 @@ export async function GET(request: Request) {
     const source = paymentSource(payment);
     serviceTotals[source] = (serviceTotals[source] ?? 0) + Number(payment.amount);
   }
-  serviceTotals.MEDICAL_STORE = (serviceTotals.MEDICAL_STORE ?? 0) - storeRefunds.total;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Al Qamar General Hospital";
@@ -182,7 +180,9 @@ export async function GET(request: Request) {
   sectionBanner("Income by service");
   styleHeaderRow(labelRow("Service", "Collected (PKR)", "Share"));
   const serviceDataStart = sheet.rowCount + 1;
+  // The medical store keeps its own books, so it has no line in the hospital's income by service.
   const sortedServices = Object.keys(serviceLabels)
+    .filter((key) => key !== "MEDICAL_STORE")
     .map((key) => ({ label: serviceLabels[key], amount: serviceTotals[key] ?? 0 }))
     .sort((a, b) => b.amount - a.amount);
   for (const row of sortedServices) {
@@ -224,9 +224,6 @@ export async function GET(request: Request) {
       method: payment.method.replaceAll("_", " "),
       note: "",
     });
-  }
-  for (const refund of storeRefunds.rows) {
-    dayRows.get(localKey(refund.createdAt))?.push({ when: refund.createdAt, type: "Refund", name: refund.customer, mr: refund.mrNumber, doctor: "", what: "Medical store refund", income: -refund.amount, expense: 0, method: "CASH", note: "" });
   }
   for (const expense of expenses) {
     dayRows.get(utcKey(expense.expenseDate))?.push({

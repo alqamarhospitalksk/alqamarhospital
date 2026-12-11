@@ -4,7 +4,7 @@ import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
-import { storeRefundsForPeriod } from "../../../lib/store-refunds";
+import { STORE_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
 import { drawerSummary } from "../../../lib/operator-drawer";
 import { adminWallet } from "../../../lib/admin-wallet";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
@@ -77,15 +77,14 @@ export async function GET(request: Request) {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
-  const [doctorBalances, storeRefunds, doctorShares, payments, allExpenses, patientsSeen, opdReturned, opdDiscounted, sourceTotals, expenseGroups, patientCount, doctorCount, labTestCount, otCaseCount, revenueHistory, admittedNow] = await Promise.all([
+  const [doctorBalances, doctorShares, payments, allExpenses, patientsSeen, opdReturned, opdDiscounted, sourceTotals, expenseGroups, patientCount, doctorCount, labTestCount, otCaseCount, revenueHistory, admittedNow] = await Promise.all([
     doctorBalancesLifetime(),
-    storeRefundsForPeriod(start, end),
     doctorShareForPeriod(allTime ? null : start, allTime ? null : end),
     // All time: only the 8 newest payments are loaded (for the activity list); the totals come from sourceTotals.
     allTime
-      ? db.payment.findMany({ where: { status: "PAID" }, orderBy: { createdAt: "desc" }, take: 8, include: paymentInclude }).then((rows) => rows.reverse())
-      : db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID" }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
-    allTime ? Promise.resolve([]) : db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
+      ? db.payment.findMany({ where: { status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "desc" }, take: 8, include: paymentInclude }).then((rows) => rows.reverse())
+      : db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
+    allTime ? Promise.resolve([]) : db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: STORE_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
     // Returned slips were refunded, so they are not patients seen (their payment is REFUNDED, so they are also out of collected).
     allTime
       ? db.$queryRaw<{ c: bigint | number }[]>`SELECT COUNT(DISTINCT patient_id) AS c FROM opd_visits WHERE status = 'ACTIVE'`.then((rows) => Number(rows[0]?.c ?? 0))
@@ -104,7 +103,6 @@ export async function GET(request: Request) {
             WHEN r.id IS NOT NULL THEN r.module
             WHEN ot.id IS NOT NULL THEN 'OT'
             WHEN e.id IS NOT NULL THEN 'EMERGENCY'
-            WHEN ms.id IS NOT NULL THEN 'MEDICAL_STORE'
             WHEN ad.id IS NOT NULL THEN 'ADMISSION'
             ELSE 'OTHER' END AS src, SUM(p.amount) AS total
           FROM payments p
@@ -112,23 +110,22 @@ export async function GET(request: Request) {
             LEFT JOIN diagnostic_receipts r ON r.id = p.receipt_id
             LEFT JOIN ot_cases ot ON ot.id = p.ot_case_id
             LEFT JOIN emergency_visits e ON e.id = p.emergency_visit_id
-            LEFT JOIN medicine_sales ms ON ms.id = p.medicine_sale_id
             LEFT JOIN admissions ad ON ad.id = p.admission_id
-          WHERE p.status = 'PAID' GROUP BY src`
+          WHERE p.status = 'PAID' AND p.medicine_sale_id IS NULL GROUP BY src`
       : Promise.resolve([]),
-    allTime ? db.expense.groupBy({ by: ["category"], _sum: { amount: true } }) : Promise.resolve([]),
+    allTime ? db.expense.groupBy({ by: ["category"], where: { category: { notIn: STORE_EXPENSE_CATEGORIES } }, _sum: { amount: true } }) : Promise.resolve([]),
     db.patient.count(),
     db.doctor.count({ where: { active: true } }),
     // Lifetime totals (not date-range scoped), like patientCount/doctorCount above.
     db.diagnosticReceipt.count({ where: { module: "LABORATORY" } }),
     db.otCase.count(),
-    db.payment.findMany({ where: { createdAt: { gte: yearAgo }, status: "PAID" }, select: { createdAt: true, amount: true } }),
+    db.payment.findMany({ where: { createdAt: { gte: yearAgo }, status: "PAID", medicineSaleId: null }, select: { createdAt: true, amount: true } }),
     // Patients in a bed right now (admitted, or invoiced but not yet discharged).
     db.admission.count({ where: { status: { in: ["ADMITTED", "INVOICED"] } } }),
   ]);
 
   const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash] = await Promise.all([
-    db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { not: "DOCTOR_PAYOUT" } }, _sum: { amount: true } }),
+    db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...STORE_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
     doctorShareByDay(yearAgo),
     // NICU babies in a bed right now (same statuses as admittedNow).
     db.admission.count({ where: { category: "NICU", status: { in: ["ADMITTED", "INVOICED"] } } }),
@@ -154,9 +151,8 @@ export async function GET(request: Request) {
       totals[source] = (totals[source] ?? 0) + serializeAmount(payment.amount);
     }
   }
-  // Medicine returns were paid back to customers, so they come off the medical-store income.
-  totals.MEDICAL_STORE -= storeRefunds.total;
-  const collected = Object.values(totals).reduce((sum, value) => sum + value, 0) - storeRefunds.total;
+  // The medical store's sales and refunds are not here: the store keeps its own books (lib/store-separation.ts).
+  const collected = Object.values(totals).reduce((sum, value) => sum + value, 0);
   // The doctor's part of every slip is collected by the hospital but belongs to the doctor, so it
   // comes off the gross as soon as it is earned. Paying the doctor later only clears what the
   // hospital owes them (the Payouts page balance) — it is not a hospital expense, so DOCTOR_PAYOUT
@@ -171,11 +167,6 @@ export async function GET(request: Request) {
   const totalExpenses = allTime
     ? expenseGroups.filter((group) => group.category !== "DOCTOR_PAYOUT").reduce((sum, group) => sum + serializeAmount(group._sum.amount ?? 0), 0)
     : expenses.reduce((sum, expense) => sum + serializeAmount(expense.amount), 0);
-  // MEDICAL_STORE_WASTAGE is a positive expense (cash cut for damaged/expired stock);
-  // SUPPLIER_REFUND is stored as a negative expense (cash added back), so its magnitude here
-  // is the abs value for display — both already net correctly into totalExpenses above.
-  const medicineWastage = allTime ? groupSum("MEDICAL_STORE_WASTAGE") : expenses.filter((e) => e.category === "MEDICAL_STORE_WASTAGE").reduce((sum, e) => sum + serializeAmount(e.amount), 0);
-  const supplierRefunds = allTime ? Math.abs(groupSum("SUPPLIER_REFUND")) : expenses.filter((e) => e.category === "SUPPLIER_REFUND").reduce((sum, e) => sum + Math.abs(serializeAmount(e.amount)), 0);
   const uniquePatients = patientsSeen;
 
   // ---- Chart data: collected / expenses / payment count per hour, day or month, and money by payment method ----
@@ -198,10 +189,10 @@ export async function GET(request: Request) {
   let firstActivity: string | null = null;
   if (allTime) {
     const [paymentMonths, expenseMonths, methods, firsts] = await Promise.all([
-      db.$queryRaw<{ ym: string; total: unknown; n: bigint | number }[]>`SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m') AS ym, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' GROUP BY ym`,
-      db.$queryRaw<{ ym: string; total: unknown }[]>`SELECT DATE_FORMAT(expense_date, '%Y-%m') AS ym, SUM(amount) AS total FROM expenses WHERE category <> 'DOCTOR_PAYOUT' GROUP BY ym`,
-      db.$queryRaw<{ method: string; total: unknown; n: bigint | number }[]>`SELECT method, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' GROUP BY method`,
-      db.$queryRaw<{ p: Date | null; e: Date | null }[]>`SELECT (SELECT MIN(created_at) FROM payments WHERE status = 'PAID') AS p, (SELECT MIN(expense_date) FROM expenses) AS e`,
+      db.$queryRaw<{ ym: string; total: unknown; n: bigint | number }[]>`SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 5 HOUR), '%Y-%m') AS ym, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL GROUP BY ym`,
+      db.$queryRaw<{ ym: string; total: unknown }[]>`SELECT DATE_FORMAT(expense_date, '%Y-%m') AS ym, SUM(amount) AS total FROM expenses WHERE category NOT IN ('DOCTOR_PAYOUT', 'MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT') GROUP BY ym`,
+      db.$queryRaw<{ method: string; total: unknown; n: bigint | number }[]>`SELECT method, SUM(amount) AS total, SUM(amount > 0) AS n FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL GROUP BY method`,
+      db.$queryRaw<{ p: Date | null; e: Date | null }[]>`SELECT (SELECT MIN(created_at) FROM payments WHERE status = 'PAID' AND medicine_sale_id IS NULL) AS p, (SELECT MIN(expense_date) FROM expenses WHERE category NOT IN ('MEDICAL_STORE_WASTAGE', 'SUPPLIER_REFUND', 'SUPPLIER_PAYMENT')) AS e`,
     ]);
     for (const row of paymentMonths) {
       const entry = bucket(row.ym);
@@ -233,7 +224,6 @@ export async function GET(request: Request) {
       }
     }
   }
-  for (const refund of storeRefunds.rows) bucket(keyOf(refund.createdAt)).collected -= refund.amount;
   // Every hour / day / month of the range, so a quiet one shows as an empty bar instead of vanishing.
   const trendKeys: string[] = [];
   if (granularity === "hour") {
@@ -277,18 +267,6 @@ export async function GET(request: Request) {
   // transaction in the selected range — what the PDF/Excel exports need for a complete report.
   const transactions = allTime ? [] : [
     ...payments.map(describePayment),
-    ...storeRefunds.rows.map((r) => ({
-      id: -r.id,
-      patient: r.customer,
-      mrNumber: r.mrNumber,
-      doctor: "",
-      detail: `${r.mrNumber} · ${r.returnNumber}`,
-      type: "Medical store refund",
-      amount: -r.amount,
-      status: "REFUNDED",
-      method: "CASH",
-      createdAt: r.createdAt,
-    })),
   ].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   const expenseDetail = expenses.map((expense) => ({
     id: expense.id,
@@ -324,10 +302,7 @@ export async function GET(request: Request) {
     doctorRemaining: doctorBalances.totalRemaining,
     doctorEarnedTotal: doctorBalances.totalEarned,
     doctorPaidTotal: doctorBalances.totalPaid,
-    storeRefunds: storeRefunds.total,
     totalExpenses,
-    medicineWastage,
-    supplierRefunds,
     netRevenue: hospitalShare - totalExpenses,
     patientsSeen: uniquePatients,
     nicuNow,

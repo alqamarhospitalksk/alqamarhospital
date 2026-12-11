@@ -67,8 +67,6 @@ type Summary = {
   doctorEarnedTotal: number;
   doctorPaidTotal: number;
   totalExpenses: number;
-  medicineWastage: number;
-  supplierRefunds: number;
   netRevenue: number;
   patientsSeen: number;
   nicuNow: number;
@@ -98,8 +96,6 @@ const emptySummary: Summary = {
   doctorEarnedTotal: 0,
   doctorPaidTotal: 0,
   totalExpenses: 0,
-  medicineWastage: 0,
-  supplierRefunds: 0,
   netRevenue: 0,
   patientsSeen: 0,
   nicuNow: 0,
@@ -349,7 +345,7 @@ export default function Dashboard() {
           <KpiTile label="Doctor share" value={<Money value={summary.doctorShare} size="inherit" />} icon={faUserDoctor} color={series.violet} />
           <KpiTile label="Expenses" value={<Money value={summary.totalExpenses} size="inherit" />} icon={faCoins} color={series.orange} />
           {/* Live balance, not tied to the period picker: cash received from operators, less what was paid to the owner. */}
-          <KpiTile label="Admin wallet" value={<Money value={summary.adminWalletBalance} size="inherit" />} icon={faWallet} color={status.good} hint="Cash in admin's hands" />
+          <KpiTile label="Admin wallet" value={<Money value={summary.adminWalletBalance} size="inherit" />} icon={faWallet} color={status.good} />
         </Grid>
 
         {/* Row 2: paid test slips per service in the selected period; already inside Gross collected. */}
