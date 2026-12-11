@@ -11,9 +11,9 @@ import { useConfirm } from "../confirm-dialog";
 import { INVENTORY_TYPES, inventoryTypeLabel } from "../../lib/inventory";
 
 // Hospital inventory: stuff the hospital buys and uses (disposables, instruments, linen ...), separate from the fixed
-// assets. Buying (add / restock) is paid from the admin wallet and listed as an expense. A unit can be declared faulty,
-// sold (the money goes back into the admin wallet and comes off the expenses) or disposed (written off, no money).
-// None of it changes the hospital profit.
+// assets. Buying (add / restock) is paid from the admin wallet and is an expense (it lowers the hospital net profit). A
+// unit can be declared faulty, sold (the money goes back into the admin wallet, comes off the expenses and raises the
+// net profit) or disposed (written off, no money).
 
 type InventoryItem = {
   id: number;
@@ -45,7 +45,7 @@ const activityStyle: Record<string, { label: string; palette: string }> = {
 
 const actionCopy: Record<ActionMode, { title: string; subtitle: string; button: string; icon: typeof faRotate }> = {
   faulty: { title: "Declare faulty", subtitle: "Moves units out of the usable stock. They stay owned, so they can still be sold or disposed.", button: "Declare faulty", icon: faTriangleExclamation },
-  sell: { title: "Sell", subtitle: "The money received is added to the admin wallet and deducted from the expense amount. The hospital profit is not affected.", button: "Sell and add to wallet", icon: faCoins },
+  sell: { title: "Sell", subtitle: "The money received is added to the admin wallet and deducted from the expense amount, so the hospital net profit goes up by the same amount.", button: "Sell and add to wallet", icon: faCoins },
   dispose: { title: "Dispose", subtitle: "Writes the units off the stock. No money moves.", button: "Dispose", icon: faTrashCan },
 };
 
@@ -670,7 +670,7 @@ export default function InventoryPage() {
                   </Field.Root>
 
                   {action.mode === "sell" && saleNumber > 0 && (
-                    <Text fontSize="sm" fontWeight="700" color="#1f6a3d">{money(saleNumber)} will be added to the admin wallet and deducted from the expenses.</Text>
+                    <Text fontSize="sm" fontWeight="700" color="#1f6a3d">{money(saleNumber)} will be added to the admin wallet, deducted from the expenses and added to the hospital net profit.</Text>
                   )}
                 </Grid>
               </Box>

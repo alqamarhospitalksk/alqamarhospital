@@ -7,7 +7,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { doctorShareForPeriod } from "../../../../lib/doctor-share";
-import { PROFIT_EXCLUDED_EXPENSE_CATEGORIES } from "../../../../lib/store-separation";
+import { STORE_EXPENSE_CATEGORIES } from "../../../../lib/store-separation";
 import { describePaymentParty, paymentInclude, paymentSource, serviceLabels } from "../../../../lib/payment-source";
 
 const BRAND = "FF123D3B";
@@ -108,7 +108,7 @@ export async function GET(request: Request) {
 
   const [payments, allExpenses, hospitalSettings, doctorShares] = await Promise.all([
     db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
-    db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: PROFIT_EXCLUDED_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
+    db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: STORE_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
     db.hospitalSettings.findUnique({ where: { id: 1 } }),
     doctorShareForPeriod(start, end),
   ]);

@@ -5,10 +5,10 @@ import { fromPaisa } from "./fixed-assets";
 
 // Inventory money goes through the admin wallet. Both helpers run inside the caller's transaction and write an
 // expense flagged `fromAdminWallet`, which is what adminWallet() adds up:
-//  - buying inventory is an INVENTORY expense taken from the wallet;
-//  - selling inventory is a negative INVENTORY_SALE expense: the proceeds go back into the wallet and the expense
-//    total on the Expenses page goes down by the same amount.
-// Neither touches the hospital profit: the dashboard and reports leave both categories out (lib/store-separation.ts).
+//  - buying inventory is an INVENTORY expense taken from the wallet: it shows on the Expenses page and lowers the
+//    hospital net profit;
+//  - selling inventory is a negative INVENTORY_SALE expense: the proceeds go back into the wallet, the expense total
+//    goes down and the hospital net profit goes up by the same amount.
 
 type Transaction = Parameters<Parameters<typeof db.$transaction>[0]>[0];
 
