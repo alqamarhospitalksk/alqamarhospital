@@ -48,7 +48,7 @@ type ResultItem = {
 };
 
 const displayValue = (v: ResultValue) => (v.kind === "QUALITATIVE" ? qualitativeLabel(v.value) : v.value);
-type HospitalSettings = { name: string; logoDataUrl?: string | null };
+type HospitalSettings = { name: string; address?: string | null; phone?: string | null; logoDataUrl?: string | null };
 type ResultReceipt = {
   id: number;
   receiptNumber: string;
@@ -194,6 +194,9 @@ export default function ResultsPage() {
     const escapeHtml = (value: string) =>
       value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
+    // The report opens in a blank pop-up, so a file under public/ needs the full address to load there.
+    const logoSrc = hospitalSettings?.logoDataUrl || `${window.location.origin}/images/logo.jpg`;
+    const contactLine = [hospitalSettings?.address, hospitalSettings?.phone ? `Phone: ${hospitalSettings.phone}` : ""].filter(Boolean).join("  |  ");
     const now = new Date();
     const stamp = `${now.toLocaleDateString("en-GB")} ${now.toLocaleTimeString("en-PK", { hour: "2-digit", minute: "2-digit" })}`;
 
@@ -211,7 +214,7 @@ export default function ResultsPage() {
               const marker = v.flag === "HIGH" ? " (H)" : v.flag === "LOW" ? " (L)" : "";
               return `<tr>
                 <td>${escapeHtml(v.name)}</td>
-                <td class="${abnormal ? "abn" : ""}">${escapeHtml(displayValue(v))}${marker}${abnormal ? " *" : ""}</td>
+                <td class="result${abnormal ? " abn" : ""}">${escapeHtml(displayValue(v))}${marker}${abnormal ? " *" : ""}</td>
                 <td>${escapeHtml(v.unit ?? "")}</td>
                 ${hasAlt ? `<td>${escapeHtml(v.altValue ?? "")}</td>` : ""}
                 <td>${escapeHtml(v.referenceText ?? "")}</td>
@@ -242,26 +245,47 @@ export default function ResultsPage() {
     printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(r.module)} Result Report ${escapeHtml(r.receiptNumber)}</title><style>
       @page { size: A4 portrait; margin: 14mm; }
       * { box-sizing: border-box; }
-      body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #000; }
-      .center { text-align: center; }
-      .clinic { font-size: 18pt; font-weight: 800; }
-      .subtitle { font-size: 11pt; font-weight: 700; margin-top: 2mm; text-transform: uppercase; letter-spacing: 1px; }
-      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5mm 8mm; font-size: 10pt; margin-top: 4mm; }
-      .rule { border-top: 2px solid #000; margin: 4mm 0; }
+      /* Keep the header colours when printing (browsers drop backgrounds by default). */
+      html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #000; margin: 0; }
+      @media screen { body { padding: 8mm; } }
+      /* Letterhead: logo on the left, name and title centred; the empty right cell keeps them centred on the page. */
+      /* Same blue as the OPD doctor slip (#1f3a8a), so the hospital's printouts match. */
+      .letterhead { display: grid; grid-template-columns: 26mm 1fr 26mm; align-items: center; gap: 4mm; padding-bottom: 3mm; border-bottom: 3px solid #1f3a8a; }
+      .logo { width: 26mm; height: 26mm; object-fit: contain; }
+      .head { text-align: center; }
+      .clinic { font-size: 21pt; font-weight: 900; color: #1f3a8a; letter-spacing: 1.5px; line-height: 1.1; }
+      .contact { font-size: 8.5pt; color: #475569; margin-top: 1.2mm; }
+      .subtitle { display: inline-block; margin-top: 2.5mm; padding: 1.4mm 7mm; border-radius: 999px; background: #1f3a8a; color: #fff; font-size: 10.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; }
+      .accent { height: 1.2mm; background: #93c5fd; margin-bottom: 4mm; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5mm 8mm; font-size: 10pt; padding: 3mm 4mm; border: 1px solid #c7d2fe; border-radius: 2mm; background: #f5f8ff; }
+      .grid strong { color: #1f3a8a; }
+      .rule { border-top: 1px solid #c7d2fe; margin: 4mm 0; }
       .test { margin-bottom: 7mm; page-break-inside: avoid; }
-      .test-name { font-size: 12pt; font-weight: 800; text-align: center; text-decoration: underline; margin-bottom: 2mm; }
+      .test-name { font-size: 12pt; font-weight: 800; text-align: center; text-decoration: underline; margin-bottom: 2mm; color: #1f3a8a; }
       table { width: 100%; border-collapse: collapse; }
-      th { text-align: left; font-size: 10pt; border-bottom: 1px solid #000; padding: 1.5mm 2mm; }
+      th { text-align: left; font-size: 10pt; border-bottom: 1.5px solid #1f3a8a; padding: 1.5mm 2mm; background: #e8eefc; color: #1f3a8a; }
       td { padding: 1.4mm 2mm; vertical-align: top; }
       td.heading { font-weight: 700; text-decoration: underline; padding-top: 3mm; }
+      /* Every result value in red; out-of-range ones stay bold with their (H)/(L) *. */
+      td.result { color: #dc2626; font-weight: 600; }
       td.abn { font-weight: 800; }
+      .free { color: #dc2626; }
+      .free em { color: #64748b; }
       .free { white-space: pre-wrap; padding: 2mm; }
       .remarks { margin-top: 3mm; font-size: 10pt; }
       .footer { text-align: center; font-size: 8pt; margin-top: 8mm; color: #444; }
     </style></head><body>
-      <div class="center clinic">${escapeHtml(clinicName.toUpperCase())}</div>
-      <div class="center subtitle">Laboratory - Test Result</div>
-      <div class="rule"></div>
+      <div class="letterhead">
+        <img class="logo" src="${escapeHtml(logoSrc)}" alt="" onerror="this.style.visibility='hidden'">
+        <div class="head">
+          <div class="clinic">${escapeHtml(clinicName.toUpperCase())}</div>
+          ${contactLine ? `<div class="contact">${escapeHtml(contactLine)}</div>` : ""}
+          <div class="subtitle">Laboratory - Test Result</div>
+        </div>
+        <div></div>
+      </div>
+      <div class="accent"></div>
       <div class="grid">
         <span><strong>Name:</strong> ${escapeHtml(r.patient.name)}${r.patient.mrNumber ? ` (MR # ${escapeHtml(r.patient.mrNumber)})` : " (Walk-in)"}</span>
         <span><strong>Date/Time:</strong> ${escapeHtml(stamp)}</span>
