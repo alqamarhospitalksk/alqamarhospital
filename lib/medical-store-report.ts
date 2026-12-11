@@ -1,6 +1,8 @@
 import { db } from "./db";
 import { toDateColumnBoundary } from "./date-range";
 
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
 // Shared by the Medical Store Reports page (JSON) and its Excel export, so both always show the same numbers.
 export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   // saleDate is a `@db.Date` column — see lib/date-range.ts for why it needs UTC-anchored
@@ -44,14 +46,20 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   const purchaseReturnsAmount = purchaseReturns.reduce((sum, r) => sum + Number(r.totalAmount), 0);
   const stockValue = activeBatches.reduce((sum, b) => sum + Number(b.quantityRemaining) * Number(b.purchasePrice), 0);
 
+  // A discount is given on the whole bill, so every medicine's revenue below is what the customer really paid for it:
+  // its line total scaled by paid / list price of the bill (the same ratio a return refunds by). Bill total 12 on
+  // a list price of 20 means a 20 line is counted as 12. The figures then add up to what was collected.
+  const paidRatio = (sale: { subtotal: { toString(): string }; total: { toString(): string } }) => (Number(sale.subtotal) > 0 ? Number(sale.total) / Number(sale.subtotal) : 1);
+
   const medicineAgg = new Map<string, { quantitySold: number; revenue: number }>();
   const categoryAgg = new Map<string, { quantitySold: number; revenue: number }>();
   for (const sale of sales) {
+    const ratio = paidRatio(sale);
     for (const item of sale.items) {
       const name = item.medicineItem.name;
       const category = item.medicineItem.category;
       const qty = Number(item.quantity);
-      const total = Number(item.total);
+      const total = Number(item.total) * ratio;
 
       const med = medicineAgg.get(name) ?? { quantitySold: 0, revenue: 0 };
       med.quantitySold += qty;
@@ -72,15 +80,16 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   let linesWithoutCost = 0;
   let revenueWithoutCost = 0;
   for (const sale of sales) {
+    const ratio = paidRatio(sale);
     for (const item of sale.items) {
       if (item.costPriceAtSale == null) {
         linesWithoutCost += 1;
-        revenueWithoutCost += Number(item.total);
+        revenueWithoutCost += Number(item.total) * ratio;
         continue;
       }
       const entry = profitAgg.get(item.medicineItem.name) ?? { quantitySold: 0, revenue: 0, cost: 0 };
       entry.quantitySold += Number(item.quantity);
-      entry.revenue += Number(item.total);
+      entry.revenue += Number(item.total) * ratio;
       entry.cost += Number(item.quantity) * Number(item.costPriceAtSale);
       profitAgg.set(item.medicineItem.name, entry);
     }
@@ -98,15 +107,15 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   }
   const profitRevenue = [...profitAgg.values()].reduce((sum, e) => sum + e.revenue, 0);
   const costOfGoodsSold = [...profitAgg.values()].reduce((sum, e) => sum + e.cost, 0);
-  // Discounts are given on the whole sale, not per medicine, so they come off the total only.
-  const grossProfit = profitRevenue - costOfGoodsSold - salesDiscount;
+  // Revenue is already net of discounts (see paidRatio), so profit is simply what was collected less the cost.
+  const grossProfit = profitRevenue - costOfGoodsSold;
   const profitByMedicine = [...profitAgg.entries()]
     .map(([medicineName, e]) => ({
       medicineName,
       quantitySold: e.quantitySold,
-      revenue: e.revenue,
-      cost: e.cost,
-      profit: e.revenue - e.cost,
+      revenue: round2(e.revenue),
+      cost: round2(e.cost),
+      profit: round2(e.revenue - e.cost),
       marginPercent: e.revenue > 0 ? ((e.revenue - e.cost) / e.revenue) * 100 : 0,
     }))
     .filter((e) => e.quantitySold !== 0 || e.revenue !== 0)
@@ -122,12 +131,12 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   }
 
   const topMedicines = [...medicineAgg.entries()]
-    .map(([medicineName, v]) => ({ medicineName, ...v }))
+    .map(([medicineName, v]) => ({ medicineName, ...v, revenue: round2(v.revenue) }))
     .sort((a, b) => b.revenue - a.revenue)
     .slice(0, 15);
 
   const byCategory = [...categoryAgg.entries()]
-    .map(([category, v]) => ({ category, ...v }))
+    .map(([category, v]) => ({ category, ...v, revenue: round2(v.revenue) }))
     .sort((a, b) => b.revenue - a.revenue);
 
   const bySupplier = [...supplierAgg.entries()]
@@ -177,10 +186,13 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
       netRevenue: salesRevenue - saleReturnsRefund,
       stockValue,
       costOfGoodsSold,
-      grossProfit,
-      profitMarginPercent: profitRevenue - salesDiscount > 0 ? (grossProfit / (profitRevenue - salesDiscount)) * 100 : 0,
+      // What the customers actually paid for the medicines whose cost is known (after discounts).
+      // Profit is this minus the cost, and the margin is profit out of this.
+      grossCollected: round2(profitRevenue),
+      grossProfit: round2(grossProfit),
+      profitMarginPercent: profitRevenue > 0 ? (grossProfit / profitRevenue) * 100 : 0,
       linesWithoutCost,
-      revenueWithoutCost,
+      revenueWithoutCost: round2(revenueWithoutCost),
     },
     profitByMedicine,
     topMedicines,

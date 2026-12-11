@@ -21,6 +21,7 @@ type Report = {
     netRevenue: number;
     stockValue: number;
     costOfGoodsSold: number;
+    grossCollected: number;
     grossProfit: number;
     profitMarginPercent: number;
     linesWithoutCost: number;
@@ -347,7 +348,7 @@ export default function MedicalStoreReportsPage() {
   const loss = Boolean(t && t.grossProfit < 0);
   // Row one: the profit figures. Row two: purchases, returns, stock and discounts (four cards a row on wide screens).
   const stats: { label: string; value: string; icon: typeof faChartLine; color: string; valueColor?: string }[] = [
-    { label: "Sales (with known cost)", value: t ? money(t.costOfGoodsSold + t.grossProfit + t.salesDiscount) : "…", icon: faChartLine, color: "#126b68" },
+    { label: "Gross Collected", value: t ? money(t.grossCollected) : "…", icon: faChartLine, color: "#126b68" },
     { label: "Cost of medicines sold", value: t ? money(t.costOfGoodsSold) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
     { label: "Profit", value: t ? money(t.grossProfit) : "…", icon: faCoins, color: loss ? "#a34258" : "#22633e", valueColor: loss ? "#a34258" : "#22633e" },
     { label: "Profit margin", value: t ? `${t.profitMarginPercent.toFixed(1)}%` : "…", icon: faChartLine, color: "#22633e" },
@@ -489,7 +490,7 @@ export default function MedicalStoreReportsPage() {
 
         <Heading size="md" mb="1" letterSpacing="-0.02em">Profit</Heading>
         <Text fontSize="sm" color="#607d76" mb="4">
-          Profit = what you sold medicines for, minus what you paid the supplier for them, minus discounts. Returned items are taken out.
+          Profit = what customers paid for the medicines (after discounts), minus what you paid the supplier for them. Returned items are taken out.
         </Text>
         {t && t.linesWithoutCost > 0 && (
           <Text fontSize="xs" color="#b26732" bg="#fdf3e6" borderRadius="8px" px="3" py="2" mb="4">

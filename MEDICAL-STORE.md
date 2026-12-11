@@ -75,7 +75,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 
 ### Reports — `/medical-store/reports`
 - Date-range picker (Daily/Weekly/Monthly presets or custom range).
-- Stat tiles: Sales (with known cost), Cost of medicines sold, Profit, Profit margin, Purchases Cost, Purchase Returns, current Stock Value (live snapshot at purchase cost), Discounts Given.
+- Stat tiles: Gross Collected (sold for, less discounts), Cost of medicines sold, Profit, Profit margin, Purchases Cost, Purchase Returns, current Stock Value (live snapshot at purchase cost), Discounts Given.
 - Tables: Top-Selling Medicines, Sales by Category, Purchases by Supplier.
 
 ---

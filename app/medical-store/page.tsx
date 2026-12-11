@@ -130,7 +130,7 @@ const statsPeriodLabel: Record<StatsPeriod, string> = {
 
 
 // The profit figures come from the same report the Reports page uses, so both always agree.
-type ProfitTotals = { costOfGoodsSold: number; grossProfit: number; salesDiscount: number; profitMarginPercent: number };
+type ProfitTotals = { costOfGoodsSold: number; grossCollected: number; grossProfit: number; profitMarginPercent: number };
 
 export default function MedicalStoreDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
@@ -205,7 +205,7 @@ export default function MedicalStoreDashboardPage() {
   const periodLabel = statsPeriodLabel[statsPeriod];
   const isLoss = Boolean(profit && profit.grossProfit < 0);
   const profitStats: { label: string; value: string; icon: typeof faChartLine; color: string; valueColor?: string }[] = [
-    { label: `Gross Collected ${periodLabel}`, value: profit ? money(profit.costOfGoodsSold + profit.grossProfit + profit.salesDiscount) : "…", icon: faChartLine, color: "#126b68" },
+    { label: `Gross Collected ${periodLabel}`, value: profit ? money(profit.grossCollected) : "…", icon: faChartLine, color: "#126b68" },
     { label: `Cost of medicines sold ${periodLabel}`, value: profit ? money(profit.costOfGoodsSold) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
     { label: `Profit ${periodLabel}`, value: profit ? money(profit.grossProfit) : "…", icon: faCoins, color: isLoss ? "#a34258" : "#22633e", valueColor: isLoss ? "#a34258" : "#22633e" },
     { label: `Profit margin ${periodLabel}`, value: profit ? `${profit.profitMarginPercent.toFixed(1)}%` : "…", icon: faChartLine, color: "#22633e" },
