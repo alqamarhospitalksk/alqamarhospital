@@ -23,6 +23,9 @@ type Handover = {
   nonCashCollected: number;
   expectedCash: number;
   countedCash: number;
+  // Counted cash = handed over + kept in the drawer as the operator's opening cash for the next shift.
+  handedOver: number;
+  keptCash: number;
   difference: number;
   note: string | null;
   status: string;
@@ -61,7 +64,7 @@ export default function HandoversPage() {
 
   function openReceive(row: Handover) {
     setReceiving(row);
-    setReceived(String(row.countedCash));
+    setReceived(String(row.handedOver));
     setNote("");
   }
 
@@ -90,7 +93,7 @@ export default function HandoversPage() {
   }
 
   const receivedValue = Number(received);
-  const mismatch = receiving && Number.isFinite(receivedValue) && Math.abs(receivedValue - receiving.countedCash) > 0.005;
+  const mismatch = receiving && Number.isFinite(receivedValue) && Math.abs(receivedValue - receiving.handedOver) > 0.005;
 
   return (
     <Box minH="100%" bg="#eef2f0" color={ink.primary}>
@@ -159,7 +162,8 @@ export default function HandoversPage() {
                       <Table.Cell textAlign="right">{money(row.cashRefunds)}</Table.Cell>
                       <Table.Cell textAlign="right">{money(row.doctorPayouts)}</Table.Cell>
                       <Table.Cell textAlign="right" fontWeight="800">
-                        {money(row.countedCash)}
+                        {money(row.handedOver)}
+                        {row.keptCash > 0 && <Text fontSize="xs" fontWeight="600" color={ink.muted} whiteSpace="nowrap">{money(row.keptCash)} kept in drawer</Text>}
                         {row.note && <Text fontSize="xs" fontWeight="500" color={ink.muted} maxW="200px" ml="auto">{row.note}</Text>}
                       </Table.Cell>
                       <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
@@ -205,7 +209,11 @@ export default function HandoversPage() {
             <Box p="24px">
               <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>From</Text><Text fontWeight="700">{receiving.operator}</Text></Flex>
               <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Expected by the system</Text><Text fontWeight="700">{money(receiving.expectedCash)}</Text></Flex>
-              <Flex justify="space-between" fontSize="sm" mb="4"><Text color={ink.secondary}>Operator says handed over</Text><Text fontWeight="800">{money(receiving.countedCash)}</Text></Flex>
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Operator counted</Text><Text fontWeight="700">{money(receiving.countedCash)}</Text></Flex>
+              {receiving.keptCash > 0 && (
+                <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Kept in drawer for next shift</Text><Text fontWeight="700">{money(receiving.keptCash)}</Text></Flex>
+              )}
+              <Flex justify="space-between" fontSize="sm" mb="4"><Text color={ink.secondary}>Operator says handed over</Text><Text fontWeight="800">{money(receiving.handedOver)}</Text></Flex>
               <Text fontSize="sm" fontWeight="700" mb="1">Cash you received</Text>
               <Input type="number" min="0" value={received} onChange={(event) => setReceived(event.target.value)} mb="2" />
               {mismatch && <Text fontSize="xs" color={status.critical} mb="2">This differs from what the operator handed over. Write a note.</Text>}

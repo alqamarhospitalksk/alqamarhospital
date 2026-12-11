@@ -25,8 +25,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const closing = await db.operatorDayClosing.findUnique({ where: { id: closingId } });
   if (!closing) return NextResponse.json({ error: "Handover not found." }, { status: 404 });
-  if (Math.abs(received - Number(closing.countedCash)) > 0.005 && !note) {
-    return NextResponse.json({ error: `The operator handed over PKR ${Number(closing.countedCash).toLocaleString("en-PK")}. Write a note explaining why you received a different amount.` }, { status: 400 });
+  // The operator counted countedCash but kept keptCash in the drawer, so management should receive the rest.
+  const handedOver = Math.round((Number(closing.countedCash) - Number(closing.keptCash)) * 100) / 100;
+  if (Math.abs(received - handedOver) > 0.005 && !note) {
+    return NextResponse.json({ error: `The operator handed over PKR ${handedOver.toLocaleString("en-PK")}. Write a note explaining why you received a different amount.` }, { status: 400 });
   }
 
   // The status is part of the condition: two people cannot both confirm the same handover.
@@ -35,7 +37,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     data: { status: "RECEIVED", receivedById: user.id, receivedAt: new Date(), receivedAmount: received, receivedNote: note || null },
   });
   if (updated.count !== 1) return NextResponse.json({ error: "This handover was already confirmed." }, { status: 409 });
-  await db.auditLog.create({ data: { action: "UPDATE", entity: "OperatorDayClosing", entityId: String(closingId), userId: user.id, afterJson: JSON.stringify({ status: "RECEIVED", receivedAmount: received, counted: Number(closing.countedCash) }) } });
+  await db.auditLog.create({ data: { action: "UPDATE", entity: "OperatorDayClosing", entityId: String(closingId), userId: user.id, afterJson: JSON.stringify({ status: "RECEIVED", receivedAmount: received, handedOver }) } });
 
   return NextResponse.json({ success: true });
 }

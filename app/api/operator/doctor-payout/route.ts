@@ -42,6 +42,8 @@ export async function GET() {
       closedAt: row.closedAt,
       expectedCash: Number(row.expectedCash),
       countedCash: Number(row.countedCash),
+      handedOver: Number(row.countedCash) - Number(row.keptCash),
+      keptCash: Number(row.keptCash),
       difference: Number(row.difference),
       status: row.status,
       receivedAt: row.receivedAt,

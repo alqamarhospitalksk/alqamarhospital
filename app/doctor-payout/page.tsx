@@ -12,14 +12,15 @@ import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, form
 
 // The front desk's doctor payouts and end-of-duty closing. What a doctor is owed comes from the same figures as
 // management's Payouts page; the operator sees only collected / paid / due. The cash drawer is the operator's own
-// (lib/operator-drawer.ts): cash taken, minus cash handed back and paid to doctors, since their last closing.
+// (lib/operator-drawer.ts): the cash kept at their last closing, plus cash taken, minus cash handed back and paid to
+// doctors since then. At closing the operator may keep some cash as change; it carries into the next period.
 
 type DoctorRow = { id: number; name: string; specialization: string; totalCollected: number; paidToDate: number; balanceDue: number };
-type Drawer = { since: string; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number };
+type Drawer = { since: string; openingCash: number; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number };
 type PayoutRow = { id: number; doctor: string; amount: number; at: string; note: string | null };
-type ClosingRow = { id: number; closedAt: string; expectedCash: number; countedCash: number; difference: number; status: string; receivedAt: string | null };
+type ClosingRow = { id: number; closedAt: string; expectedCash: number; countedCash: number; handedOver: number; keptCash: number; difference: number; status: string; receivedAt: string | null };
 type PageData = { doctors: DoctorRow[]; drawer: Drawer; payouts: PayoutRow[]; closings: ClosingRow[] };
-type SavedClosing = { id: number; operator: string; periodStart: string; closedAt: string; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number; countedCash: number; difference: number; note: string | null };
+type SavedClosing = { id: number; operator: string; periodStart: string; closedAt: string; openingCash: number; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
 type HospitalSettings = { name: string };
 
 const stamp = (value: string) => {
@@ -67,6 +68,8 @@ export default function DoctorPayoutPage() {
   const [payNote, setPayNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [counted, setCounted] = useState("");
+  // Empty means "hand over everything counted"; a smaller amount leaves the rest in the drawer for the next shift.
+  const [handOver, setHandOver] = useState("");
   const [closeNote, setCloseNote] = useState("");
   const [closing, setClosing] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
@@ -138,10 +141,17 @@ export default function DoctorPayoutPage() {
 
   const countedValue = counted === "" ? null : Number(counted);
   const difference = countedValue === null || !Number.isFinite(countedValue) ? null : Math.round((countedValue - (drawer?.expectedCash ?? 0)) * 100) / 100;
+  const handOverValue = handOver === "" ? countedValue ?? 0 : Number(handOver);
+  const handOverInvalid = handOver !== "" && (!Number.isFinite(handOverValue) || handOverValue < 0 || handOverValue > (countedValue ?? 0) + 0.005);
+  const keptValue = handOverInvalid ? 0 : Math.round(((countedValue ?? 0) - handOverValue) * 100) / 100;
 
   async function closeDay() {
     if (difference === null) {
       toast.error("Enter the cash you counted in the drawer (0 if there is none).");
+      return;
+    }
+    if (handOverInvalid) {
+      toast.error("The cash you hand over cannot be more than the cash you counted.");
       return;
     }
     if (difference !== 0 && !closeNote.trim()) {
@@ -150,7 +160,9 @@ export default function DoctorPayoutPage() {
     }
     const ok = await confirm({
       title: "Close my day?",
-      message: `You are handing PKR ${formatNumber(countedValue ?? 0)} to management. Your cash in hand becomes 0 and a new period starts. This cannot be undone.`,
+      message: keptValue > 0
+        ? `You are handing PKR ${formatNumber(handOverValue)} to management and keeping PKR ${formatNumber(keptValue)} in your drawer. Your next period starts with PKR ${formatNumber(keptValue)} cash in hand. This cannot be undone.`
+        : `You are handing PKR ${formatNumber(handOverValue)} to management. Your cash in hand becomes 0 and a new period starts. This cannot be undone.`,
       confirmLabel: "Close and hand over",
     });
     if (!ok) return;
@@ -159,7 +171,7 @@ export default function DoctorPayoutPage() {
       const response = await fetch("/api/operator/day-close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ countedCash: counted, note: closeNote }),
+        body: JSON.stringify({ countedCash: counted, handedOver: handOver === "" ? counted : handOver, note: closeNote }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -169,18 +181,22 @@ export default function DoctorPayoutPage() {
       const saved = body.closing as SavedClosing;
       toast.success("Day closed. Hand the cash and the slip to management.");
       setCounted("");
+      setHandOver("");
       setCloseNote("");
       await reload();
       printSlip(`Cash handover #${saved.id}`, clinicName, [
         ["Operator", saved.operator],
         ["From", stamp(saved.periodStart)],
         ["To", stamp(saved.closedAt)],
+        ...(saved.openingCash > 0 ? ([["Opening cash", money(saved.openingCash)]] as [string, string][]) : []),
         ["Cash collected", money(saved.cashCollected)],
         ["Cash handed back", money(saved.cashRefunds)],
         ["Paid to doctors", money(saved.doctorPayouts)],
         ["Expected cash", money(saved.expectedCash)],
         ["Counted cash", money(saved.countedCash)],
         ["Difference", money(saved.difference)],
+        ["Handed over", money(saved.handedOver)],
+        ...(saved.keptCash > 0 ? ([["Kept in drawer", money(saved.keptCash)]] as [string, string][]) : []),
         ...(saved.nonCashCollected > 0 ? ([["Card / bank (not cash)", money(saved.nonCashCollected)]] as [string, string][]) : []),
         ...(saved.note ? ([["Note", saved.note]] as [string, string][]) : []),
       ], ["Operator's signature", "Received by (management)"]);
@@ -208,7 +224,13 @@ export default function DoctorPayoutPage() {
           <KpiTile label="Cash collected" value={<Money value={drawer?.cashCollected ?? 0} size="inherit" />} icon={faVault} color={series.teal} />
           <KpiTile label="Cash handed back" value={<Money value={drawer?.cashRefunds ?? 0} size="inherit" />} icon={faClockRotateLeft} color={status.warning} />
           <KpiTile label="Paid to doctors" value={<Money value={drawer?.doctorPayouts ?? 0} size="inherit" />} icon={faUserDoctor} color={series.violet} />
-          <KpiTile label="Cash in hand" value={<Money value={drawer?.expectedCash ?? 0} size="inherit" />} icon={faHandHoldingDollar} color={status.good} />
+          <KpiTile
+            label="Cash in hand"
+            value={<Money value={drawer?.expectedCash ?? 0} size="inherit" />}
+            icon={faHandHoldingDollar}
+            color={status.good}
+            hint={(drawer?.openingCash ?? 0) > 0 ? `Includes PKR ${formatNumber(drawer?.openingCash ?? 0)} kept from your last closing` : undefined}
+          />
         </Grid>
 
         <Panel title="Doctors" icon={faUserDoctor} iconColor={series.violet} bodyPadding={false}>
@@ -262,9 +284,10 @@ export default function DoctorPayoutPage() {
         </Panel>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "repeat(2, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
-          <Panel title="Close my day" subtitle="End of duty: count the drawer and hand the cash to management." icon={faVault} iconColor={status.good}>
+          <Panel title="Close my day" subtitle="End of duty: count the drawer and hand the cash to management. You may keep some as change for your next shift." icon={faVault} iconColor={status.good}>
             <Box fontSize="sm" mb="3">
               {[
+                ...((drawer?.openingCash ?? 0) > 0 ? [["Opening cash (kept at last closing)", drawer?.openingCash ?? 0, "+"]] : []),
                 ["Cash collected", drawer?.cashCollected ?? 0, "+"],
                 ["Cash handed back", drawer?.cashRefunds ?? 0, "−"],
                 ["Paid to doctors", drawer?.doctorPayouts ?? 0, "−"],
@@ -290,9 +313,26 @@ export default function DoctorPayoutPage() {
                 {difference === 0 ? "Matches the expected cash." : difference > 0 ? `PKR ${formatNumber(difference)} more than expected.` : `PKR ${formatNumber(Math.abs(difference))} short.`}
               </Text>
             )}
+            <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to management</Text>
+            <Input
+              type="number"
+              min="0"
+              value={handOver}
+              onChange={(event) => setHandOver(event.target.value)}
+              placeholder={countedValue !== null && Number.isFinite(countedValue) ? `${formatNumber(countedValue)} (all of it)` : "all of the counted cash"}
+              mb="1"
+              bg="white"
+            />
+            <Text fontSize="xs" mb="2" color={handOverInvalid ? status.critical : ink.muted}>
+              {handOverInvalid
+                ? "You cannot hand over more than you counted."
+                : keptValue > 0
+                  ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
+                  : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
+            </Text>
             <Text fontSize="sm" fontWeight="700" mb="1">Note {difference !== null && difference !== 0 ? "(required)" : "(optional)"}</Text>
             <Input value={closeNote} onChange={(event) => setCloseNote(event.target.value)} placeholder="e.g. reason for any difference" mb="4" bg="white" />
-            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || difference === null}>
+            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || difference === null || handOverInvalid}>
               <FontAwesomeIcon icon={faVault} />
               &nbsp; {closing ? "Closing…" : "Close my day and hand over"}
             </Button>
@@ -343,7 +383,10 @@ export default function DoctorPayoutPage() {
                       <Table.Cell pl={{ base: "4", md: "5" }} fontWeight="700">{row.id}</Table.Cell>
                       <Table.Cell>{stamp(row.closedAt)}</Table.Cell>
                       <Table.Cell textAlign="right">{money(row.expectedCash)}</Table.Cell>
-                      <Table.Cell textAlign="right">{money(row.countedCash)}</Table.Cell>
+                      <Table.Cell textAlign="right">
+                        {money(row.handedOver)}
+                        {row.keptCash > 0 && <Text fontSize="xs" color={ink.muted}>{money(row.keptCash)} kept</Text>}
+                      </Table.Cell>
                       <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
                       <Table.Cell pr={{ base: "4", md: "5" }}>
                         <Badge bg={row.status === "RECEIVED" ? "#dcf3e4" : "#fdf1d6"} color={row.status === "RECEIVED" ? status.good : status.warning} fontWeight="800" borderRadius="full" px="2">

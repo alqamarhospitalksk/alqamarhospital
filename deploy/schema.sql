@@ -562,6 +562,7 @@ CREATE TABLE `operator_day_closings` (
     `expected_cash` DECIMAL(12, 2) NOT NULL,
     `counted_cash` DECIMAL(12, 2) NOT NULL,
     `difference` DECIMAL(12, 2) NOT NULL,
+    `kept_cash` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `note` VARCHAR(500) NULL,
     `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     `received_by_id` INTEGER NULL,

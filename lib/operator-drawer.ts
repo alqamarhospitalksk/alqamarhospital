@@ -3,7 +3,10 @@ import { db } from "./db";
 // The front desk's cash drawer: the cash an operator is holding right now. It is counted from the operator's
 // previous closing (not from midnight), so a forgotten closing or a night shift loses nothing.
 //
-//   cash in hand = cash payments taken - cash handed back - cash paid to doctors
+//   cash in hand = opening cash + cash payments taken - cash handed back - cash paid to doctors
+//
+// Opening cash is what the operator kept in the drawer at that closing (change for the next shift); it was
+// counted but not handed to management, so it is still theirs to account for.
 //
 // Money only changes hands here. The payments are already hospital income and the doctor payouts are already
 // expenses, so closing the drawer never creates income or expense.
@@ -14,6 +17,7 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 export type DrawerSummary = {
   since: Date;
   until: Date;
+  openingCash: number;
   cashCollected: number;
   cashRefunds: number;
   doctorPayouts: number;
@@ -21,14 +25,21 @@ export type DrawerSummary = {
   expectedCash: number;
 };
 
+// The operator's last closing, if any: the current period starts there with the cash they kept.
+function lastClosing(userId: number) {
+  return db.operatorDayClosing.findFirst({ where: { operatorId: userId }, orderBy: { closedAt: "desc" }, select: { closedAt: true, keptCash: true } });
+}
+
 // Where the operator's current period starts: their last closing, or today's midnight when they never closed.
 export async function drawerStart(userId: number, now: Date) {
-  const last = await db.operatorDayClosing.findFirst({ where: { operatorId: userId }, orderBy: { closedAt: "desc" }, select: { closedAt: true } });
+  const last = await lastClosing(userId);
   return last?.closedAt ?? new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
 export async function drawerSummary(userId: number, until: Date = new Date()): Promise<DrawerSummary> {
-  const since = await drawerStart(userId, until);
+  const last = await lastClosing(userId);
+  const since = last?.closedAt ?? new Date(until.getFullYear(), until.getMonth(), until.getDate());
+  const openingCash = round2(amount(last?.keptCash));
   const inPeriod = { gt: since, lte: until };
 
   const [takenRows, returnedVisits, receiptActions, payouts] = await Promise.all([
@@ -60,5 +71,5 @@ export async function drawerSummary(userId: number, until: Date = new Date()): P
   const cashRefunds = round2(returnedVisits.reduce((sum, visit) => sum + visit.payments.reduce((inner, payment) => inner + amount(payment.amount), 0), 0) + amount(refundedReceiptPayments?._sum.amount));
   const doctorPayouts = round2(amount(payouts._sum.amount));
 
-  return { since, until, cashCollected, cashRefunds, doctorPayouts, nonCashCollected, expectedCash: round2(cashCollected - cashRefunds - doctorPayouts) };
+  return { since, until, openingCash, cashCollected, cashRefunds, doctorPayouts, nonCashCollected, expectedCash: round2(openingCash + cashCollected - cashRefunds - doctorPayouts) };
 }

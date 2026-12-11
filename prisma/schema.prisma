@@ -779,6 +779,9 @@ model OperatorDayClosing {
   expectedCash  Decimal   @map("expected_cash") @db.Decimal(12, 2)
   countedCash   Decimal   @map("counted_cash") @db.Decimal(12, 2)
   difference    Decimal   @db.Decimal(12, 2)
+  // Cash the operator left in the drawer as change for the next shift. It was counted but not handed over
+  // (handed over = countedCash - keptCash) and is the opening cash of their next period.
+  keptCash      Decimal   @default(0) @map("kept_cash") @db.Decimal(12, 2)
   note          String?   @db.VarChar(500)
   // PENDING until management confirms the cash, then RECEIVED.
   status        String    @default("PENDING") @db.VarChar(20)

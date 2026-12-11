@@ -18,11 +18,12 @@ export async function GET(request: Request) {
     take: 300,
     include: { operator: { select: { name: true, username: true } }, receivedBy: { select: { name: true, username: true } } },
   });
-  const pending = await db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true } });
+  const pending = await db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } });
 
   return NextResponse.json({
     pendingCount: pending._count._all,
-    pendingCash: Number(pending._sum.countedCash ?? 0),
+    // Cash still to come to management: what was counted, less what the operators kept in their drawers.
+    pendingCash: Number(pending._sum.countedCash ?? 0) - Number(pending._sum.keptCash ?? 0),
     handovers: rows.map((row) => ({
       id: row.id,
       operator: row.operator.name || row.operator.username,
@@ -34,6 +35,8 @@ export async function GET(request: Request) {
       nonCashCollected: Number(row.nonCashCollected),
       expectedCash: Number(row.expectedCash),
       countedCash: Number(row.countedCash),
+      keptCash: Number(row.keptCash),
+      handedOver: Number(row.countedCash) - Number(row.keptCash),
       difference: Number(row.difference),
       note: row.note,
       status: row.status,

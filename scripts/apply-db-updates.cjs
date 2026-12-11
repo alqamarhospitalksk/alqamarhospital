@@ -386,6 +386,15 @@ const updates = [
       ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     },
   },
+  // Same statement as prisma/migrations/20261211120000_operator_kept_cash/migration.sql.
+  // Cash an operator keeps in the drawer at closing for the next shift. Existing closings get 0 (all handed over).
+  {
+    name: "operator kept cash",
+    needed: async (conn) => !(await columnExists(conn, "operator_day_closings", "kept_cash")),
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `operator_day_closings` ADD COLUMN `kept_cash` DECIMAL(12, 2) NOT NULL DEFAULT 0");
+    },
+  },
 ];
 
 async function connect(ssl) {
