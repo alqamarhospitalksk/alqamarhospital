@@ -1081,3 +1081,17 @@ model FixedAssetShare {
   @@index([shareholderId])
   @@map("fixed_asset_shares")
 }
+
+// Cash management has paid out to the owners. It comes out of the admin wallet (cash received from the operators)
+// and is a distribution, not an expense. splitJson keeps how it divides among the shareholders at that moment.
+model OwnerPayout {
+  id          Int      @id @default(autoincrement())
+  amount      Decimal  @db.Decimal(14, 2)
+  note        String?  @db.VarChar(255)
+  splitJson   String   @map("split_json") @db.Text
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("owner_payouts")
+}

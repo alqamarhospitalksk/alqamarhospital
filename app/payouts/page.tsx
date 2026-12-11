@@ -25,6 +25,7 @@ import { faArrowLeft, faCoins, faTriangleExclamation, faUserDoctor, faXmark } fr
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 import { toast } from "react-toastify";
 import { getPaymentCycleInfo, type PaymentCycleStatus } from "../../lib/payment-cycle";
+import { OwnerPayoutSection } from "./owner-payout";
 
 type Employee = {
   id: number;
@@ -241,6 +242,9 @@ export default function PayoutsPage() {
 
       {/* Main Content */}
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
+
+        {/* Admin wallet and paying the owner */}
+        <OwnerPayoutSection />
 
         {/* Doctor Split Fee Overview Table */}
         {doctorSummaries.length > 0 && (

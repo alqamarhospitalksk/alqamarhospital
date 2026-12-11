@@ -17,6 +17,7 @@ import {
   faHandHoldingDollar,
   faHospitalUser,
   faSackDollar,
+  faWallet,
   faUserDoctor,
   faUserGroup,
 } from "@fortawesome/free-solid-svg-icons";
@@ -73,6 +74,7 @@ type Summary = {
   nicuNow: number;
   emergencyVisits: number;
   operatorCash: { operator: string; cash: number }[];
+  adminWalletBalance: number;
   otCasesInPeriod: number;
   opdReturns: { count: number; amount: number };
   opdDiscounts: { count: number; amount: number };
@@ -103,6 +105,7 @@ const emptySummary: Summary = {
   nicuNow: 0,
   emergencyVisits: 0,
   operatorCash: [],
+  adminWalletBalance: 0,
   otCasesInPeriod: 0,
   opdReturns: { count: 0, amount: 0 },
   opdDiscounts: { count: 0, amount: 0 },
@@ -287,7 +290,7 @@ export default function Dashboard() {
         )}
 
         {/* Row 1, money for the selected period. Net + doctor share + expenses add up to the gross collected. */}
-        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "minmax(0, 1.6fr) repeat(3, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "minmax(0, 1.6fr) repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
           <Box
             gridColumn={{ base: "span 2", md: "span 3", xl: "auto" }}
             bg="linear-gradient(135deg, #0e2a27 0%, #12403b 100%)"
@@ -345,6 +348,8 @@ export default function Dashboard() {
           <KpiTile label="Gross collected" value={<Money value={summary.collected} size="inherit" />} icon={faArrowTrendUp} color={series.teal} />
           <KpiTile label="Doctor share" value={<Money value={summary.doctorShare} size="inherit" />} icon={faUserDoctor} color={series.violet} />
           <KpiTile label="Expenses" value={<Money value={summary.totalExpenses} size="inherit" />} icon={faCoins} color={series.orange} />
+          {/* Live balance, not tied to the period picker: cash received from operators, less what was paid to the owner. */}
+          <KpiTile label="Admin wallet" value={<Money value={summary.adminWalletBalance} size="inherit" />} icon={faWallet} color={status.good} hint="Cash in admin's hands" />
         </Grid>
 
         {/* Row 2: paid test slips per service in the selected period; already inside Gross collected. */}

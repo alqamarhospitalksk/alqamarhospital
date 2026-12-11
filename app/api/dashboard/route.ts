@@ -6,6 +6,7 @@ import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
 import { storeRefundsForPeriod } from "../../../lib/store-refunds";
 import { drawerSummary } from "../../../lib/operator-drawer";
+import { adminWallet } from "../../../lib/admin-wallet";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
 
 
@@ -332,6 +333,8 @@ export async function GET(request: Request) {
     nicuNow,
     emergencyVisits,
     operatorCash,
+    // Cash management holds right now (confirmed handovers less owner payouts); not tied to the period picker.
+    adminWalletBalance: (await adminWallet()).balance,
     otCasesInPeriod,
     opdReturns: { count: opdReturned._count._all, amount: serializeAmount(opdReturned._sum.consultationFee ?? 0) },
     opdDiscounts: { count: opdDiscounted._count._all, amount: serializeAmount(opdDiscounted._sum.discountAmount ?? 0) },

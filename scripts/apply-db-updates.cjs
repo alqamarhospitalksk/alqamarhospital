@@ -439,6 +439,24 @@ const updates = [
       ]);
     },
   },
+  // Same statement as prisma/migrations/20261212180000_owner_payouts/migration.sql.
+  // Cash management pays out to the owners, taken from the admin wallet. A new table only.
+  {
+    name: "owner payouts",
+    needed: async (conn) => !(await tableExists(conn, "owner_payouts")),
+    run: async (conn) => {
+      await conn.query(`CREATE TABLE \`owner_payouts\` (
+        \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+        \`amount\` DECIMAL(14, 2) NOT NULL,
+        \`note\` VARCHAR(255) NULL,
+        \`split_json\` TEXT NOT NULL,
+        \`created_by_id\` INTEGER NULL,
+        \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        INDEX \`owner_payouts_created_at_idx\`(\`created_at\`),
+        PRIMARY KEY (\`id\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    },
+  },
 ];
 
 async function connect(ssl) {
