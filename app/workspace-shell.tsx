@@ -5,7 +5,7 @@ import { usePolling } from "./use-polling";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBars, faBed, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClipboardCheck, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBars, faBed, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClipboardCheck, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -29,6 +29,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Payouts", icon: faFileInvoiceDollar, href: "/payouts", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Cash received", icon: faVault, href: "/handovers", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Expenses", icon: faCoins, href: "/expenses", roles: ["MANAGEMENT"], group: "Finance" },
+  { label: "Fixed assets", icon: faLandmark, href: "/fixed-assets", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Doctors", icon: faUserDoctor, href: "/doctors", roles: ["MANAGEMENT"], group: "People" },
   { label: "Employees", icon: faUserTie, href: "/employees", roles: ["MANAGEMENT"], group: "People" },
   { label: "User access", icon: faShieldHalved, href: "/users", roles: ["MANAGEMENT"], group: "People" },

@@ -1043,3 +1043,41 @@ model MedicinePurchaseReturnItem {
 
   @@map("medicine_purchase_return_items")
 }
+
+// Fixed assets owned by the hospital and the shareholders who funded them. A register of values only: it never
+// creates income or expense. A shareholder's value is the sum of what they put into each asset.
+model Shareholder {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique @db.VarChar(120)
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  shares      FixedAssetShare[]
+
+  @@map("shareholders")
+}
+
+model FixedAsset {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(150)
+  totalValue  Decimal  @map("total_value") @db.Decimal(14, 2)
+  note        String?  @db.VarChar(255)
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  shares      FixedAssetShare[]
+
+  @@map("fixed_assets")
+}
+
+// What one shareholder contributed to one asset. The shares of an asset add up to its total value.
+model FixedAssetShare {
+  id            Int         @id @default(autoincrement())
+  assetId       Int         @map("asset_id")
+  shareholderId Int         @map("shareholder_id")
+  amount        Decimal     @db.Decimal(14, 2)
+  asset         FixedAsset  @relation(fields: [assetId], references: [id])
+  shareholder   Shareholder @relation(fields: [shareholderId], references: [id])
+
+  @@unique([assetId, shareholderId])
+  @@index([shareholderId])
+  @@map("fixed_asset_shares")
+}
