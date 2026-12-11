@@ -6,7 +6,6 @@ import { Badge, Box, Button, Flex, Heading, HStack, Input, Link, NativeSelect, T
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../confirm-dialog";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -38,14 +37,14 @@ function fefoCost(med: Medicine, units: number) {
 function fefoPrice(med: Medicine, units: number) {
   let remaining = units;
   let total = 0;
-  const parts: { quantity: number; unitPrice: number }[] = [];
+  const parts: { quantity: number; unitPrice: number; unitCost: number }[] = [];
   for (const batch of med.sellableBatches) {
     if (remaining <= 0) break;
     const take = Math.min(remaining, batch.quantity);
     total += Math.round(take * batch.unitPrice * 100) / 100;
     const last = parts[parts.length - 1];
-    if (last && last.unitPrice === batch.unitPrice) last.quantity += take;
-    else parts.push({ quantity: take, unitPrice: batch.unitPrice });
+    if (last && last.unitPrice === batch.unitPrice && last.unitCost === batch.unitCost) last.quantity += take;
+    else parts.push({ quantity: take, unitPrice: batch.unitPrice, unitCost: batch.unitCost });
     remaining -= take;
   }
   return { total: Math.round(total * 100) / 100, parts };
@@ -53,8 +52,21 @@ function fefoPrice(med: Medicine, units: number) {
 
 // The price the next unit sells at (the first batch a sale draws from).
 const nextPrice = (med: Medicine) => med.sellableBatches[0]?.unitPrice ?? null;
-const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-type SaleLine = { medicineItemId: string; quantities: Record<string, string>; search: string };
+// What the store paid for one unit, as the bare number shown when the seller hovers over the sale price.
+const costLabel = (unitCost: number) => String(Number(unitCost.toFixed(2)));
+
+// A line's discount can never be more than its profit, so the choices are whole 5% steps up to the profit margin
+// (profit as a share of the sale price): a medicine bought at 40 and sold at 50 has a 20% margin, so 5/10/15/20%.
+const DISCOUNT_STEP = 5;
+function maxDiscountPercent(med: Medicine, units: number) {
+  const total = fefoPrice(med, units).total;
+  if (!(total > 0)) return 0;
+  const margin = ((total - fefoCost(med, units)) / total) * 100;
+  return Math.max(0, Math.floor(margin / DISCOUNT_STEP + 1e-9) * DISCOUNT_STEP);
+}
+// Rounded down to the paisa so the discount can never creep above the profit.
+const discountAmountFor = (lineTotal: number, percent: number) => Math.floor(lineTotal * percent + 1e-9) / 100;
+type SaleLine = { medicineItemId: string; quantities: Record<string, string>; search: string; discountPercent: string };
 type HospitalSettings = { name: string; logoDataUrl?: string | null };
 type Sale = {
   saleNumber: string;
@@ -86,7 +98,7 @@ const purposeLabels: Record<string, string> = { WARD: "Ward medicine", OT: "OT m
 type SaleHistoryItem = Sale & { id: number; createdAt: string; status: string };
 type HistoryRange = "ALL" | "TODAY" | "WEEK" | "MONTH";
 
-const emptyLine: SaleLine = { medicineItemId: "", quantities: {}, search: "" };
+const emptyLine: SaleLine = { medicineItemId: "", quantities: {}, search: "", discountPercent: "" };
 
 function withinHistoryRange(createdAt: string, range: HistoryRange) {
   if (range === "ALL") return true;
@@ -136,14 +148,12 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [walkInName, setWalkInName] = useState("");
   const [useWalkIn, setUseWalkIn] = useState(false);
   const [lines, setLines] = useState<SaleLine[]>([{ ...emptyLine }]);
-  const [discount, setDiscount] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
   const [inPatient, setInPatient] = useState<InPatient | null>(null);
   const [inPatientError, setInPatientError] = useState<string | null>(null);
   const [purpose, setPurpose] = useState(otCaseParam ? "OT" : "WARD");
-  const [confirm, confirmDialog] = useConfirm();
 
   // `query` is "admissionId=…" or "otCaseId=…".
   async function loadInPatient(query: string) {
@@ -275,6 +285,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       medicineItemId,
       quantities: baseOption ? { [baseOption.key]: "1" } : {},
       search: medicine?.name ?? "",
+      discountPercent: "",
     });
     setOpenMedicineDropdown(null);
   }
@@ -295,12 +306,23 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
     const med = medicines.find((m) => String(m.id) === l.medicineItemId);
     return sum + (med ? fefoPrice(med, lineUnits(l, med)).total : 0);
   }, 0);
-  const total = Math.max(0, subtotal - Number(discount || 0));
+
+  // The discount chosen for one line, held to what the line's profit allows (the quantity can change the
+  // margin after a percentage was picked, e.g. when the sale reaches a more expensive batch).
+  function lineDiscount(line: SaleLine, med: Medicine | undefined) {
+    if (!med) return { percent: 0, max: 0, amount: 0 };
+    const units = lineUnits(line, med);
+    const max = maxDiscountPercent(med, units);
+    const percent = Math.min(Number(line.discountPercent || 0), max);
+    return { percent, max, amount: discountAmountFor(fefoPrice(med, units).total, percent) };
+  }
+  const discount = Math.round(lines.reduce((sum, l) => sum + lineDiscount(l, medicines.find((m) => String(m.id) === l.medicineItemId)).amount, 0) * 100) / 100;
+  const total = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
 
   function resetForm() {
     setPatientId(""); setWalkInName(""); setUseWalkIn(false);
     setLines([{ ...emptyLine }]);
-    setDiscount(""); setDiscountReason(""); setPaymentMethod("CASH");
+    setDiscountReason(""); setPaymentMethod("CASH");
     setPatientSearch(""); setSelectedPatient(null); setPatientResults([]); setPatientHistory(null);
   }
 
@@ -329,62 +351,6 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       const med = medicines.find((m) => String(m.id) === l.medicineItemId);
       return { medicineItemId: Number(l.medicineItemId), quantity: lineUnits(l, med) };
     });
-    // Cost and margin are not shown on this page, but a discount that eats more than the profit
-    // (a sale at a loss) needs the seller's explicit OK. In-patient credit sales have no discount.
-    if (!inPatient) {
-      const discountAmount = Number(discount || 0);
-      if (!Number.isFinite(discountAmount) || discountAmount < 0) {
-        toast.error("Enter a valid discount amount.");
-        return;
-      }
-      // The discount is in PKR, so "more than 100%" is any amount above the sale total. That is never allowed.
-      if (discountAmount > subtotal) {
-        toast.error(`The discount (PKR ${discountAmount.toLocaleString("en-PK")}) is more than the sale total (PKR ${subtotal.toLocaleString("en-PK")}). Reduce it to ${subtotal.toLocaleString("en-PK")} or less.`);
-        return;
-      }
-      const cost = validLines.reduce((sum, l) => {
-        const med = medicines.find((m) => String(m.id) === l.medicineItemId);
-        return med ? sum + fefoCost(med, lineUnits(l, med)) : sum;
-      }, 0);
-      if (discountAmount > subtotal - cost) {
-        const free = discountAmount >= subtotal;
-        const margin = subtotal - cost;
-        const loss = discountAmount - margin;
-        // Cost and margin are shown only here, to the person who has to approve the loss.
-        const figures: [string, string, boolean?][] = [
-          ["Sale amount", pkr(subtotal)],
-          ["Cost (what the store paid)", pkr(cost)],
-          ["Margin (profit before discount)", pkr(margin)],
-          ["Discount given", pkr(discountAmount)],
-          ["Customer pays", pkr(subtotal - discountAmount)],
-          ["Loss to the store", pkr(loss), true],
-        ];
-        const proceed = await confirm({
-          title: free ? "Giving this away free?" : "Discount is more than the profit",
-          message: (
-            <Box>
-              <Text fontSize="sm" color="#3e5e58" lineHeight="1.6" mb="3">
-                {free
-                  ? "This discount covers the whole bill, so the customer pays nothing and the store loses what it paid for this medicine."
-                  : "This discount is more than the profit on this sale, so the store will sell below what it paid for the medicine."}{" "}
-                Do you want to proceed?
-              </Text>
-              <Box border="1px solid #e2e9e6" borderRadius="10px" overflow="hidden">
-                {figures.map(([label, value, bad]) => (
-                  <Flex key={label} justify="space-between" gap="3" px="3" py="2" fontSize="sm" borderBottom="1px solid #edf2f0" bg={bad ? "#fdf0f2" : "white"}>
-                    <Text color={bad ? "#a34258" : "#3e5e58"} fontWeight={bad ? "800" : "600"}>{label}</Text>
-                    <Text color={bad ? "#a34258" : "#123d3b"} fontWeight="800" whiteSpace="nowrap">{value}</Text>
-                  </Flex>
-                ))}
-              </Box>
-            </Box>
-          ),
-          confirmLabel: "Proceed with sale",
-          tone: "danger",
-        });
-        if (!proceed) return;
-      }
-    }
     setSaving(true);
     try {
       const res = await fetch("/api/medical-store/sales", {
@@ -397,7 +363,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                 patientId: useWalkIn ? null : Number(patientId),
                 customerName: useWalkIn ? walkInName.trim() : null,
                 lines: saleLines,
-                discount: Number(discount || 0),
+                discount,
                 discountReason,
                 paymentMethod,
               }
@@ -632,6 +598,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                   <Table.ColumnHeader>Price</Table.ColumnHeader>
                   <Table.ColumnHeader>Quantity (by level)</Table.ColumnHeader>
                   <Table.ColumnHeader>Total Units</Table.ColumnHeader>
+                  {!inPatientMode && <Table.ColumnHeader>Discount</Table.ColumnHeader>}
                   <Table.ColumnHeader>Line Total</Table.ColumnHeader>
                   <Table.ColumnHeader></Table.ColumnHeader>
                 </Table.Row>
@@ -708,11 +675,12 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                           // Older stock keeps its old price, so a line can draw from two prices: show how it splits.
                           if (priced.parts.length > 1) {
                             return priced.parts.map((part) => (
-                              <Text key={`${part.unitPrice}-${part.quantity}`} fontSize="xs" whiteSpace="nowrap">{part.quantity} × PKR {part.unitPrice}</Text>
+                              <Text key={`${part.unitPrice}-${part.quantity}`} fontSize="xs" whiteSpace="nowrap" title={costLabel(part.unitCost)}>{part.quantity} × PKR {part.unitPrice}</Text>
                             ));
                           }
                           const price = nextPrice(med);
-                          return price != null ? `PKR ${price}` : "—";
+                          // Hovering shows what the store paid for it: just the number.
+                          return price != null ? <span title={costLabel(med.sellableBatches[0].unitCost)}>PKR {price}</span> : "—";
                         })()}
                       </Table.Cell>
                       <Table.Cell minW="220px">
@@ -736,7 +704,26 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                       <Table.Cell fontSize="sm" fontWeight="700" color="#126b68">
                         {units > 0 ? `${units} ${med?.unit.toLowerCase() ?? "units"}` : "—"}
                       </Table.Cell>
-                      <Table.Cell fontWeight="700">{med ? `PKR ${fefoPrice(med, units).total.toFixed(2)}` : "—"}</Table.Cell>
+                      {!inPatientMode && (
+                        <Table.Cell>
+                          {(() => {
+                            const { percent, max } = lineDiscount(line, med);
+                            const choices = Array.from({ length: max / DISCOUNT_STEP }, (_, i) => (i + 1) * DISCOUNT_STEP);
+                            return (
+                              <NativeSelect.Root size="xs" w="84px" disabled={!med || choices.length === 0}>
+                                <NativeSelect.Field value={String(percent)} onChange={(e) => updateLine(index, { discountPercent: e.target.value })}>
+                                  <option value="0">None</option>
+                                  {choices.map((choice) => <option key={choice} value={choice}>{choice}%</option>)}
+                                </NativeSelect.Field>
+                              </NativeSelect.Root>
+                            );
+                          })()}
+                        </Table.Cell>
+                      )}
+                      <Table.Cell fontWeight="700">
+                        {med ? `PKR ${(fefoPrice(med, units).total - lineDiscount(line, med).amount).toFixed(2)}` : "—"}
+                        {med && lineDiscount(line, med).amount > 0 && <Text fontSize="xs" fontWeight="600" color="#a34258">− PKR {lineDiscount(line, med).amount.toFixed(2)}</Text>}
+                      </Table.Cell>
                       <Table.Cell>
                         <Button size="xs" variant="ghost" color="#a34258" onClick={() => removeLine(index)} disabled={lines.length === 1}>
                           <FontAwesomeIcon icon={faTrash} />
@@ -767,7 +754,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
           <HStack gap="3" mb="5" flexWrap="wrap" align="end">
             <Box>
               <Text fontSize="sm" fontWeight="700" mb="2">Discount (PKR)</Text>
-              <Input type="number" min="0" w="140px" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+              <Input w="140px" value={discount.toFixed(2)} readOnly bg="#f5f7f8" title="Chosen per medicine in the Discount column" />
             </Box>
             <Box flex="1" minW="200px">
               <Text fontSize="sm" fontWeight="700" mb="2">Discount Reason</Text>
@@ -908,7 +895,6 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
         </Box>
       </Box>
 
-      {confirmDialog}
       {showSlipModal && sale && (
         <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
           <Box bg="white" borderRadius="16px" w="full" maxW="480px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">

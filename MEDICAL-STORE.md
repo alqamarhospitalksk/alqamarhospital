@@ -34,7 +34,8 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 ### Sell Medicine (POS) — `/medical-store/sell`
 - Select a registered patient (search by MR#/name) or type a walk-in customer name.
 - Add medicine lines; quantity is entered per packaging level (e.g. "2 Strips + 3 loose tablets"). Live stock and price shown per line.
-- Optional discount in PKR (a reason is required if the discount is greater than zero).
+- Optional discount, chosen **per medicine line** from a dropdown of 5% steps up to that line's profit margin (profit as a share of the sale price: bought at 40, sold at 50 is a 20% margin, so 5/10/15/20%). The sale never goes below cost, and the server refuses a discount larger than the profit. The sale's discount is the sum of the lines; a reason is required if it is greater than zero.
+- Hovering the sale price on a line shows what the store paid for it (just the number).
 - Payment method: Cash / Card / Bank Transfer / Online.
 - "Complete Sale" posts the transaction and opens a printable 80mm receipt with a daily token number.
 - Recent Sales table with a re-print button. In-patient credit sales show their admission number and whether they are paid yet.
@@ -74,7 +75,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 
 ### Reports — `/medical-store/reports`
 - Date-range picker (Daily/Weekly/Monthly presets or custom range).
-- Stat tiles: Sales Revenue, Net Revenue (after sale returns), Purchases Cost, Purchase Returns, current Stock Value (live snapshot at purchase cost), Discounts Given.
+- Stat tiles: Sales (with known cost), Cost of medicines sold, Profit, Profit margin, Purchases Cost, Purchase Returns, current Stock Value (live snapshot at purchase cost), Discounts Given.
 - Tables: Top-Selling Medicines, Sales by Category, Purchases by Supplier.
 
 ---

@@ -189,6 +189,9 @@ export async function POST(request: Request) {
 
       const subtotal = Math.round(saleItemsData.reduce((sum, i) => sum + i.total, 0) * 100) / 100;
       if (discount > subtotal) throw new Error("Discount cannot exceed the subtotal.");
+      // A discount may take away the profit but never more: the store does not sell below what it paid.
+      const cost = saleItemsData.reduce((sum, i) => sum + i.quantity * i.costPriceAtSale, 0);
+      if (discount > subtotal - cost + 0.005) throw new Error("The discount cannot be more than the profit on this sale.");
       const total = Math.round((subtotal - discount) * 100) / 100;
 
       const now = new Date();
