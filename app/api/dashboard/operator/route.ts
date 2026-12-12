@@ -109,7 +109,7 @@ export async function GET(request: Request) {
     }),
     db.emergencyVisit.findMany({
       where: { visitDate: { gte: dateColStart, lt: dateColEnd } },
-      select: { id: true, createdAt: true, dailyToken: true, reason: true, patient: { select: { name: true, mrNumber: true } } },
+      select: { id: true, createdAt: true, dailyToken: true, reason: true, walkInName: true, patient: { select: { name: true, mrNumber: true } } },
     }),
     db.admission.count({ where: { status: { in: ACTIVE_STATUSES } } }),
     db.admission.count({ where: { status: "INVOICED" } }),
@@ -225,7 +225,7 @@ export async function GET(request: Request) {
   const activity = [
     ...visits.map((v) => ({ kind: "OPD", at: v.createdAt, patient: v.patient.name, mrNumber: v.patient.mrNumber, detail: `Token ${v.dailyToken} · ${v.doctor.name}` })),
     ...receipts.map((r) => ({ kind: "TEST", at: r.createdAt, patient: receiptPatient(r).name, mrNumber: receiptPatient(r).mrNumber, detail: `${serviceLabels[r.module] ?? r.module}: ${r.items.map((i) => i.nameAtSale).join(", ")}${r.admissionId ? " (in-patient)" : ""}` })),
-    ...emergencies.map((e) => ({ kind: "EMERGENCY", at: e.createdAt, patient: e.patient.name, mrNumber: e.patient.mrNumber, detail: e.reason })),
+    ...emergencies.map((e) => ({ kind: "EMERGENCY", at: e.createdAt, patient: e.patient?.name ?? e.walkInName ?? "Walk-in", mrNumber: e.patient?.mrNumber ?? "", detail: e.reason })),
     ...admittedToday.map((a) => ({ kind: "ADMISSION", at: a.admittedAt, patient: a.patient.name, mrNumber: a.patient.mrNumber, detail: `${a.admissionNumber} · ${a.roomLabel}` })),
     ...otNewToday.map((o) => ({ kind: "OT", at: o.createdAt, patient: o.patient.name, mrNumber: o.patient.mrNumber, detail: `${o.caseNumber}${o.procedureName ? ` · ${o.procedureName}` : ""}` })),
   ]

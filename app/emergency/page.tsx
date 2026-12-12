@@ -28,6 +28,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { WALK_IN_NAME_MAX } from "../../lib/walk-in";
 
 type Patient = {
   id: number;
@@ -76,6 +77,9 @@ export default function EmergencyPage() {
   const [historyVisits, setHistoryVisits] = useState<Visit[]>([]);
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
   const [patientId, setPatientId] = useState("");
+  // A walk-in is typed by name only: no patient record, MR number or registration.
+  const [mode, setMode] = useState<"PATIENT" | "WALKIN">("PATIENT");
+  const [walkInName, setWalkInName] = useState("");
   const [reason, setReason] = useState("");
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
@@ -151,6 +155,10 @@ export default function EmergencyPage() {
   }, []);
 
   async function createVisit() {
+    if (mode === "WALKIN" && !walkInName.trim()) {
+      toast.error("Enter the walk-in patient's name.");
+      return;
+    }
     if (!reason.trim()) {
       toast.error("Enter the reason for this minor emergency visit.");
       return;
@@ -161,7 +169,12 @@ export default function EmergencyPage() {
       const response = await fetch("/api/emergency", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patientId, reason: reason.trim(), amount: Number(amount || 0), paymentMethod }),
+        body: JSON.stringify({
+          ...(mode === "WALKIN" ? { walkInName: walkInName.trim() } : { patientId }),
+          reason: reason.trim(),
+          amount: Number(amount || 0),
+          paymentMethod,
+        }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -170,7 +183,7 @@ export default function EmergencyPage() {
       }
       setVisit(result.visit);
       setShowSlipModal(true);
-      setPatientId(""); setReason(""); setAmount(""); setPaymentMethod("CASH");
+      setPatientId(""); setWalkInName(""); setReason(""); setAmount(""); setPaymentMethod("CASH");
       setPatientSearch(""); setSelectedPatient(null); setPatientResults([]);
       await loadInitialData();
     } catch {
@@ -195,6 +208,8 @@ export default function EmergencyPage() {
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
     const date = new Date().toLocaleDateString("en-GB");
     const age = computeAge(visit.patient.dateOfBirth);
+    // A walk-in has no patient record, so there is no MR number, father name, age or gender to print.
+    const isWalkIn = !visit.patient.mrNumber;
     const copyLabel = copyType === "MINOR_OT" ? "Minor OT Copy" : "Patient Copy";
 
     const method = visit.paymentMethod || "CASH";
@@ -237,7 +252,7 @@ export default function EmergencyPage() {
       <div class="meta">Visit #: ${escapeHtml(visit.visitNumber)}<br>Date: ${escapeHtml(date)}</div>
       <div class="rule"></div>
       <div class="token">TOKEN #${escapeHtml(String(visit.dailyToken))}</div>
-      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>Father Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}</div>
+      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}${isWalkIn ? "" : `<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>Father Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}`}</div>
       <div class="rule"></div>
       <div class="patient"><strong>Reason:</strong> ${escapeHtml(visit.reason)}</div>
       <div class="rule"></div>
@@ -283,18 +298,57 @@ export default function EmergencyPage() {
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         {/* Create Slip Form */}
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" boxShadow="0 2px 12px rgba(14,36,32,0.04)" p={{ base: "20px", md: "28px" }} mb="8">
-          <HStack mb="2">
+          <HStack mb="4" gap="3" flexWrap="wrap">
             <Flex w="36px" h="36px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
               <FontAwesomeIcon icon={faKitMedical} />
             </Flex>
             <Heading size="sm">Record Minor Emergency Visit</Heading>
+            {/* Two modes: search a registered patient, or a name-only walk-in. The selected one is dark green. */}
+            <Button
+              size="xs"
+              variant={mode === "PATIENT" ? "solid" : "outline"}
+              bg={mode === "PATIENT" ? "#123d3b" : undefined}
+              color={mode === "PATIENT" ? "white" : "#126b68"}
+              borderColor="#c8dad5"
+              aria-pressed={mode === "PATIENT"}
+              onClick={() => setMode("PATIENT")}
+            >
+              <FontAwesomeIcon icon={faUser} />
+              &nbsp; Registered Patients
+            </Button>
+            <Button
+              size="xs"
+              variant={mode === "WALKIN" ? "solid" : "outline"}
+              bg={mode === "WALKIN" ? "#123d3b" : undefined}
+              color={mode === "WALKIN" ? "white" : "#126b68"}
+              borderColor="#c8dad5"
+              aria-pressed={mode === "WALKIN"}
+              onClick={() => setMode("WALKIN")}
+            >
+              <FontAwesomeIcon icon={faUser} />
+              &nbsp; Walk-in Emergency Patients
+            </Button>
           </HStack>
 
           <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="5" mb="5">
             <Box position="relative" ref={patientSearchRef}>
               <Text fontSize="sm" fontWeight="700" mb="2">
-                Select Patient
+                {mode === "WALKIN" ? "Walk-in Patient Name" : "Select Patient"}
               </Text>
+              {mode === "WALKIN" ? (
+                <>
+                  <Input
+                    placeholder="Type the patient's name"
+                    value={walkInName}
+                    maxLength={WALK_IN_NAME_MAX}
+                    onChange={(e) => setWalkInName(e.target.value)}
+                    fontSize="sm"
+                  />
+                  <Text fontSize="10px" color="#77908b" mt="1">
+                    Name only: no registration or MR number is made
+                  </Text>
+                </>
+              ) : (<>
               <Box position="relative">
                 <Input
                   placeholder="Search by MR number or patient name…"
@@ -373,6 +427,7 @@ export default function EmergencyPage() {
                   Type MR number or patient name to search
                 </Text>
               )}
+              </>)}
             </Box>
 
             <Box>
@@ -419,7 +474,7 @@ export default function EmergencyPage() {
             <Button
               onClick={createVisit}
               loading={saving}
-              disabled={!patientId || !reason.trim()}
+              disabled={(mode === "WALKIN" ? !walkInName.trim() : !patientId) || !reason.trim()}
               bg="#11695e"
               color="white"
               h="46px"
@@ -497,7 +552,7 @@ export default function EmergencyPage() {
                           {item.patient.name}
                         </Text>
                         <Text fontSize="xs" color="#77908b">
-                          MR: {item.patient.mrNumber}
+                          {item.patient.mrNumber ? `MR: ${item.patient.mrNumber}` : "Walk-in"}
                         </Text>
                       </Table.Cell>
                       <Table.Cell fontSize="sm" color="#556e68" maxW="260px">
@@ -692,24 +747,30 @@ export default function EmergencyPage() {
                         Patient Information
                       </Text>
                       <HStack columnGap="4" rowGap="0.5" wrap="wrap" fontSize="xs" color="#123d3b">
-                        <Text>
-                          MR #: <Box as="span" fontWeight="800">{visit.patient.mrNumber}</Box>
-                        </Text>
+                        {visit.patient.mrNumber && (
+                          <Text>
+                            MR #: <Box as="span" fontWeight="800">{visit.patient.mrNumber}</Box>
+                          </Text>
+                        )}
                         <Text>
                           Visit #: <Box as="span" fontWeight="800">{visit.visitNumber}</Box>
                         </Text>
                         <Text>
                           Name: <Box as="span" fontWeight="800">{visit.patient.name}</Box>
                         </Text>
-                        <Text>
-                          Father Name: <Box as="span" fontWeight="800">{visit.patient.fatherName || "—"}</Box>
-                        </Text>
-                        <Text>
-                          Age: <Box as="span" fontWeight="800">{computeAge(visit.patient.dateOfBirth)}</Box>
-                        </Text>
-                        <Text>
-                          Gender: <Box as="span" fontWeight="800">{visit.patient.gender || "—"}</Box>
-                        </Text>
+                        {visit.patient.mrNumber && (
+                          <>
+                            <Text>
+                              Father Name: <Box as="span" fontWeight="800">{visit.patient.fatherName || "—"}</Box>
+                            </Text>
+                            <Text>
+                              Age: <Box as="span" fontWeight="800">{computeAge(visit.patient.dateOfBirth)}</Box>
+                            </Text>
+                            <Text>
+                              Gender: <Box as="span" fontWeight="800">{visit.patient.gender || "—"}</Box>
+                            </Text>
+                          </>
+                        )}
                         <Text>
                           Date: <Box as="span" fontWeight="800">{new Date().toLocaleDateString("en-GB")}</Box>
                         </Text>

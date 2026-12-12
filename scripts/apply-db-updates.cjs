@@ -472,6 +472,20 @@ const updates = [
       if (!(await columnExists(conn, "expenses", "from_admin_wallet"))) await conn.query("ALTER TABLE `expenses` ADD COLUMN `from_admin_wallet` BOOLEAN NOT NULL DEFAULT false");
     },
   },
+  // Same statements as prisma/migrations/20261212220000_emergency_walkin/migration.sql.
+  // A walk-in at Minor Emergency is entered by name only, with no patient record. Existing visits keep their patient.
+  {
+    name: "emergency walk-in by name only",
+    needed: async (conn) =>
+      !(await columnExists(conn, "emergency_visits", "walk_in_name")) ||
+      (await conn.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'emergency_visits' AND column_name = 'patient_id' AND is_nullable = 'NO'")).length > 0,
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `emergency_visits` MODIFY `patient_id` INTEGER NULL");
+      if (!(await columnExists(conn, "emergency_visits", "walk_in_name"))) {
+        await conn.query("ALTER TABLE `emergency_visits` ADD COLUMN `walk_in_name` VARCHAR(150) NULL");
+      }
+    },
+  },
 ];
 
 async function connect(ssl) {

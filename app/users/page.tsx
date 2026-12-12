@@ -5,7 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faGaugeHigh, faKey, faPlus, faShieldHalved, faUser, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faGaugeHigh, faKey, faPen, faPlus, faShieldHalved, faUser, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type User = {
@@ -28,6 +28,10 @@ export default function UsersPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [resettingId, setResettingId] = useState<number | null>(null);
+  // The account whose name is being edited. Only the name can change: not the username, role or password.
+  const [editing, setEditing] = useState<User | null>(null);
+  const [editName, setEditName] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const [resetResult, setResetResult] = useState<{ user: string; password: string } | null>(null);
 
   async function loadUsers() {
@@ -71,6 +75,37 @@ export default function UsersPage() {
       toast.error("Unable to reach the clinic server.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openEditModal(user: User) {
+    setEditing(user);
+    // Accounts made before names existed have none: start from the username so the box is never blank.
+    setEditName(user.name || user.username);
+  }
+
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+    setRenaming(true);
+    try {
+      const response = await fetch(`/api/users/${editing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editName }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to update the name.");
+        return;
+      }
+      toast.success(`${editing.username}'s name was updated.`);
+      setEditing(null);
+      await loadUsers();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setRenaming(false);
     }
   }
 
@@ -234,6 +269,16 @@ export default function UsersPage() {
                       </Table.Cell>
                       <Table.Cell textAlign="right">
                         <HStack gap="2" justify="flex-end">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            borderColor="#c8dad5"
+                            color="#126b68"
+                            onClick={() => openEditModal(user)}
+                          >
+                            <FontAwesomeIcon icon={faPen} />
+                            &nbsp; Edit
+                          </Button>
                           <Button
                             size="xs"
                             variant="outline"
@@ -414,6 +459,58 @@ export default function UsersPage() {
                 </Button>
                 <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   Create Account
+                </Button>
+              </Flex>
+            </form>
+          </Box>
+        </Flex>
+      )}
+
+      {/* Edit Name Modal */}
+      {editing && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="460px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="28px" py="20px" bg="#123d3b" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faPen} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">Edit Staff Name</Heading>
+                  <Text fontSize="xs" color="#a8c5bd">
+                    Username and password stay the same.
+                  </Text>
+                </Box>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setEditing(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <form onSubmit={saveName}>
+              <Box p="28px">
+                <Grid templateColumns="1fr" gap="5">
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Full Name</Field.Label>
+                    <Input
+                      autoFocus
+                      maxLength={150}
+                      value={editName}
+                      onChange={(event) => setEditName(event.target.value)}
+                    />
+                  </Field.Root>
+                  <Field.Root>
+                    <Field.Label fontWeight="700">Username</Field.Label>
+                    <Input value={editing.username} readOnly disabled />
+                    <Field.HelperText>The username is the login and cannot be changed.</Field.HelperText>
+                  </Field.Root>
+                </Grid>
+              </Box>
+              <Flex justify="flex-end" gap="3" px="28px" py="18px" bg="#f7faf9" borderTop="1px solid #e2e9e6">
+                <Button type="button" variant="outline" borderColor="#c8dad5" onClick={() => setEditing(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={renaming} disabled={!editName.trim() || editName.trim() === (editing.name || editing.username)} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                  Save Name
                 </Button>
               </Flex>
             </form>

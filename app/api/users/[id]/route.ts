@@ -25,6 +25,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     } catch { return NextResponse.json({ error: "User not found." }, { status: 404 }); }
   }
 
+  // Rename only: the username (the login) and the password are never changed here.
+  if (typeof body?.name === "string") {
+    const name = body.name.replace(/\s+/g, " ").trim();
+    if (!name) return NextResponse.json({ error: "Enter the staff member's name." }, { status: 400 });
+    if (name.length > 150) return NextResponse.json({ error: "The name can be at most 150 characters." }, { status: 400 });
+    const existing = await db.user.findUnique({ where: { id }, select: { name: true } });
+    if (!existing) return NextResponse.json({ error: "User not found." }, { status: 404 });
+    const user = await db.user.update({ where: { id }, data: { name } });
+    await db.auditLog.create({ data: { action: "UPDATE", entity: "User", entityId: String(id), userId: currentUser.id, beforeJson: JSON.stringify({ name: existing.name }), afterJson: JSON.stringify({ name }) } });
+    return NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role, active: user.active, createdAt: user.createdAt } });
+  }
+
   const active = Boolean(body?.active);
   if (id === currentUser.id && !active) return NextResponse.json({ error: "You cannot deactivate your own account." }, { status: 400 });
   try {

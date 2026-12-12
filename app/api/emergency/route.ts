@@ -4,9 +4,31 @@ import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { runTransaction } from "../../../lib/transaction";
 import { toDateColumnBoundary } from "../../../lib/date-range";
+import { WALK_IN_NAME_MAX } from "../../../lib/walk-in";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
+
+type VisitPatientSource = {
+  walkInName: string | null;
+  patient: { name: string; mrNumber: string; fatherName: string; gender: string; cnic: string | null; dateOfBirth: Date | null } | null;
+};
+
+// A walk-in has no patient record, so it has no MR number, father name, gender or age: those come back
+// empty and the slip leaves them out.
+function emergencyPatient(visit: VisitPatientSource) {
+  if (visit.patient) {
+    return {
+      name: visit.patient.name,
+      mrNumber: visit.patient.mrNumber,
+      fatherName: visit.patient.fatherName,
+      gender: visit.patient.gender,
+      cnic: visit.patient.cnic,
+      dateOfBirth: visit.patient.dateOfBirth,
+    };
+  }
+  return { name: visit.walkInName || "Walk-in", mrNumber: "", fatherName: "", gender: "", cnic: null, dateOfBirth: null };
+}
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -21,25 +43,16 @@ export async function GET() {
   });
 
   return NextResponse.json({
-    visits: visits
-      .filter((v) => v.patient != null)
-      .map((v) => ({
-        id: v.id,
-        visitNumber: v.visitNumber,
-        dailyToken: v.dailyToken,
-        visitDate: v.visitDate,
-        reason: v.reason,
-        amount: v.amount.toString(),
-        paymentMethod: v.payments[0]?.method ?? "CASH",
-        patient: {
-          name: v.patient.name,
-          mrNumber: v.patient.mrNumber,
-          fatherName: v.patient.fatherName,
-          gender: v.patient.gender,
-          cnic: v.patient.cnic,
-          dateOfBirth: v.patient.dateOfBirth,
-        },
-      })),
+    visits: visits.map((v) => ({
+      id: v.id,
+      visitNumber: v.visitNumber,
+      dailyToken: v.dailyToken,
+      visitDate: v.visitDate,
+      reason: v.reason,
+      amount: v.amount.toString(),
+      paymentMethod: v.payments[0]?.method ?? "CASH",
+      patient: emergencyPatient(v),
+    })),
   });
 }
 
@@ -50,19 +63,24 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   const body = await request.json().catch(() => null);
-  const patientId = Number(body?.patientId);
+  const walkInName = text(body?.walkInName).replace(/\s+/g, " ");
+  const isWalkIn = walkInName.length > 0;
+  const patientId = isWalkIn ? null : Number(body?.patientId);
   const reason = text(body?.reason);
   const amount = Number(body?.amount);
   const paymentMethod = text(body?.paymentMethod) || "CASH";
 
-  if (!Number.isInteger(patientId) || !reason || !Number.isFinite(amount) || amount < 0 || !methods.includes(paymentMethod)) {
-    return NextResponse.json({ error: "Select a patient, enter a reason, a valid amount, and a valid payment method." }, { status: 400 });
+  if (walkInName.length > WALK_IN_NAME_MAX) {
+    return NextResponse.json({ error: `The walk-in name can be at most ${WALK_IN_NAME_MAX} characters.` }, { status: 400 });
+  }
+  if ((!isWalkIn && !Number.isInteger(patientId)) || !reason || !Number.isFinite(amount) || amount < 0 || !methods.includes(paymentMethod)) {
+    return NextResponse.json({ error: "Select a patient (or enter a walk-in name), enter a reason, a valid amount, and a valid payment method." }, { status: 400 });
   }
 
   try {
     const visit = await runTransaction(async (transaction) => {
-      const patient = await transaction.patient.findUnique({ where: { id: patientId } });
-      if (!patient) throw new Error("Patient not found.");
+      const patient = isWalkIn ? null : await transaction.patient.findUnique({ where: { id: patientId as number } });
+      if (!isWalkIn && !patient) throw new Error("Patient not found.");
 
       const now = new Date();
       const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -91,7 +109,7 @@ export async function POST(request: Request) {
       const visitNumber = `EMG-${dateKey.replaceAll("-", "")}-${String(dailyToken).padStart(4, "0")}`;
 
       const createdVisit = await transaction.emergencyVisit.create({
-        data: { visitNumber, visitDate, dailyToken, patientId, reason, amount, createdById: user.id },
+        data: { visitNumber, visitDate, dailyToken, patientId, walkInName: isWalkIn ? walkInName : null, reason, amount, createdById: user.id },
       });
       await transaction.payment.create({
         data: { amount, method: paymentMethod as "CASH", emergencyVisitId: createdVisit.id, createdById: user.id },
@@ -106,7 +124,7 @@ export async function POST(request: Request) {
         entityId: String(visit.id),
         userId: user.id,
         reason,
-        afterJson: JSON.stringify({ visitNumber: visit.visitNumber, dailyToken: visit.dailyToken, patientId, amount }),
+        afterJson: JSON.stringify({ visitNumber: visit.visitNumber, dailyToken: visit.dailyToken, patientId, amount, walkIn: isWalkIn, ...(isWalkIn ? { walkInName } : {}) }),
       },
     });
 
@@ -118,14 +136,7 @@ export async function POST(request: Request) {
           reason: visit.reason,
           amount: visit.amount.toString(),
           paymentMethod,
-          patient: {
-            name: visit.patient.name,
-            mrNumber: visit.patient.mrNumber,
-            fatherName: visit.patient.fatherName,
-            gender: visit.patient.gender,
-            cnic: visit.patient.cnic,
-            dateOfBirth: visit.patient.dateOfBirth,
-          },
+          patient: emergencyPatient(visit),
         },
       },
       { status: 201 }
