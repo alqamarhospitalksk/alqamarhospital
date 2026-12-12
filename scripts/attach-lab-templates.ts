@@ -1,13 +1,16 @@
-// One-off: gives the imported price-list tests a result template, taken from the ready-made library
-// (lib/lab-template-library.ts), the same rows the Configuration page's "Load template" fills in.
+// The hospital's test price list (names, prices, modules) and the result template of each test.
 //
-//   npx tsx scripts/attach-lab-templates.ts          attaches them in the database named by DB_NAME etc.
-//   npx tsx scripts/attach-lab-templates.ts --sql    writes deploy/lab-templates.sql for phpMyAdmin instead
+//   npx tsx scripts/attach-lab-templates.ts          attaches templates in the database named by DB_NAME etc. (developer PC)
+//   npx tsx scripts/attach-lab-templates.ts --json   rewrites scripts/data/lab-price-list.json
 //
-// Only a test that has NO template yet is touched, so a template the Lab already built (like CBC) or
-// edited is never replaced, and running it twice changes nothing. Tests with no clear library match
-// (CP, Home/Hospital Medicine, and the imaging tests, which have no result screen) are left without one.
-// The library ranges are typical adult values: the Lab should check them against its own kit.
+// The JSON file is what the GoDaddy server reads: scripts/apply-db-updates.cjs inserts the tests from it
+// once, at start-up ("lab test price list"). GoDaddy's "Import SQL" cannot be used for this: it replaces the
+// whole database. Run --json again whenever TESTS, MATCHES or the template library below changes, and
+// commit the JSON.
+//
+// A test that already has a template is never given another, so a template the Lab built or edited is not
+// replaced. Tests with no clear library match (CP, Home/Hospital Medicine, and the imaging tests, which have
+// no result screen) get none. The library ranges are typical adult values: the Lab should check them.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -91,8 +94,32 @@ const MATCHES: Record<string, string> = {
 };
 
 const MODULE = "LABORATORY";
-const sql = (value: string | number | null) => (value === null ? "NULL" : typeof value === "number" ? String(value) : `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`);
 
+// [name, price, module]. Names are kept exactly as the hospital wrote them.
+// "Home Medicine" and "Hospital Medicine" (Rs 0) are not really tests, but the hospital asked for them in the list.
+const L = MODULE;
+const TESTS: [string, number, string][] = [
+  ["ALK PHOSPAT", 200, L], ["APTT", 700, L], ["ASO Titer", 500, L], ["B_HCG", 1500, L], ["BETA  HCG", 1500, L],
+  ["Blood Group", 100, L], ["Brucella", 300, L], ["BT / CT", 300, L], ["CBC", 500, L], ["CHO", 200, L],
+  ["CHOLESTROL", 200, L], ["CP", 500, L], ["CREAT", 200, L], ["CRP", 1000, L], ["Dengue IgG / IgM", 700, L],
+  ["Dengue NS1", 700, L], ["ECHO", 1000, "ECO"], ["ESR", 300, L], ["FBC", 500, L], ["FBS", 100, L],
+  ["FSH", 1500, L], ["G6PD", 1500, L], ["H. pylori", 400, L], ["Hb%", 200, L], ["Hb1c", 1200, L],
+  ["HBA1C", 1200, L], ["HBsAg (ELISA)", 1500, L], ["HBsAg / HCV", 500, L], ["HCV (ELISA)", 1500, L], ["HIV", 500, L],
+  ["HIV (ELISA)", 2000, L], ["Home Medicine", 0, L], ["Hospital Medicine", 0, L], ["HPSA", 800, L], ["ICT", 400, L],
+  ["ICT T.B", 500, L], ["ICT TB", 400, L], ["LFTs", 600, L], ["LH", 1500, L], ["LIPID PROFILE", 800, L],
+  ["MP", 300, L], ["PT / APTT", 1200, L], ["PT+INR", 800, L], ["Pus For C/S", 1500, L], ["RA Factor", 500, L],
+  ["RBS", 100, L], ["RFTs", 600, L], ["S. Amylase", 500, L], ["S. Bil (D / ID)", 500, L], ["SEMAN ANALYSIS", 500, L],
+  ["SERUM AMYLASE", 500, L], ["SERUM BILROBIN", 500, L], ["SERUM CALCIUM", 400, L], ["SERUM ELECTROLYTE", 1200, L], ["SGPT", 200, L],
+  ["T B SEROLOGY", 400, L], ["T BILROBIN", 200, L], ["T.3", 1000, L], ["T.4", 1000, L], ["T.G", 200, L],
+  ["TESTO STERON", 2500, L], ["TFTs", 3000, L], ["Toxo", 400, L], ["Trop-I", 1500, L], ["Trop-T", 1500, L],
+  ["TSH", 1000, L], ["Typhidot", 400, L], ["U/S", 700, "ULTRASOUND"], ["UITRA SOUND", 700, "ULTRASOUND"], ["UPT", 100, L],
+  ["UREA", 200, L], ["Uric Acid", 200, L], ["Urine R/E", 100, L], ["Urine Sugar", 100, L], ["VDRL", 400, L],
+  ["VIDAL", 400, L], ["Vit D", 2500, L],
+];
+
+// "CBC" was in the catalog at Rs 200 before this list, which says Rs 500. Changed only while it still holds the
+// old price, so a price someone has set since is never overwritten.
+const PRICE_FIXES = [{ module: MODULE, name: "CBC", from: 200, to: 500 }];
 function rowsOf(templateName: string) {
   const template = LAB_TEMPLATE_LIBRARY.find((t) => t.name === templateName);
   if (!template) throw new Error(`No library template called "${templateName}".`);
@@ -101,34 +128,16 @@ function rowsOf(templateName: string) {
   return { rows: parsed.rows, remarks: template.remarks ?? null };
 }
 
-function writeSql() {
-  const out = [
-    "-- Result templates for the imported tests (from the built-in library). Import in phpMyAdmin AFTER lab-tests.sql.",
-    "-- A test that already has template rows is skipped, so nothing built or edited by the Lab is replaced.",
-    "",
-  ];
-  for (const [testName, templateName] of Object.entries(MATCHES)) {
-    const { rows, remarks } = rowsOf(templateName);
-    const target = `(SELECT \`id\` FROM \`diagnostic_catalog_items\` WHERE \`module\` = ${sql(MODULE)} AND \`name\` = ${sql(testName)})`;
-    const noTemplateYet = `NOT EXISTS (SELECT 1 FROM \`diagnostic_test_parameters\` WHERE \`catalog_item_id\` = ${target})`;
-    out.push(`-- ${testName}  <-  ${templateName}`);
-    rows.forEach((row, index) => {
-      out.push(
-        `INSERT INTO \`diagnostic_test_parameters\` (\`catalog_item_id\`, \`sort_order\`, \`kind\`, \`name\`, \`unit\`, \`alt_unit\`, \`alt_factor\`, \`ref_low\`, \`ref_high\`, \`ref_text\`) ` +
-          `SELECT i.\`id\`, ${index}, ${sql(row.kind)}, ${sql(row.name)}, ${sql(row.unit)}, ${sql(row.altUnit)}, ${sql(row.altFactor)}, ${sql(row.refLow)}, ${sql(row.refHigh)}, ${sql(row.refText)} ` +
-          `FROM \`diagnostic_catalog_items\` i WHERE i.\`module\` = ${sql(MODULE)} AND i.\`name\` = ${sql(testName)} AND ` +
-          // Only the first row decides; later rows must see "no template yet" too, so they check for row 0 of THIS import instead.
-          (index === 0
-            ? `NOT EXISTS (SELECT 1 FROM \`diagnostic_test_parameters\` p WHERE p.\`catalog_item_id\` = i.\`id\`);`
-            : `EXISTS (SELECT 1 FROM \`diagnostic_test_parameters\` p WHERE p.\`catalog_item_id\` = i.\`id\` AND p.\`sort_order\` = ${index - 1} AND p.\`name\` = ${sql(rows[index - 1].name)}) AND NOT EXISTS (SELECT 1 FROM \`diagnostic_test_parameters\` p WHERE p.\`catalog_item_id\` = i.\`id\` AND p.\`sort_order\` = ${index});`),
-      );
-    });
-    if (remarks) out.push(`UPDATE \`diagnostic_catalog_items\` SET \`default_remarks\` = ${sql(remarks)} WHERE \`module\` = ${sql(MODULE)} AND \`name\` = ${sql(testName)} AND \`default_remarks\` IS NULL;`);
-    out.push("");
-  }
-  const file = path.join(__dirname, "..", "deploy", "lab-templates.sql");
-  fs.writeFileSync(file, out.join("\n"), "utf8");
-  console.log(`Wrote ${file} (${Object.keys(MATCHES).length} tests).`);
+function writeJson() {
+  const tests = TESTS.map(([name, price, module]) => {
+    const templateName = module === MODULE ? MATCHES[name] : undefined;
+    const template = templateName ? rowsOf(templateName) : { rows: [], remarks: null };
+    return { module, name, price, remarks: template.remarks, rows: template.rows };
+  });
+  const file = path.join(__dirname, "data", "lab-price-list.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ tests, priceFixes: PRICE_FIXES }, null, 1) + "\n", "utf8");
+  console.log(`Wrote ${file}: ${tests.length} tests, ${tests.filter((t) => t.rows.length).length} with a template.`);
 }
 
 async function attach() {
@@ -174,7 +183,7 @@ async function attach() {
   }
 }
 
-(process.argv.includes("--sql") ? Promise.resolve(writeSql()) : attach()).catch((error) => {
+(process.argv.includes("--json") ? Promise.resolve(writeJson()) : attach()).catch((error) => {
   console.error(error);
   process.exit(1);
 });

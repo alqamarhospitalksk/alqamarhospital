@@ -1,0 +1,2221 @@
+{
+ "tests": [
+  {
+   "module": "LABORATORY",
+   "name": "ALK PHOSPAT",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Alkaline Phosphatase (ALP)",
+     "unit": "u/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 44,
+     "refHigh": 147,
+     "refText": "44 - 147 u/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "APTT",
+   "price": 700,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Control",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "APTT (Test)",
+     "unit": "sec",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 25,
+     "refHigh": 35,
+     "refText": "25 - 35 sec"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "ASO Titer",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "ASO Titre",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "B_HCG",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "B-HCG",
+     "unit": "mIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "BETA  HCG",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "B-HCG",
+     "unit": "mIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Blood Group",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Blood Group",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "A / B / AB / O"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Rh Factor",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Positive / Negative"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Brucella",
+   "price": 300,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Brucella Abortus",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Brucella Melitensis",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "BT / CT",
+   "price": 300,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Bleeding Time (BT)",
+     "unit": "min",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 1,
+     "refHigh": 7,
+     "refText": "1 - 7 min"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Clotting Time (CT)",
+     "unit": "min",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4,
+     "refHigh": 10,
+     "refText": "4 - 10 min"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CBC",
+   "price": 500,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CHO",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 200,
+     "refText": "Desirable: <200 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CHOLESTROL",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 200,
+     "refText": "Desirable: <200 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CP",
+   "price": 500,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CREAT",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Creatinine",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.6,
+     "refHigh": 1.3,
+     "refText": "M: 0.7 - 1.3 / F: 0.6 - 1.1"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "CRP",
+   "price": 1000,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "CRP",
+     "unit": "mg/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 6,
+     "refText": "<6 mg/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Dengue IgG / IgM",
+   "price": 700,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Dengue IgM",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "QUALITATIVE",
+     "name": "Dengue IgG",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Dengue NS1",
+   "price": 700,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Dengue NS1 Antigen",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "ECO",
+   "name": "ECHO",
+   "price": 1000,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "ESR",
+   "price": 300,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "ESR (1st hour)",
+     "unit": "mm/hr",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 20,
+     "refText": "M: 0 - 15 / F: 0 - 20"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "FBC",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Hemoglobin",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 12,
+     "refHigh": 17,
+     "refText": "M: 13 - 17 / F: 12 - 15"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Total RBC Count",
+     "unit": "million/cmm",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3.8,
+     "refHigh": 6,
+     "refText": "M: 4.5 - 6.0 / F: 3.8 - 5.2"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "PCV / Hematocrit",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 36,
+     "refHigh": 52,
+     "refText": "M: 40 - 52 / F: 36 - 47"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "MCV",
+     "unit": "fl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 80,
+     "refHigh": 100,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "MCH",
+     "unit": "pg",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 27,
+     "refHigh": 33,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "MCHC",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 32,
+     "refHigh": 36,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "RDW",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 11.5,
+     "refHigh": 14.5,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Total WBC Count",
+     "unit": "/cmm",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4000,
+     "refHigh": 11000,
+     "refText": null
+    },
+    {
+     "kind": "HEADING",
+     "name": "Differential Count",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Neutrophils",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 40,
+     "refHigh": 75,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Lymphocytes",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 20,
+     "refHigh": 45,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Monocytes",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 2,
+     "refHigh": 10,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Eosinophils",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 1,
+     "refHigh": 6,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Basophils",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 1,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Platelet Count",
+     "unit": "/cmm",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 150000,
+     "refHigh": 450000,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "FBS",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Blood Glucose (Fasting)",
+     "unit": "mg/dl",
+     "altUnit": "mmol",
+     "altFactor": 0.0555,
+     "refLow": 70,
+     "refHigh": 110,
+     "refText": "70 - 110 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "FSH",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "FSH",
+     "unit": "mIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "G6PD",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "G6PD",
+     "unit": "U/g Hb",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4.6,
+     "refHigh": 13.5,
+     "refText": "4.6 - 13.5 U/g Hb"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "H. pylori",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "H. Pylori Antigen",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Hb%",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Hemoglobin",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 12,
+     "refHigh": 17,
+     "refText": "M: 13 - 17 / F: 12 - 15"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Hb1c",
+   "price": 1200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "HbA1c",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4,
+     "refHigh": 5.6,
+     "refText": "Normal: <5.7 / Pre-diabetes: 5.7 - 6.4 / Diabetes: >=6.5"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HBA1C",
+   "price": 1200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "HbA1c",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4,
+     "refHigh": 5.6,
+     "refText": "Normal: <5.7 / Pre-diabetes: 5.7 - 6.4 / Diabetes: >=6.5"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HBsAg (ELISA)",
+   "price": 1500,
+   "remarks": "Test Performed By Chromatography Method",
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "HBs Ag Test",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HBsAg / HCV",
+   "price": 500,
+   "remarks": "Test Performed By Chromatography Method",
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "HBs Ag Test",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "QUALITATIVE",
+     "name": "HCV Anti Test",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "QUALITATIVE",
+     "name": "HIV",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HCV (ELISA)",
+   "price": 1500,
+   "remarks": "Test Performed By Chromatography Method",
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "HCV Anti Test",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HIV",
+   "price": 500,
+   "remarks": "Test Performed By Chromatography Method",
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "HIV",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HIV (ELISA)",
+   "price": 2000,
+   "remarks": "Test Performed By Chromatography Method",
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "HIV",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Home Medicine",
+   "price": 0,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Hospital Medicine",
+   "price": 0,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "HPSA",
+   "price": 800,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "H. Pylori Antigen",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "ICT",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "ICT",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "ICT T.B",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "ICT for TB",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "ICT TB",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "ICT for TB",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "LFTs",
+   "price": 600,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Bilirubin",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.2,
+     "refHigh": 1.2,
+     "refText": "0.2 - 1.2 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Direct Bilirubin",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 0.3,
+     "refText": "0 - 0.3 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Indirect Bilirubin",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.1,
+     "refHigh": 1,
+     "refText": "0.1 - 1.0 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "ALT (SGPT)",
+     "unit": "U/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 40,
+     "refText": "Up to 40 U/L"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "AST (SGOT)",
+     "unit": "U/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 40,
+     "refText": "Up to 40 U/L"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Alkaline Phosphatase (ALP)",
+     "unit": "U/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 44,
+     "refHigh": 147,
+     "refText": "44 - 147 U/L"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Total Protein",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 6,
+     "refHigh": 8.3,
+     "refText": "6.0 - 8.3 g/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Albumin",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3.5,
+     "refHigh": 5,
+     "refText": "3.5 - 5.0 g/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Globulin",
+     "unit": "g/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 2,
+     "refHigh": 3.5,
+     "refText": "2.0 - 3.5 g/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "LH",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "LH",
+     "unit": "mIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "LIPID PROFILE",
+   "price": 800,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 200,
+     "refText": "<200 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Triglycerides",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 150,
+     "refText": "<150 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "HDL Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 40,
+     "refHigh": null,
+     "refText": ">40 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "LDL Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 130,
+     "refText": "<130 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "VLDL Cholesterol",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 5,
+     "refHigh": 40,
+     "refText": "5 - 40 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Cholesterol / HDL Ratio",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 5,
+     "refText": "<5.0"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "MP",
+   "price": 300,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Malaria Parasite (MP)",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Species",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Plasmodium vivax / falciparum"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "PT / APTT",
+   "price": 1200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Control",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Prothrombin Time (PT)",
+     "unit": "sec",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 11,
+     "refHigh": 14,
+     "refText": "11 - 14 sec"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "INR",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.8,
+     "refHigh": 1.2,
+     "refText": "0.8 - 1.2"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "APTT (Test)",
+     "unit": "sec",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 25,
+     "refHigh": 35,
+     "refText": "25 - 35 sec"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "PT+INR",
+   "price": 800,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Control",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Prothrombin Time (PT)",
+     "unit": "sec",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 11,
+     "refHigh": 14,
+     "refText": "11 - 14 sec"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "INR",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.8,
+     "refHigh": 1.2,
+     "refText": "0.8 - 1.2"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Pus For C/S",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Result",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "RA Factor",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "RA Factor",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "RBS",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Blood Glucose (Random)",
+     "unit": "mg/dl",
+     "altUnit": "mmol",
+     "altFactor": 0.0555,
+     "refLow": 70,
+     "refHigh": 140,
+     "refText": "Up to 140 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "RFTs",
+   "price": 600,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Blood Urea",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 15,
+     "refHigh": 45,
+     "refText": "15 - 45 mg/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Creatinine",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.6,
+     "refHigh": 1.3,
+     "refText": "M: 0.7 - 1.3 / F: 0.6 - 1.1"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Uric Acid",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 2.6,
+     "refHigh": 7.2,
+     "refText": "M: 3.5 - 7.2 / F: 2.6 - 6.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Sodium (Na)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 135,
+     "refHigh": 145,
+     "refText": "135 - 145 mmol/l"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Potassium (K)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3.5,
+     "refHigh": 5.1,
+     "refText": "3.5 - 5.1 mmol/l"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Chloride (Cl)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 98,
+     "refHigh": 107,
+     "refText": "98 - 107 mmol/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "S. Amylase",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Amylase",
+     "unit": "u/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 27,
+     "refHigh": 220,
+     "refText": "27 - 220 u/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "S. Bil (D / ID)",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 1,
+     "refText": "upto 1.0 mg%"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Direct Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 0.25,
+     "refText": "upto 0.25 mg%"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Indirect Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 0.8,
+     "refText": "upto 0.8 mg%"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SEMAN ANALYSIS",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Volume",
+     "unit": "ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Colour",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Consistency",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "HEADING",
+     "name": "Morphology",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Normal Forms",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Abnormal Forms",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "HEADING",
+     "name": "Motility",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Active",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Sluggish",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Dead",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "HEADING",
+     "name": "Count",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Total Sperm Count",
+     "unit": "Million/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 60,
+     "refHigh": 200,
+     "refText": "60.0 - 200.0 Million/ml"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Pus Cells",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "/HPF"
+    },
+    {
+     "kind": "TEXT",
+     "name": "RBCs",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "/HPF"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SERUM AMYLASE",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Amylase",
+     "unit": "u/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 27,
+     "refHigh": 220,
+     "refText": "27 - 220 u/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SERUM BILROBIN",
+   "price": 500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 1,
+     "refText": "upto 1.0 mg%"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Direct Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 0.25,
+     "refText": "upto 0.25 mg%"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Indirect Bilirubin",
+     "unit": "mg%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 0.8,
+     "refText": "upto 0.8 mg%"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SERUM CALCIUM",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Calcium",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 8.5,
+     "refHigh": 10.5,
+     "refText": "8.5 - 10.5 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SERUM ELECTROLYTE",
+   "price": 1200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Sodium (Na)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 135,
+     "refHigh": 145,
+     "refText": "135 - 145 mmol/l"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Potassium (K)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3.5,
+     "refHigh": 5.1,
+     "refText": "3.5 - 5.1 mmol/l"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Chloride (Cl)",
+     "unit": "mmol/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 98,
+     "refHigh": 107,
+     "refText": "98 - 107 mmol/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "SGPT",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "SGPT (ALT)",
+     "unit": "u/l",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 40,
+     "refText": "0 - 40 u/l"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "T B SEROLOGY",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "TB Serology IgG",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "QUALITATIVE",
+     "name": "TB Serology IgM",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "T BILROBIN",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Total Bilirubin",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.2,
+     "refHigh": 1.2,
+     "refText": "0.2 - 1.2 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "T.3",
+   "price": 1000,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "T3 (Total)",
+     "unit": "ng/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 80,
+     "refHigh": 200,
+     "refText": "80 - 200 ng/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "T.4",
+   "price": 1000,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "T4 (Total)",
+     "unit": "ug/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 5.1,
+     "refHigh": 14.1,
+     "refText": "5.1 - 14.1 ug/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "T.G",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Triglycerides",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": 150,
+     "refText": "Normal: <150 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "TESTO STERON",
+   "price": 2500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Testosterone",
+     "unit": "ng/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "TFTs",
+   "price": 3000,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "TSH",
+     "unit": "uIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.4,
+     "refHigh": 4,
+     "refText": "0.4 - 4.0 uIU/ml"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "T3 (Total)",
+     "unit": "ng/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 80,
+     "refHigh": 200,
+     "refText": "80 - 200 ng/dl"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "T4 (Total)",
+     "unit": "ug/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 5.1,
+     "refHigh": 14.1,
+     "refText": "5.1 - 14.1 ug/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Toxo",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Toxoplasma IgG",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Toxoplasma IgM",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Trop-I",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Troponin-I",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Trop-T",
+   "price": 1500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Troponin-T",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "TSH",
+   "price": 1000,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "TSH",
+     "unit": "uIU/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.4,
+     "refHigh": 4,
+     "refText": "0.4 - 4.0 uIU/ml"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Typhidot",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Typhidot IgM",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "QUALITATIVE",
+     "name": "Typhidot IgG",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "ULTRASOUND",
+   "name": "U/S",
+   "price": 700,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "ULTRASOUND",
+   "name": "UITRA SOUND",
+   "price": 700,
+   "remarks": null,
+   "rows": []
+  },
+  {
+   "module": "LABORATORY",
+   "name": "UPT",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "Urine Pregnancy Test (hCG)",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "UREA",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Blood Urea",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 15,
+     "refHigh": 45,
+     "refText": "15 - 45 mg/dl"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Uric Acid",
+   "price": 200,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "Serum Uric Acid",
+     "unit": "mg/dl",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 2.6,
+     "refHigh": 7.2,
+     "refText": "M: 3.5 - 7.2 / F: 2.6 - 6.0"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Urine R/E",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "HEADING",
+     "name": "Physical Examination",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Colour",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Pale yellow"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Appearance",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Clear"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Specific Gravity",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 1.005,
+     "refHigh": 1.03,
+     "refText": "1.005 - 1.030"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "pH",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 4.6,
+     "refHigh": 8,
+     "refText": "4.6 - 8.0"
+    },
+    {
+     "kind": "HEADING",
+     "name": "Chemical Examination",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "TEXT",
+     "name": "Protein (Albumin)",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Glucose (Sugar)",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Ketones",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Bilirubin",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Urobilinogen",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Normal"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Blood",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "HEADING",
+     "name": "Microscopic Examination",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Pus Cells",
+     "unit": "/HPF",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 5,
+     "refText": "0 - 5 /HPF"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "Red Blood Cells",
+     "unit": "/HPF",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0,
+     "refHigh": 2,
+     "refText": "0 - 2 /HPF"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Epithelial Cells",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Occasional"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Casts",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Crystals",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Bacteria",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Urine Sugar",
+   "price": 100,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Urine for Sugar",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "Nil"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "VDRL",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "QUALITATIVE",
+     "name": "VDRL",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": null
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "VIDAL",
+   "price": 400,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "TEXT",
+     "name": "Salmonella Typhi O",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "<1:80"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Salmonella Typhi H",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "<1:80"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Salmonella Paratyphi AH",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "<1:80"
+    },
+    {
+     "kind": "TEXT",
+     "name": "Salmonella Paratyphi BH",
+     "unit": null,
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": null,
+     "refHigh": null,
+     "refText": "<1:80"
+    }
+   ]
+  },
+  {
+   "module": "LABORATORY",
+   "name": "Vit D",
+   "price": 2500,
+   "remarks": null,
+   "rows": [
+    {
+     "kind": "NUMERIC",
+     "name": "25-OH Vitamin D",
+     "unit": "ng/ml",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 30,
+     "refHigh": 100,
+     "refText": "Sufficient: 30 - 100 ng/ml"
+    }
+   ]
+  }
+ ],
+ "priceFixes": [
+  {
+   "module": "LABORATORY",
+   "name": "CBC",
+   "from": 200,
+   "to": 500
+  }
+ ]
+}

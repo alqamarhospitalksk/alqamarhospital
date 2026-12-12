@@ -4,6 +4,7 @@
 // A database that is already up to date costs only a few quick checks.
 //
 // Adds database structure that a newer version of the app needs, WITHOUT touching existing data.
+// (One exception, the last step: the hospital's test price list, which only inserts missing rows once.)
 // Every step first checks whether it is already there, so running it again changes nothing.
 //
 // Why this exists: on GoDaddy the database can only be loaded through "Import SQL", which replaces
@@ -14,6 +15,9 @@
 // Mac developer machine it does nothing, so it never fights with `prisma migrate`.
 // It never blocks start-up: if it cannot connect or a step fails it prints why and carries on.
 const mariadb = require("mariadb");
+
+// Row in daily_sequences that records the one-time test price list below as done.
+const LAB_PRICE_LIST_MARKER = "IMPORT:lab-price-list-2026-12";
 
 const clean = (value, fallback = "") => String(value ?? fallback).trim().replace(/^["']|["']$/g, "");
 
@@ -484,6 +488,52 @@ const updates = [
       if (!(await columnExists(conn, "emergency_visits", "walk_in_name"))) {
         await conn.query("ALTER TABLE `emergency_visits` ADD COLUMN `walk_in_name` VARCHAR(150) NULL");
       }
+    },
+  },
+  // The hospital's test price list (scripts/data/lab-price-list.json, built by scripts/attach-lab-templates.ts).
+  // The one step here that adds DATA instead of structure, because GoDaddy's "Import SQL" replaces the whole
+  // database and so cannot add rows to a live one. It only INSERTS tests that are missing (matched by module +
+  // name), each with its result template, and never changes an existing test, except the guarded CBC price
+  // fix. A marker row in daily_sequences makes it run once, so a test the Lab later renames, edits or
+  // deactivates is not added back at the next start-up. All or nothing: it runs in one transaction.
+  {
+    name: "lab test price list",
+    needed: async (conn) =>
+      (await tableExists(conn, "diagnostic_catalog_items")) &&
+      (await tableExists(conn, "diagnostic_test_parameters")) &&
+      (await tableExists(conn, "daily_sequences")) &&
+      (await conn.query("SELECT 1 FROM `daily_sequences` WHERE `sequence_key` = ?", [LAB_PRICE_LIST_MARKER])).length === 0,
+    run: async (conn) => {
+      const list = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "data", "lab-price-list.json"), "utf8"));
+      let added = 0;
+      await conn.beginTransaction();
+      try {
+        for (const test of list.tests) {
+          const found = await conn.query("SELECT 1 FROM `diagnostic_catalog_items` WHERE `module` = ? AND `name` = ?", [test.module, test.name]);
+          if (found.length) continue;
+          const result = await conn.query(
+            "INSERT INTO `diagnostic_catalog_items` (`module`, `name`, `price`, `active`, `default_remarks`, `updated_at`) VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP(3))",
+            [test.module, test.name, test.price, test.remarks],
+          );
+          const itemId = Number(result.insertId);
+          for (const [index, row] of test.rows.entries()) {
+            await conn.query(
+              "INSERT INTO `diagnostic_test_parameters` (`catalog_item_id`, `sort_order`, `kind`, `name`, `unit`, `alt_unit`, `alt_factor`, `ref_low`, `ref_high`, `ref_text`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              [itemId, index, row.kind, row.name, row.unit, row.altUnit, row.altFactor, row.refLow, row.refHigh, row.refText],
+            );
+          }
+          added += 1;
+        }
+        for (const fix of list.priceFixes) {
+          await conn.query("UPDATE `diagnostic_catalog_items` SET `price` = ? WHERE `module` = ? AND `name` = ? AND `price` = ?", [fix.to, fix.module, fix.name, fix.from]);
+        }
+        await conn.query("INSERT INTO `daily_sequences` (`sequence_key`, `next_value`, `updated_at`) VALUES (?, 1, CURRENT_TIMESTAMP(3))", [LAB_PRICE_LIST_MARKER]);
+        await conn.commit();
+      } catch (error) {
+        await conn.rollback().catch(() => undefined);
+        throw error;
+      }
+      console.log(`[db-updates] lab test price list: ${added} test(s) added, ${list.tests.length - added} already existed`);
     },
   },
 ];
