@@ -463,6 +463,35 @@ export const LAB_TEMPLATE_LIBRARY: LibraryTemplate[] = [
     category: "Microbiology & Pathology",
     rows: [text("Specimen"), text("Gross Examination"), text("Microscopic Examination"), text("Opinion")],
   },
+
+  // ---- Single-test templates added for the hospital's price list ----
+  { name: "Alkaline Phosphatase (ALP)", category: "Chemistry", rows: [num("Alkaline Phosphatase (ALP)", "u/l", 44, 147, "44 - 147 u/l")] },
+  { name: "SGPT (ALT)", category: "Chemistry", rows: [num("SGPT (ALT)", "u/l", 0, 40, "0 - 40 u/l")] },
+  { name: "Total Cholesterol", category: "Chemistry", rows: [num("Total Cholesterol", "mg/dl", undefined, 200, "Desirable: <200 mg/dl")] },
+  { name: "Triglycerides (T.G)", category: "Chemistry", rows: [num("Triglycerides", "mg/dl", undefined, 150, "Normal: <150 mg/dl")] },
+  { name: "Total Bilirubin", category: "Chemistry", rows: [num("Total Bilirubin", "mg/dl", 0.2, 1.2, "0.2 - 1.2 mg/dl")] },
+  { name: "APTT", category: "Haematology", rows: [text("Control"), num("APTT (Test)", "sec", 25, 35, "25 - 35 sec")] },
+  {
+    name: "PT / APTT",
+    category: "Haematology",
+    rows: [
+      text("Control"),
+      num("Prothrombin Time (PT)", "sec", 11, 14, "11 - 14 sec"),
+      num("INR", "", 0.8, 1.2, "0.8 - 1.2"),
+      num("APTT (Test)", "sec", 25, 35, "25 - 35 sec"),
+    ],
+  },
+  { name: "G6PD (Quantitative)", category: "Haematology", rows: [num("G6PD", "U/g Hb", 4.6, 13.5, "4.6 - 13.5 U/g Hb")] },
+  { name: "LH", category: "Hormones & Vitamins", rows: [num("LH", "mIU/ml", undefined, undefined)] },
+  { name: "T3 (Total)", category: "Hormones & Vitamins", rows: [num("T3 (Total)", "ng/dl", 80, 200, "80 - 200 ng/dl")] },
+  { name: "T4 (Total)", category: "Hormones & Vitamins", rows: [num("T4 (Total)", "ug/dl", 5.1, 14.1, "5.1 - 14.1 ug/dl")] },
+  { name: "Dengue NS1 Antigen", category: "Serology", rows: [qual("Dengue NS1 Antigen")] },
+  { name: "Dengue IgM / IgG", category: "Serology", rows: [qual("Dengue IgM"), qual("Dengue IgG")] },
+  { name: "ICT for TB", category: "Serology", rows: [qual("ICT for TB")] },
+  { name: "TB Serology (IgG / IgM)", category: "Serology", rows: [qual("TB Serology IgG"), qual("TB Serology IgM")] },
+  { name: "Troponin-I", category: "Serology", rows: [qual("Troponin-I")] },
+  { name: "Troponin-T", category: "Serology", rows: [qual("Troponin-T")] },
+  { name: "Pus Culture & Sensitivity", category: "Microbiology & Pathology", rows: [text("Result")] },
 ];
 
 export const LAB_TEMPLATE_CATEGORIES = [...new Set(LAB_TEMPLATE_LIBRARY.map((t) => t.category))];
