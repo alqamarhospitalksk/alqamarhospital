@@ -93,6 +93,15 @@ function rebuild(fingerprint) {
   const tsconfigBefore = fs.existsSync(tsconfig) ? fs.readFileSync(tsconfig, "utf8") : null;
   fs.rmSync(tempDir, { recursive: true, force: true });
 
+  // Always regenerate the database client before compiling. A client left over from an older schema fails the
+  // type check ("Property 'ownerPayout' does not exist ...") and the build is thrown away. It takes seconds
+  // and needs no network; if it fails (read-only folder) the build still runs and reports its own errors.
+  const prismaBin = path.join(root, "node_modules", "prisma", "build", "index.js");
+  if (fs.existsSync(prismaBin)) {
+    const generated = spawnSync(process.execPath, [prismaBin, "generate"], { cwd: root, stdio: "inherit", env: process.env });
+    if (generated.status !== 0) console.log(`[ensure-build] WARNING: prisma generate failed (exit ${generated.status}); building with the existing client`);
+  }
+
   const started = Date.now();
   const nextBin = path.join(root, "node_modules", "next", "dist", "bin", "next");
   const result = spawnSync(process.execPath, [nextBin, "build", "--webpack"], {
