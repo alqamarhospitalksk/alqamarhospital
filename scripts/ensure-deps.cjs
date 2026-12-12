@@ -110,6 +110,18 @@ function schemaText(file) {
   }
 }
 
+// Names of the models in the schema (model Foo -> "foo", the delegate name on the client).
+function hasEveryModel() {
+  try {
+    const schema = fs.readFileSync(path.join(root, "prisma", "schema.prisma"), "utf8");
+    const types = fs.readFileSync(path.join(root, "node_modules", ".prisma", "client", "index.d.ts"), "utf8");
+    const names = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((m) => m[1][0].toLowerCase() + m[1].slice(1));
+    return names.every((name) => types.includes(`get ${name}()`));
+  } catch {
+    return true; // cannot tell: do not force a regenerate on this signal alone
+  }
+}
+
 function ensurePrismaClient() {
   const clientDir = path.join(root, "node_modules", ".prisma", "client");
   const generated = path.join(clientDir, "default.js");
@@ -117,7 +129,11 @@ function ensurePrismaClient() {
   const state = () => {
     const current = schemaText(schemaFile);
     const built = schemaText(path.join(clientDir, "schema.prisma"));
-    return { missing: !fs.existsSync(generated), stale: current !== null && built !== null && current !== built };
+    // A client without its schema copy cannot be proven current, so it counts as stale too (the host's
+    // copy of node_modules can come from an older preview). As a second check, every model in the schema
+    // must have a delegate in the generated types.
+    const stale = current !== null && (built === null || current !== built || !hasEveryModel());
+    return { missing: !fs.existsSync(generated), stale };
   };
   let now = state();
   if (!now.missing && !now.stale) return;
