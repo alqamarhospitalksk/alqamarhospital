@@ -19,6 +19,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const distDir = path.join(root, process.env.NEXT_DIST_DIR || ".next");
 const STAMP = "source-stamp.json";
+const NEW_BUILD_EXIT = 42; // tells scripts/start.cjs that .next was replaced
 
 // Everything that changes what `next build` produces. public/ is served straight from disk, and tsconfig.json
 // and package-lock.json are rewritten by tools on the host, so they are left out to avoid needless rebuilds.
@@ -114,8 +115,8 @@ function rebuild(fingerprint) {
 
   if (result.status !== 0 || !hasBuild(tempDir)) {
     fs.rmSync(tempDir, { recursive: true, force: true });
-    console.log(`[ensure-build] ERROR: the build failed (exit ${result.status}). Starting the previous build, which shows the OLD screens.`);
-    return;
+    console.log(`[ensure-build] ERROR: the build failed (exit ${result.status}). Keeping the previous build, which shows the OLD screens.`);
+    return false;
   }
 
   writeStamp(tempDir, fingerprint);
@@ -133,6 +134,7 @@ function rebuild(fingerprint) {
   }
   fs.rmSync(oldDir, { recursive: true, force: true });
   console.log(`[ensure-build] new build ready in ${Math.round((Date.now() - started) / 1000)} s`);
+  return true;
 }
 
 try {
@@ -159,11 +161,23 @@ try {
     process.exit(0);
   }
   console.log(`[ensure-build] code version ${version}`);
-  console.log(
-    !hasBuild(distDir)
-      ? "[ensure-build] no build found - building the app now (this takes a few minutes)"
-      : "[ensure-build] the build is older than the code - building the app again now (this takes a few minutes)",
-  );
+
+  // Called by scripts/start.cjs once the site is already serving: build in the background and tell the caller
+  // (exit code 42) that a new build replaced .next, so it restarts the server on it.
+  if (process.argv.includes("--rebuild-if-stale")) {
+    console.log("[ensure-build] the build is older than the code - building the new version in the background");
+    process.exit(rebuild(fingerprint) ? NEW_BUILD_EXIT : 0);
+  }
+
+  // Normal start (npm "prestart"). The host stops a start that is not serving within about two minutes, and a
+  // build takes longer than that on one CPU, so it was cut off every time and the new version never went live.
+  // When an older build exists, start it at once; start.cjs then builds the new one in the background and
+  // restarts the server on it. Only with no build at all (nothing to serve) does the build run first.
+  if (hasBuild(distDir)) {
+    console.log("[ensure-build] the build is older than the code - starting the existing build now; the new build is made in the background and the site restarts on it when ready");
+    process.exit(0);
+  }
+  console.log("[ensure-build] no build found - building the app now (this takes a few minutes)");
   rebuild(fingerprint);
 } catch (error) {
   // Never block start-up: at worst the existing build starts as before.

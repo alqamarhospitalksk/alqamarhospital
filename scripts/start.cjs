@@ -27,6 +27,41 @@ if (certs) {
 }
 
 const nextBin = path.join(__dirname, "..", "node_modules", "next", "dist", "bin", "next");
-const child = spawn(process.execPath, [nextBin, "start", ...process.argv.slice(2)], { stdio: "inherit", env: process.env });
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
-child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+let child = null;
+let restarting = false;
+
+function startServer() {
+  child = spawn(process.execPath, [nextBin, "start", ...process.argv.slice(2)], { stdio: "inherit", env: process.env });
+  child.on("exit", (code, signal) => {
+    if (restarting) return; // we stopped it on purpose to start it again on the new build
+    process.exit(code ?? (signal ? 1 : 0));
+  });
+}
+
+// Swap the server onto a freshly built .next. The old process is stopped first so the port is free.
+function restartServer() {
+  const old = child;
+  restarting = true;
+  old.once("exit", () => {
+    restarting = false;
+    console.log("[start] restarting the server on the new build");
+    startServer();
+  });
+  old.kill("SIGTERM");
+  setTimeout(() => old.kill("SIGKILL"), 10000).unref();
+}
+
+startServer();
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child && child.kill(signal));
+
+// The site is already serving the existing build. If the code is newer than that build, build it here, in the
+// background (see scripts/ensure-build.cjs), and restart the server on it. A failed build changes nothing.
+// A short delay lets the server come up first so the health check is not slowed by the build.
+if (process.env.ENSURE_BUILD !== "false") {
+  setTimeout(() => {
+    const builder = spawn(process.execPath, [path.join(__dirname, "ensure-build.cjs"), "--rebuild-if-stale"], { stdio: "inherit", env: process.env });
+    builder.on("exit", (code) => {
+      if (code === 42) restartServer();
+    });
+  }, 20000).unref();
+}
