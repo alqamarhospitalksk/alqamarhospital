@@ -227,7 +227,7 @@ export default function OperatorDashboard() {
           <KpiTile label="OPD collected" value={<Money value={serviceAmount("OPD")} size="inherit" />} icon={faNotesMedical} color={series.teal} />
           <KpiTile label="Collected at desk" value={<Money value={data?.collection.total ?? 0} size="inherit" />} icon={faCashRegister} color={status.good} />
           {/* OT money taken at the desk: advances and part-payments included. */}
-          <KpiTile label="OT collected" value={<Money value={serviceAmount("OT")} size="inherit" />} icon={faBed} color="#0e7490" hint="OT cases outside an admission" />
+          <KpiTile label="OT collected" value={<Money value={serviceAmount("OT")} size="inherit" />} icon={faBed} color="#0e7490" />
           {/* Money taken on the Admissions page (advances, part-payments, the payment at discharge, less any excess
               handed back). An operation added to an admission is paid on that bill, so it is counted here, not under OT. */}
           <KpiTile label="Ward patients collected" value={<Money value={serviceAmount("ADMISSION")} size="inherit" />} icon={faBedPulse} color="#0e7490" />

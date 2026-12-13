@@ -237,7 +237,6 @@ export default function DoctorPayoutPage() {
             value={<Money value={drawer?.expectedCash ?? 0} size="inherit" />}
             icon={faHandHoldingDollar}
             color={status.good}
-            hint={(drawer?.openingCash ?? 0) > 0 ? `Includes PKR ${formatNumber(drawer?.openingCash ?? 0)} kept from your last closing` : undefined}
           />
         </Grid>
 
@@ -292,7 +291,7 @@ export default function DoctorPayoutPage() {
         </Panel>
 
         <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "repeat(2, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
-          <Panel title="Close my day" subtitle="End of duty: count the drawer and hand the cash to management. You may keep some as change for your next shift." icon={faVault} iconColor={status.good}>
+          <Panel title="Close my day" icon={faVault} iconColor={status.good}>
             <Box fontSize="sm" mb="3">
               {[
                 ...((drawer?.openingCash ?? 0) > 0 ? [["Opening cash (kept at last closing)", drawer?.openingCash ?? 0, "+"]] : []),
@@ -365,7 +364,7 @@ export default function DoctorPayoutPage() {
           </Panel>
         </Grid>
 
-        <Panel title="My handovers" subtitle="Pending means management has not yet confirmed receiving the cash." icon={faClockRotateLeft} bodyPadding={false}>
+        <Panel title="My handovers" icon={faClockRotateLeft} bodyPadding={false}>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
