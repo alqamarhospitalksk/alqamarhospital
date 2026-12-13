@@ -513,6 +513,8 @@ model InventoryItem {
   id           Int                    @id @default(autoincrement())
   name         String                 @db.VarChar(150)
   category     String                 @db.VarChar(30)
+  // CONSUMABLE items are used up (the Consume action); NON_CONSUMABLE ones can be declared faulty or sold.
+  kind         String                 @default("NON_CONSUMABLE") @db.VarChar(20)
   unit         String                 @db.VarChar(30)
   quantity     Decimal                @default(0) @db.Decimal(12, 2)
   lowStockAt   Decimal                @default(0) @map("low_stock_at") @db.Decimal(12, 2)
@@ -533,7 +535,7 @@ model InventoryTransaction {
   id              Int           @id @default(autoincrement())
   inventoryItemId Int           @map("inventory_item_id")
   userId          Int           @map("user_id")
-  // RESTOCK, FAULTY, SELL or DISPOSE.
+  // RESTOCK, FAULTY, SELL, DISPOSE or CONSUME.
   type            String        @db.VarChar(20)
   quantity        Decimal       @db.Decimal(12, 2)
   // Money for a RESTOCK (cost paid) or a SELL (proceeds); 0 for FAULTY and DISPOSE.

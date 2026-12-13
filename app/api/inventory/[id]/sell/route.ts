@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { roleError } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
-import { fromHundredths, hasAtMostTwoDecimals, hundredths } from "../../../../../lib/inventory";
+import { fromHundredths, hasAtMostTwoDecimals, hundredths, isConsumableKind } from "../../../../../lib/inventory";
 import { StockError, readStockAction, takeFromStock } from "../../../../../lib/inventory-stock";
 import { receiveIntoWallet } from "../../../../../lib/inventory-wallet";
 
@@ -26,6 +26,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   try {
     const result = await db.$transaction(async (transaction) => {
+      const item = await transaction.inventoryItem.findUnique({ where: { id: itemId } });
+      if (item && isConsumableKind(item.kind)) throw new StockError(`${item.name} is a consumable item. Use Consume for it.`);
       const taken = await takeFromStock(transaction, itemId, parsed.bucket, parsed.quantity);
       const detail = `${parsed.quantity} ${taken.unit} (${parsed.bucket === "FAULTY" ? "faulty" : "good"})${buyer ? ` to ${buyer}` : ""}${note ? `. ${note}` : ""}`;
       await transaction.inventoryTransaction.create({ data: { inventoryItemId: itemId, userId: user.id, type: "SELL", quantity: parsed.quantity, amount, reason: detail } });

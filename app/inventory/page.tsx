@@ -4,21 +4,23 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faBoxOpen, faCoins, faPlus, faRotate, faScrewdriverWrench, faTrashCan, faTriangleExclamation, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faBoxOpen, faCoins, faFillDrip, faPlus, faRotate, faScrewdriverWrench, faTrashCan, faTriangleExclamation, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { StatCard } from "../stat-card";
 import { useConfirm } from "../confirm-dialog";
-import { INVENTORY_TYPES, inventoryTypeLabel } from "../../lib/inventory";
+import { INVENTORY_KINDS, INVENTORY_TYPES, inventoryTypeLabel, isConsumableKind } from "../../lib/inventory";
 
 // Hospital inventory: stuff the hospital buys and uses (disposables, instruments, linen ...), separate from the fixed
 // assets. Buying (add / restock) is paid from the admin wallet and is an expense (it lowers the hospital net profit). A
-// unit can be declared faulty, sold (the money goes back into the admin wallet, comes off the expenses and raises the
-// net profit) or disposed (written off, no money).
+// unit of a non-consumable item can be declared faulty or sold (the money goes back into the admin wallet, comes off the
+// expenses and raises the net profit); a consumable item is used up with Consume. Either can be disposed (written off,
+// no money).
 
 type InventoryItem = {
   id: number;
   name: string;
   category: string;
+  kind: string;
   unit: string;
   quantity: string;
   faultyQuantity: string;
@@ -26,9 +28,9 @@ type InventoryItem = {
   unitPrice: string;
 };
 type Activity = { id: number; type: string; item: string; unit: string; quantity: number; amount: number; reason: string | null; by: string; createdAt: string };
-type ActionMode = "faulty" | "sell" | "dispose";
+type ActionMode = "faulty" | "sell" | "dispose" | "consume";
 
-const emptyForm = { name: "", category: "DISPOSABLE", unit: "piece", quantity: "", lowStockAt: "", unitPrice: "" };
+const emptyForm = { name: "", kind: "NON_CONSUMABLE", category: "OTHER", unit: "piece", quantity: "", lowStockAt: "", unitPrice: "" };
 const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 const stamp = (value: string) => {
   const at = new Date(value);
@@ -41,11 +43,13 @@ const activityStyle: Record<string, { label: string; palette: string }> = {
   FAULTY: { label: "Faulty", palette: "orange" },
   SELL: { label: "Sold", palette: "green" },
   DISPOSE: { label: "Disposed", palette: "red" },
+  CONSUME: { label: "Consumed", palette: "purple" },
 };
 
 const actionCopy: Record<ActionMode, { title: string; subtitle: string; button: string; icon: typeof faRotate }> = {
   faulty: { title: "Declare faulty", subtitle: "Moves units out of the usable stock. They stay owned, so they can still be sold or disposed.", button: "Declare faulty", icon: faTriangleExclamation },
   sell: { title: "Sell", subtitle: "The money received is added to the admin wallet and deducted from the expense amount, so the hospital net profit goes up by the same amount.", button: "Sell and add to wallet", icon: faCoins },
+  consume: { title: "Consume", subtitle: "Enter how much was used. It is taken off the stock. No money moves.", button: "Consume", icon: faFillDrip },
   dispose: { title: "Dispose", subtitle: "Writes the units off the stock. No money moves.", button: "Dispose", icon: faTrashCan },
 };
 
@@ -223,6 +227,8 @@ export default function InventoryPage() {
       toast.success(
         mode === "faulty"
           ? `${actionQty} ${item.unit} of ${item.name} declared faulty.`
+          : mode === "consume"
+            ? `${actionQty} ${item.unit} of ${item.name} consumed. ${data.item.quantity} ${item.unit} left.`
           : mode === "sell"
             ? `Sold ${actionQty} ${item.unit} of ${item.name} for ${money(Number(saleAmount))}. Added to the admin wallet.`
             : `${actionQty} ${item.unit} of ${item.name} disposed.`
@@ -249,7 +255,7 @@ export default function InventoryPage() {
 
   const actionGood = action ? Number(action.item.quantity) : 0;
   const actionFaulty = action ? Number(action.item.faultyQuantity) : 0;
-  const actionAvailable = action ? (action.mode === "faulty" || actionFrom === "GOOD" ? actionGood : actionFaulty) : 0;
+  const actionAvailable = action ? (action.mode === "faulty" || action.mode === "consume" || actionFrom === "GOOD" ? actionGood : actionFaulty) : 0;
   const qtyNumber = Number(actionQty);
   const qtyBad = !Number.isFinite(qtyNumber) || qtyNumber <= 0 || qtyNumber > actionAvailable + 0.0001;
   const saleNumber = Number(saleAmount);
@@ -324,10 +330,14 @@ export default function InventoryPage() {
                     const low = Number(item.quantity) <= Number(item.lowStockAt);
                     const good = Number(item.quantity);
                     const faulty = Number(item.faultyQuantity);
+                    const consumable = isConsumableKind(item.kind);
                     return (
                       <Table.Row key={item.id} _hover={{ bg: "#f9fbfa" }}>
                         <Table.Cell fontWeight="700">{item.name}</Table.Cell>
-                        <Table.Cell fontSize="sm">{inventoryTypeLabel(item.category)}</Table.Cell>
+                        <Table.Cell fontSize="sm">
+                          {inventoryTypeLabel(item.category)}
+                          <Text fontSize="xs" color="#77908b">{consumable ? "Consumable" : "Non-consumable"}</Text>
+                        </Table.Cell>
                         <Table.Cell>
                           <Text fontWeight="800" color={low ? "#a34258" : "#126b68"}>
                             {item.quantity} {item.unit}
@@ -346,14 +356,23 @@ export default function InventoryPage() {
                               <FontAwesomeIcon icon={faRotate} />
                               &nbsp; Restock
                             </Button>
-                            <Button size="xs" variant="outline" borderColor="#f0d3b0" color="#b26732" disabled={good <= 0} title={good <= 0 ? "No usable units to declare faulty." : undefined} onClick={() => openAction("faulty", item)}>
-                              <FontAwesomeIcon icon={faTriangleExclamation} />
-                              &nbsp; Faulty
-                            </Button>
-                            <Button size="xs" variant="outline" borderColor="#bfe0cb" color="#1f8a4c" disabled={good + faulty <= 0} title={good + faulty <= 0 ? "Nothing in stock to sell." : undefined} onClick={() => openAction("sell", item)}>
-                              <FontAwesomeIcon icon={faCoins} />
-                              &nbsp; Sell
-                            </Button>
+                            {consumable ? (
+                              <Button size="xs" variant="outline" borderColor="#c9c0ea" color="#5b46a8" disabled={good <= 0} title={good <= 0 ? "Nothing in stock to consume." : undefined} onClick={() => openAction("consume", item)}>
+                                <FontAwesomeIcon icon={faFillDrip} />
+                                &nbsp; Consume
+                              </Button>
+                            ) : (
+                              <>
+                                <Button size="xs" variant="outline" borderColor="#f0d3b0" color="#b26732" disabled={good <= 0} title={good <= 0 ? "No usable units to declare faulty." : undefined} onClick={() => openAction("faulty", item)}>
+                                  <FontAwesomeIcon icon={faTriangleExclamation} />
+                                  &nbsp; Faulty
+                                </Button>
+                                <Button size="xs" variant="outline" borderColor="#bfe0cb" color="#1f8a4c" disabled={good + faulty <= 0} title={good + faulty <= 0 ? "Nothing in stock to sell." : undefined} onClick={() => openAction("sell", item)}>
+                                  <FontAwesomeIcon icon={faCoins} />
+                                  &nbsp; Sell
+                                </Button>
+                              </>
+                            )}
                             <Button size="xs" variant="outline" borderColor="#efc4cc" color="#a34258" disabled={good + faulty <= 0} title={good + faulty <= 0 ? "Nothing in stock to dispose." : undefined} onClick={() => openAction("dispose", item)}>
                               <FontAwesomeIcon icon={faTrashCan} />
                               &nbsp; Dispose
@@ -485,6 +504,18 @@ export default function InventoryPage() {
                   <Field.Root required gridColumn={{ md: "span 2" }}>
                     <Field.Label fontWeight="700">Item Name</Field.Label>
                     <Input placeholder="e.g. Disposable syringe 5ml" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+                  </Field.Root>
+
+                  <Field.Root required>
+                    <Field.Label fontWeight="700">Consumable or not</Field.Label>
+                    <NativeSelect.Root>
+                      <NativeSelect.Field value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
+                        {INVENTORY_KINDS.map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </NativeSelect.Field>
+                    </NativeSelect.Root>
+                    <Text fontSize="xs" color="#77908b" mt="1">{form.kind === "CONSUMABLE" ? "Used up: staff record how much is consumed." : "Kept and reused: can be declared faulty or sold."}</Text>
                   </Field.Root>
 
                   <Field.Root required>
@@ -623,7 +654,7 @@ export default function InventoryPage() {
               <Box p="28px">
                 <Text fontSize="sm" color="#4b6862" mb="4">{actionCopy[action.mode].subtitle}</Text>
                 <Grid templateColumns="1fr" gap="5">
-                  {action.mode !== "faulty" && (
+                  {action.mode !== "faulty" && action.mode !== "consume" && (
                     <Field.Root>
                       <Field.Label fontWeight="700">From</Field.Label>
                       <NativeSelect.Root>
@@ -666,7 +697,7 @@ export default function InventoryPage() {
 
                   <Field.Root required={action.mode === "dispose"}>
                     <Field.Label fontWeight="700">{action.mode === "dispose" ? "Reason (required)" : "Note (optional)"}</Field.Label>
-                    <Input maxLength={300} value={actionReason} onChange={(event) => setActionReason(event.target.value)} placeholder={action.mode === "faulty" ? "e.g. cracked, not working" : action.mode === "dispose" ? "e.g. expired, beyond repair" : "e.g. sold as scrap"} />
+                    <Input maxLength={300} value={actionReason} onChange={(event) => setActionReason(event.target.value)} placeholder={action.mode === "faulty" ? "e.g. cracked, not working" : action.mode === "consume" ? "e.g. used in ward 2" : action.mode === "dispose" ? "e.g. expired, beyond repair" : "e.g. sold as scrap"} />
                   </Field.Root>
 
                   {action.mode === "sell" && saleNumber > 0 && (

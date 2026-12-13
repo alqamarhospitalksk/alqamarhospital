@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { roleError } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
+import { isConsumableKind } from "../../../../../lib/inventory";
 import { StockError, readStockAction } from "../../../../../lib/inventory-stock";
 
 // Declares units faulty: they leave the usable stock but are still owned, so they can later be sold or disposed.
@@ -23,6 +24,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const item = await db.$transaction(async (transaction) => {
       const current = await transaction.inventoryItem.findUnique({ where: { id: itemId } });
       if (!current || !current.active) throw new StockError("Inventory item not found.");
+      if (isConsumableKind(current.kind)) throw new StockError(`${current.name} is a consumable item. Use Consume for it.`);
       const moved = await transaction.inventoryItem.updateMany({ where: { id: itemId, quantity: { gte: parsed.quantity } }, data: { quantity: { decrement: parsed.quantity }, faultyQuantity: { increment: parsed.quantity } } });
       if (moved.count !== 1) throw new StockError(`Only ${Number(current.quantity)} ${current.unit} of ${current.name} in good condition left.`);
       await transaction.inventoryTransaction.create({ data: { inventoryItemId: itemId, userId: user.id, type: "FAULTY", quantity: parsed.quantity, reason: reason || "Declared faulty" } });

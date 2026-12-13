@@ -505,6 +505,15 @@ const updates = [
       ]);
     },
   },
+  // Inventory items are CONSUMABLE or NON_CONSUMABLE. Same statements as prisma/migrations/20261213150000_inventory_kind/migration.sql.
+  {
+    name: "inventory kind",
+    needed: async (conn) => (await tableExists(conn, "inventory_items")) && !(await columnExists(conn, "inventory_items", "kind")),
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `inventory_items` ADD COLUMN `kind` VARCHAR(20) NOT NULL DEFAULT 'NON_CONSUMABLE'");
+      await conn.query("UPDATE `inventory_items` SET `kind` = 'CONSUMABLE' WHERE `category` IN ('DISPOSABLE', 'CONSUMABLE')");
+    },
+  },
   // The hospital's test price list (scripts/data/lab-price-list.json, built by scripts/attach-lab-templates.ts).
   // The one step here that adds DATA instead of structure, because GoDaddy's "Import SQL" replaces the whole
   // database and so cannot add rows to a live one. It only INSERTS tests that are missing (matched by module +

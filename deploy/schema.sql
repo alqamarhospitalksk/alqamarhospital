@@ -347,6 +347,7 @@ CREATE TABLE `inventory_items` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(150) NOT NULL,
     `category` VARCHAR(30) NOT NULL,
+    `kind` VARCHAR(20) NOT NULL DEFAULT 'NON_CONSUMABLE',
     `unit` VARCHAR(30) NOT NULL,
     `quantity` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `low_stock_at` DECIMAL(12, 2) NOT NULL DEFAULT 0,
