@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
-import { creditNet, creditOwed } from "../../../../lib/admission";
+import { creditNet, creditOwed, operationPaidByAdmission } from "../../../../lib/admission";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const paymentMethods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
@@ -45,12 +45,22 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       roomBed: true,
       lineItems: { orderBy: { createdAt: "asc" } },
       payments: { orderBy: { createdAt: "desc" } },
+      admission: { select: { admissionNumber: true, status: true, dischargedAt: true } },
       medicineSales: { orderBy: { createdAt: "asc" }, include: { returns: { select: { totalRefund: true, refundMode: true } }, items: { include: { medicineItem: { select: { name: true } } } } } },
     },
   });
 
   if (!otCase) return NextResponse.json({ error: "OT Case not found." }, { status: 404 });
   const { medicineSales, ...caseFields } = otCase;
+  // An operation of an already discharged admission was paid with that admission's bill: show it on
+  // the invoice as paid, so the invoice does not claim a balance the admission has cleared.
+  const byAdmission = operationPaidByAdmission(otCase);
+  if (byAdmission > 0 && otCase.admission) {
+    caseFields.payments = [
+      { ...otCase.payments[0], id: 0, amount: byAdmission as never, method: `Admission ${otCase.admission.admissionNumber}` as never, status: "PAID", createdAt: otCase.admission.dischargedAt ?? otCase.updatedAt },
+      ...caseFields.payments,
+    ];
+  }
   // Medicine from the store is paid at the store (not part of `total`); shown on the bill for the family.
   const storeMedicines = medicineSales.map((s) => ({
     saleNumber: s.saleNumber,

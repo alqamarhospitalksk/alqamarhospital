@@ -8,6 +8,8 @@ import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { useConfirm } from "../confirm-dialog";
 import { usePolling } from "../use-polling";
+import { printDoctorStatement } from "../doctor-statement-slip";
+import type { DoctorStatement } from "../../lib/doctor-statement";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../dashboard-ui";
 
 // The front desk's doctor payouts and end-of-duty closing. What a doctor is owed comes from the same figures as
@@ -125,13 +127,19 @@ export default function DoctorPayoutPage() {
       toast.success(`PKR ${formatNumber(payout.amount)} paid to ${payout.doctor}.`);
       setPayDoctor(null);
       await reload();
-      printSlip("Doctor payment", clinicName, [
-        ["Doctor", payout.doctor],
-        ["Paid", money(payout.amount)],
-        ["Balance left", money(payout.balanceAfter)],
-        ["Date / time", stamp(payout.at)],
-        ["Paid by", payout.by],
-      ], ["Doctor's signature"]);
+      // The slip lists what this payment settles: the earnings since the doctor's previous payout.
+      const statement = body.statement as DoctorStatement | null;
+      if (statement) {
+        printDoctorStatement(clinicName, statement, { amount: payout.amount, balanceAfter: payout.balanceAfter, at: payout.at, by: payout.by });
+      } else {
+        printSlip("Doctor payment", clinicName, [
+          ["Doctor", payout.doctor],
+          ["Paid", money(payout.amount)],
+          ["Balance left", money(payout.balanceAfter)],
+          ["Date / time", stamp(payout.at)],
+          ["Paid by", payout.by],
+        ], ["Doctor's signature"]);
+      }
     } catch {
       toast.error("Network error while recording the payout.");
     } finally {

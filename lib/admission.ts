@@ -210,6 +210,62 @@ export function admissionBill(admission: AdmissionWithBill) {
 }
 
 const money = (value: { toString(): string } | number) => Number(value.toString());
+const toPaisa = (value: { toString(): string } | number) => Math.round(Number(value.toString()) * 100);
+
+// At discharge the money collected on the admission is split by what it paid for: each operation's
+// fee moves onto that operation (so "Operation theater" income and the OT invoice show it as paid)
+// and the rest (room, doctor, technician, extras, tests) stays on the admission. Only the label of the
+// money changes: a row is moved whole, or cut in two with the same method, time and cashier, so the
+// day's cash and total income never change. Payments are taken oldest first. Runs once, at discharge,
+// when the balance is exactly 0, so the admission's payments always cover the operations.
+export async function moveOperationPayments(client: Prisma.TransactionClient, admission: AdmissionWithBill) {
+  const operations = admission.otCases.filter((c) => c.status !== "CANCELLED");
+  if (operations.length === 0) return [];
+  const rows = admission.payments
+    .filter((p) => p.status === "PAID" && toPaisa(p.amount) > 0)
+    .map((p) => ({ payment: p, left: toPaisa(p.amount) }));
+  const moves: { caseNumber: string; paymentId: number; amount: number }[] = [];
+  let index = 0;
+  for (const operation of operations) {
+    let need = toPaisa(operation.total) - toPaisa(paid(operation.payments));
+    while (need > 0 && index < rows.length) {
+      const row = rows[index];
+      const take = Math.min(row.left, need);
+      if (take === row.left) {
+        // The whole row (or what is left of it) belongs to the operation.
+        await client.payment.update({ where: { id: row.payment.id }, data: { otCaseId: operation.id, admissionId: null } });
+        index += 1;
+      } else {
+        row.left -= take;
+        await client.payment.update({ where: { id: row.payment.id }, data: { amount: row.left / 100 } });
+        await client.payment.create({
+          data: {
+            amount: take / 100,
+            method: row.payment.method,
+            status: "PAID",
+            reference: row.payment.reference,
+            note: `${row.payment.note ?? "Admission payment"} · operation ${operation.caseNumber}`.slice(0, 500),
+            otCaseId: operation.id,
+            createdById: row.payment.createdById,
+            createdAt: row.payment.createdAt,
+          },
+        });
+      }
+      moves.push({ caseNumber: operation.caseNumber, paymentId: row.payment.id, amount: take / 100 });
+      need -= take;
+    }
+  }
+  return moves;
+}
+
+// Operations of admissions discharged before payments were split carry no payment of their own,
+// although the admission bill that included them was cleared in full at discharge. This is what the
+// admission paid for the operation, so its invoice and balance agree with the admission.
+export function operationPaidByAdmission(operation: { total: { toString(): string } | number; payments: { amount: { toString(): string } | number; status: string }[]; admission?: { status: string } | null }) {
+  if (!operation.admission || operation.admission.status !== "DISCHARGED") return 0;
+  const own = operation.payments.filter((p) => p.status === "PAID").reduce((sum, p) => sum + toPaisa(p.amount), 0);
+  return Math.max(0, toPaisa(operation.total) - own) / 100;
+}
 
 // The JSON the Admissions pages work with.
 export function serializeAdmission(admission: AdmissionWithBill) {
@@ -279,7 +335,13 @@ export function serializeAdmission(admission: AdmissionWithBill) {
       total: money(r.total),
       items: r.items.map((item) => ({ ...serializeResultItem(item), price: money(item.priceAtSale) })),
     })),
-    payments: admission.payments.map((p) => ({ id: p.id, amount: money(p.amount), method: p.method, status: p.status, note: p.note, createdAt: p.createdAt })),
+    // Money moved onto an operation at discharge is still part of what this admission was paid.
+    payments: [
+      ...admission.payments.map((p) => ({ id: p.id, amount: money(p.amount), method: p.method, status: p.status, note: p.note, createdAt: p.createdAt })),
+      ...admission.otCases
+        .filter((c) => c.status !== "CANCELLED")
+        .flatMap((c) => c.payments.map((p) => ({ id: p.id, amount: money(p.amount), method: p.method, status: p.status, note: `${p.note ?? "Payment"} (operation ${c.caseNumber})`, createdAt: p.createdAt }))),
+    ].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id - b.id),
     medicines: bill.medicines.map(({ sale, net, owed }) => ({
       id: sale.id,
       saleNumber: sale.saleNumber,

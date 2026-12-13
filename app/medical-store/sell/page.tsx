@@ -199,6 +199,16 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [dropdownRect, setDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const medicineInputRefs = useRef<Map<number, HTMLInputElement>>(new Map());
 
+  // After the customer is chosen the cashier goes straight to the medicine search: focus the first
+  // empty medicine line (focusing it opens its dropdown). Delayed one tick so the patient list has closed.
+  const walkInNameRef = useRef<HTMLInputElement>(null);
+  function focusMedicineSearch() {
+    setTimeout(() => {
+      const emptyIndex = lines.findIndex((l) => !l.medicineItemId);
+      medicineInputRefs.current.get(emptyIndex === -1 ? 0 : emptyIndex)?.focus();
+    }, 0);
+  }
+
   function openMedicineSearch(index: number) {
     const el = medicineInputRefs.current.get(index);
     if (el) {
@@ -504,7 +514,17 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
               <Heading size="sm">{inPatientMode ? "Medicine for this patient" : "New Sale"}</Heading>
             </HStack>
             {!inPatientMode && (
-              <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setUseWalkIn((v) => !v)}>
+              <Button
+                size="xs"
+                variant="outline"
+                borderColor="#c8dad5"
+                color="#126b68"
+                onClick={() => {
+                  // A walk-in needs a name first, so that field gets the cursor; a registered patient search too.
+                  setUseWalkIn((v) => !v);
+                  setTimeout(() => walkInNameRef.current?.focus(), 0);
+                }}
+              >
                 {useWalkIn ? "Switch to registered patient" : "Switch to walk-in customer"}
               </Button>
             )}
@@ -528,7 +548,18 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
           ) : useWalkIn ? (
             <Box mb="5" maxW="360px">
               <Text fontSize="sm" fontWeight="700" mb="2">Walk-in Customer Name</Text>
-              <Input placeholder="Customer name" value={walkInName} onChange={(e) => setWalkInName(e.target.value)} />
+              <Input
+                ref={walkInNameRef}
+                placeholder="Customer name (press Enter to pick medicines)"
+                value={walkInName}
+                onChange={(e) => setWalkInName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (walkInName.trim()) focusMedicineSearch();
+                  }
+                }}
+              />
             </Box>
           ) : (
             <Box position="relative" mb="5" maxW="360px" ref={patientSearchRef}>
@@ -553,7 +584,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                   ) : (
                     patientResults.map((p) => (
                       <Box key={p.id} px="4" py="2.5" cursor="pointer" _hover={{ bg: "#f0faf7" }} borderBottom="1px solid #f0f4f3"
-                        onClick={() => { setSelectedPatient(p); setPatientId(String(p.id)); setPatientSearch(`${p.mrNumber} · ${p.name}`); setShowPatientDropdown(false); void loadPatientHistory(p.id); }}>
+                        onClick={() => { setSelectedPatient(p); setPatientId(String(p.id)); setPatientSearch(`${p.mrNumber} · ${p.name}`); setShowPatientDropdown(false); void loadPatientHistory(p.id); focusMedicineSearch(); }}>
                         <Text fontSize="sm" fontWeight="700" color="#123d3b">{p.mrNumber}</Text>
                         <Text fontSize="xs" color="#506c65">{p.name} · S/O {p.fatherName}</Text>
                       </Box>

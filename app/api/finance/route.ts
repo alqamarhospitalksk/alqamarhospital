@@ -6,6 +6,7 @@ import { getLastSalaryPayoutMap, type LastSalaryPayout } from "../../../lib/empl
 import { getPaymentCycleInfo } from "../../../lib/payment-cycle";
 import { doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/doctor-share";
 import { toDateColumnBoundary } from "../../../lib/date-range";
+import { statementBeforePayout } from "../../../lib/doctor-statement";
 import { customExpenseCategories } from "../../../lib/expense-categories";
 
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"] as const;
@@ -258,6 +259,8 @@ export async function POST(request: Request) {
       }
     }
 
+    // A doctor's slip lists what is being paid for (earnings since the previous payout); read it before this payout is saved.
+    const statement = category === "DOCTOR_PAYOUT" && doctorId !== null ? await statementBeforePayout(doctorId) : null;
     const expense = await db.expense.create({
       data: {
         category, amount, method: method as "CASH", note, doctorId, employeeId,
@@ -274,6 +277,7 @@ export async function POST(request: Request) {
         incentiveAmount: expense.incentiveAmount?.toString() ?? null,
         deductionAmount: expense.deductionAmount?.toString() ?? null,
       },
+      statement,
     }, { status: 201 });
   }
 

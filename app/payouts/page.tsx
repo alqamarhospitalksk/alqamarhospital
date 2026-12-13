@@ -26,6 +26,8 @@ import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 import { toast } from "react-toastify";
 import { getPaymentCycleInfo, type PaymentCycleStatus } from "../../lib/payment-cycle";
 import { OwnerPayoutSection } from "./owner-payout";
+import { printDoctorStatement } from "../doctor-statement-slip";
+import type { DoctorStatement } from "../../lib/doctor-statement";
 
 type Employee = {
   id: number;
@@ -186,6 +188,18 @@ export default function PayoutsPage() {
         return;
       }
       toast.success(`${payoutForm.category.replaceAll("_", " ")} of ${money(Number(data.expense.amount))} recorded successfully.`);
+      // A doctor's payout prints a slip that lists the earnings it settles (since the previous payout).
+      if (data.statement) {
+        const statement = data.statement as DoctorStatement;
+        const amount = Number(data.expense.amount);
+        const settings = await fetch("/api/hospital-settings").then((res) => (res.ok ? res.json() : null)).catch(() => null);
+        printDoctorStatement(settings?.settings?.name || "Al Qamar General Hospital", statement, {
+          amount,
+          balanceAfter: Math.round((statement.closing - amount) * 100) / 100,
+          at: data.expense.createdAt ?? new Date().toISOString(),
+          by: "Management",
+        });
+      }
       setPayoutForm({ ...emptyPayout, expenseDate: new Date().toISOString().slice(0, 10) });
       setShowPayoutModal(false);
       await load();

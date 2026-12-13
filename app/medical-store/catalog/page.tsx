@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faPen, faPlus, faPrescriptionBottleMedical, faTag, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faMagnifyingGlass, faPen, faPlus, faPrescriptionBottleMedical, faTag, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { MEDICINE_CATEGORIES, baseUnitsFor } from "../../../lib/medical-store-packaging";
 import { formatDate } from "../../../lib/format-date";
@@ -94,6 +94,7 @@ export default function MedicineCatalogPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [levelRows, setLevelRows] = useState<LevelRow[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -287,10 +288,15 @@ export default function MedicineCatalogPage() {
 
   const preview = cumulativePreview(form.unit, levelRows);
   const rowProblems = levelRowProblems(form.unit, levelRows);
-  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
-  const visibleItems = items.slice((page - 1) * pageSize, page * pageSize);
-  const firstRecord = items.length === 0 ? 0 : (page - 1) * pageSize + 1;
-  const lastRecord = Math.min(page * pageSize, items.length);
+  // Search narrows the catalog by medicine name, generic name or category.
+  const needle = search.trim().toLowerCase();
+  const filteredItems = needle
+    ? items.filter((item) => [item.name, item.genericName ?? "", item.category].some((value) => value.toLowerCase().includes(needle)))
+    : items;
+  const pageCount = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const visibleItems = filteredItems.slice((page - 1) * pageSize, page * pageSize);
+  const firstRecord = filteredItems.length === 0 ? 0 : (page - 1) * pageSize + 1;
+  const lastRecord = Math.min(page * pageSize, filteredItems.length);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -308,14 +314,26 @@ export default function MedicineCatalogPage() {
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box px="24px" py="20px" borderBottom="1px solid #edf2f0">
+          <Flex px="24px" py="20px" borderBottom="1px solid #edf2f0" gap="3" flexWrap="wrap" align="center" justify="space-between">
             <HStack gap="3">
               <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
                 <FontAwesomeIcon icon={faPrescriptionBottleMedical} />
               </Flex>
               <Heading size="sm">Medicines in Catalog</Heading>
             </HStack>
-          </Box>
+            <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w={{ base: "full", md: "340px" }}>
+              <FontAwesomeIcon icon={faMagnifyingGlass} color="#77908b" />
+              <Input
+                variant="flushed"
+                placeholder="Search medicine, generic name or category"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </HStack>
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -333,8 +351,8 @@ export default function MedicineCatalogPage() {
               <Table.Body>
                 {loading ? (
                   <Table.Row><Table.Cell colSpan={8}><Text py="8" textAlign="center" color="#77908b">Loading catalog...</Text></Table.Cell></Table.Row>
-                ) : items.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={8}><Text py="8" textAlign="center" color="#77908b">No medicines added yet.</Text></Table.Cell></Table.Row>
+                ) : filteredItems.length === 0 ? (
+                  <Table.Row><Table.Cell colSpan={8}><Text py="8" textAlign="center" color="#77908b">{items.length === 0 ? "No medicines added yet." : "No medicine matches your search."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleItems.map((item) => (
                     <Table.Row key={item.id} _hover={{ bg: "#f9fbfa" }}>
@@ -416,7 +434,7 @@ export default function MedicineCatalogPage() {
             gap="3"
           >
             <Text fontSize="sm" color="#607d76">
-              {items.length ? `Showing ${firstRecord}-${lastRecord} of ${items.length}` : "No records"}
+              {filteredItems.length ? `Showing ${firstRecord}-${lastRecord} of ${filteredItems.length}` : "No records"}
             </Text>
             <HStack gap="2" flexWrap="wrap">
               <Text fontSize="sm" color="#607d76">Rows per page</Text>

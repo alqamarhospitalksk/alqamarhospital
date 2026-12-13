@@ -4,6 +4,7 @@ import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { doctorBalancesLifetime } from "../../../../lib/doctor-share";
+import { statementBeforePayout } from "../../../../lib/doctor-statement";
 import { drawerSummary } from "../../../../lib/operator-drawer";
 
 // The front desk's doctor payout tab. The operator sees only what a doctor has brought in, what was already
@@ -77,6 +78,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `You hold PKR ${Math.max(0, drawer.expectedCash).toLocaleString("en-PK")} in cash. You cannot pay more than the cash in hand.` }, { status: 400 });
   }
 
+  // What is being paid for: the earnings since the previous payout. Read before saving, so this payout does not move its start.
+  const statement = await statementBeforePayout(doctorId);
+
   // expenseDate is a @db.Date column: anchor today's local date to UTC midnight (lib/date-range.ts).
   const today = new Date();
   const expense = await db.expense.create({
@@ -94,5 +98,6 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     payout: { id: expense.id, doctor: doctor.name, specialization: doctor.specialization, amount: value, at: expense.createdAt, balanceAfter: round2(balance - value), by: user.name || user.username },
+    statement,
   }, { status: 201 });
 }

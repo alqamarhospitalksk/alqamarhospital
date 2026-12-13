@@ -13,6 +13,7 @@ import {
   allowedRoomCategories,
   dayKeyOf,
   localDateKey,
+  moveOperationPayments,
   round2,
   roomCategoryLabels,
   serializeAdmission,
@@ -282,13 +283,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         if (bill.hospitalBalance < -0.005) throw new Error(`The patient paid ${pkr(-bill.hospitalBalance)} more than the bill. Hand it back (Refund excess) before discharging.`);
         if (bill.storeOwed > 0.005) throw new Error(`The medical store has not yet been paid ${pkr(bill.storeOwed)} for medicines. The store must mark it paid before discharge.`);
         const now = new Date();
+        // What was paid for each operation goes to that operation; the rest stays on the admission.
+        const operationPayments = await moveOperationPayments(transaction, full);
         const discharged = await transaction.admission.update({ where: { id }, data: { status: "DISCHARGED", dischargedAt: now } });
         // Operations done during the stay are finished with it (the surgeon's share counts from here).
         await transaction.otCase.updateMany({ where: { admissionId: id, status: { notIn: ["DISCHARGED", "CANCELLED"] } }, data: { status: "DISCHARGED", dischargeDate: now } });
         // Credit sales whose medicine was all returned owe nothing; close them too.
         const zeroOwed = bill.medicines.filter((m) => m.sale.creditStatus === "UNSETTLED" && m.owed <= 0.005).map((m) => m.sale.id);
         if (zeroOwed.length) await transaction.medicineSale.updateMany({ where: { id: { in: zeroOwed } }, data: { creditStatus: "SETTLED", settledAt: now } });
-        return { admission: discharged, audit: { hospitalTotal: bill.hospitalTotal, storeTotal: bill.storeTotal, days: full.days.length }, message: "Patient discharged." };
+        return { admission: discharged, audit: { hospitalTotal: bill.hospitalTotal, storeTotal: bill.storeTotal, days: full.days.length, operationPayments }, message: "Patient discharged." };
       }
 
       // CANCEL — for an admission made by mistake, before anything was billed against it.

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
-import { creditNet, creditOwed, round2 } from "../../../../lib/admission";
+import { creditNet, creditOwed, operationPaidByAdmission, round2 } from "../../../../lib/admission";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -18,7 +18,7 @@ export async function GET() {
       doctor: true,
       roomBed: true,
       payments: { where: { status: "PAID" }, orderBy: { createdAt: "desc" } },
-      admission: { select: { id: true, admissionNumber: true } },
+      admission: { select: { id: true, admissionNumber: true, status: true } },
       medicineSales: { select: { total: true, creditStatus: true, returns: { select: { totalRefund: true, refundMode: true } } } },
     },
   });
@@ -26,7 +26,11 @@ export async function GET() {
   return NextResponse.json({
     cases: cases
       .filter((c) => c.patient != null && c.doctor != null)
-      .map((c) => ({
+      .map((c) => {
+        // An operation of an already discharged admission was cleared with that admission's bill.
+        const byAdmission = operationPaidByAdmission(c);
+        const paid = c.payments.reduce((sum, p) => sum + Number(p.amount), 0) + byAdmission;
+        return {
         id: c.id,
         caseNumber: c.caseNumber,
         status: c.status,
@@ -37,13 +41,14 @@ export async function GET() {
         total: c.total.toString(),
         paymentMethod: c.payments[0]?.method ?? null,
         // Paid so far vs. the bill: items added after admission can leave a balance.
-        paid: c.payments.reduce((sum, p) => sum + Number(p.amount), 0),
-        balance: Math.max(0, Math.round((Number(c.total) - c.payments.reduce((sum, p) => sum + Number(p.amount), 0)) * 100) / 100),
+        paid,
+        balance: Math.max(0, Math.round((Number(c.total) - paid) * 100) / 100),
         // Set when the operation is billed through an admission (paid and discharged there).
-        admission: c.admission,
+        admission: c.admission ? { id: c.admission.id, admissionNumber: c.admission.admissionNumber } : null,
         // Medicine the store issued to this patient, and what the store is still owed for it.
         storeTotal: round2(c.medicineSales.reduce((sum, s) => sum + creditNet(s), 0)),
         storeOwed: round2(c.medicineSales.reduce((sum, s) => sum + creditOwed(s), 0)),
-      })),
+        };
+      }),
   });
 }

@@ -16,7 +16,7 @@ type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE";
 const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles: Role[]; group: string }[] = [
   { label: "Dashboard", icon: faGaugeHigh, href: "/", roles: ["MANAGEMENT", "OPERATOR"], group: "Overview" },
   // Front desk
-  { label: "Patients", icon: faPeopleGroup, href: "/patients", roles: ["OPERATOR"], group: "Front desk" },
+  { label: "Ward Patient", icon: faPeopleGroup, href: "/patients", roles: ["OPERATOR"], group: "Front desk" },
   { label: "OPD desk", icon: faNotesMedical, href: "/opd", roles: ["OPERATOR"], group: "Front desk" },
   { label: "Minor emergency", icon: faKitMedical, href: "/emergency", roles: ["OPERATOR"], group: "Front desk" },
   { label: "Payout", icon: faHandHoldingDollar, href: "/doctor-payout", roles: ["OPERATOR"], group: "Front desk" },

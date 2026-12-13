@@ -3,8 +3,12 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Switch, Table, Text, Textarea } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowLeft, faPen, faPlus, faUserDoctor, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faArrowLeft, faFileLines, faPen, faPlus, faPrint, faUserDoctor, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { DateInput } from "../date-input";
+import { printDoctorStatement } from "../doctor-statement-slip";
+import { formatDate } from "../../lib/format-date";
+import type { DoctorStatement } from "../../lib/doctor-statement";
 import { type DaySchedule, formatScheduleLines, WEEK_DAYS_MONDAY_FIRST, WEEKDAY_NAMES } from "../../lib/doctor-availability";
 
 // One row per weekday in the form. `on` = the doctor comes that day; the times are kept while a day is
@@ -100,6 +104,48 @@ export default function DoctorsPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  // "View statement": what a doctor earned and was paid in a date range. It opens on the unpaid
+  // stretch (from the doctor's last payout day to today); the dates can be changed.
+  const [statementDoctor, setStatementDoctor] = useState<Doctor | null>(null);
+  const [statement, setStatement] = useState<DoctorStatement | null>(null);
+  const [statementFrom, setStatementFrom] = useState("");
+  const [statementTo, setStatementTo] = useState("");
+  const [statementLoading, setStatementLoading] = useState(false);
+
+  async function loadStatement(doctor: Doctor, from?: string, to?: string) {
+    setStatementLoading(true);
+    try {
+      const query = new URLSearchParams();
+      // Without dates the server picks the unpaid stretch; an emptied From means "from the beginning".
+      if (from !== undefined) query.set("from", from || "all");
+      if (to) query.set("to", to);
+      const response = await fetch(`/api/doctors/${doctor.id}/statement?${query.toString()}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(result.error ?? "Unable to load the statement.");
+        return;
+      }
+      setStatement(result.statement);
+      setStatementFrom(result.statement.from ?? "");
+      setStatementTo(result.statement.to);
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setStatementLoading(false);
+    }
+  }
+
+  function openStatement(doctor: Doctor) {
+    setStatementDoctor(doctor);
+    setStatement(null);
+    void loadStatement(doctor);
+  }
+
+  async function printStatement() {
+    if (!statement) return;
+    const settings = await fetch("/api/hospital-settings").then((res) => (res.ok ? res.json() : null)).catch(() => null);
+    printDoctorStatement(settings?.settings?.name || "Al Qamar General Hospital", statement);
+  }
 
   async function loadDoctors() {
     const response = await fetch("/api/doctors");
@@ -299,17 +345,30 @@ export default function DoctorsPage() {
                         </Badge>
                       </Table.Cell>
                       <Table.Cell textAlign="right">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          borderColor="#c8dad5"
-                          color="#126b68"
-                          _hover={{ bg: "#eef6f4" }}
-                          onClick={() => openEditModal(doctor)}
-                        >
-                          <FontAwesomeIcon icon={faPen} />
-                          &nbsp; Edit
-                        </Button>
+                        <HStack justify="flex-end" gap="2">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            borderColor="#c8dad5"
+                            color="#126b68"
+                            _hover={{ bg: "#eef6f4" }}
+                            onClick={() => openStatement(doctor)}
+                          >
+                            <FontAwesomeIcon icon={faFileLines} />
+                            &nbsp; View Statement
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            borderColor="#c8dad5"
+                            color="#126b68"
+                            _hover={{ bg: "#eef6f4" }}
+                            onClick={() => openEditModal(doctor)}
+                          >
+                            <FontAwesomeIcon icon={faPen} />
+                            &nbsp; Edit
+                          </Button>
+                        </HStack>
                       </Table.Cell>
                     </Table.Row>
                   ))
@@ -704,6 +763,116 @@ export default function DoctorsPage() {
                 </Button>
               </Flex>
             </form>
+          </Box>
+        </Flex>
+      )}
+
+      {/* Doctor statement: earnings and payouts in a date range */}
+      {statementDoctor && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="900px" maxH="92vh" display="flex" flexDirection="column" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="28px" py="18px" bg="#123d3b" color="white">
+              <HStack gap="3">
+                <Flex w="36px" h="36px" bg="#d6e66c" color="#123d3b" borderRadius="10px" align="center" justify="center">
+                  <FontAwesomeIcon icon={faFileLines} />
+                </Flex>
+                <Box>
+                  <Heading size="sm">Statement · {statementDoctor.name}</Heading>
+                  <Text fontSize="xs" color="#a8c5bd">
+                    {statement?.lastPayoutDate ? `Last paid on ${formatDate(statement.lastPayoutDate)}. Showing what has built up since.` : "This doctor has not been paid yet."}
+                  </Text>
+                </Box>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "whiteAlpha.200" }} onClick={() => setStatementDoctor(null)} aria-label="Close">
+                <FontAwesomeIcon icon={faXmark} />
+              </Button>
+            </Flex>
+
+            <Flex px="28px" py="14px" gap="3" align="end" flexWrap="wrap" borderBottom="1px solid #e1e9e6" bg="#f7faf9">
+              <Field.Root w="170px">
+                <Field.Label fontSize="xs">From</Field.Label>
+                <DateInput value={statementFrom} onChange={(e) => setStatementFrom(e.target.value)} max={statementTo || undefined} />
+              </Field.Root>
+              <Field.Root w="170px">
+                <Field.Label fontSize="xs">To</Field.Label>
+                <DateInput value={statementTo} onChange={(e) => setStatementTo(e.target.value)} min={statementFrom || undefined} />
+              </Field.Root>
+              <Button
+                bg="#11695e"
+                color="white"
+                _hover={{ bg: "#0d5850" }}
+                loading={statementLoading}
+                disabled={!statementTo || Boolean(statementFrom && statementFrom > statementTo)}
+                onClick={() => void loadStatement(statementDoctor, statementFrom, statementTo)}
+              >
+                Show statement
+              </Button>
+              <Button variant="outline" borderColor="#c8dad5" color="#126b68" disabled={!statement || statementLoading} onClick={() => void printStatement()}>
+                <FontAwesomeIcon icon={faPrint} />
+                &nbsp; Print
+              </Button>
+            </Flex>
+
+            <Box overflowY="auto" px="28px" py="16px">
+              {!statement ? (
+                <Text py="8" textAlign="center" color="#77908b">Loading statement…</Text>
+              ) : (
+                <>
+                  <Grid templateColumns={{ base: "repeat(2, 1fr)", md: "repeat(4, 1fr)" }} gap="3" mb="4">
+                    {[
+                      ["Brought forward", statement.opening, "#17252b"],
+                      ["Earned in range", statement.earned, "#126b68"],
+                      ["Paid in range", statement.paid, "#b45309"],
+                      ["Balance due", statement.closing, statement.closing > 0.005 ? "#a34258" : "#22633e"],
+                    ].map(([label, value, color]) => (
+                      <Box key={String(label)} border="1px solid #e1e9e6" borderRadius="10px" px="3" py="2">
+                        <Text fontSize="10px" fontWeight="800" color="#607d76" textTransform="uppercase">{label}</Text>
+                        <Text fontWeight="800" color={String(color)}>PKR {Number(value).toLocaleString("en-PK", { maximumFractionDigits: 2 })}</Text>
+                      </Box>
+                    ))}
+                  </Grid>
+                  <Table.Root size="sm">
+                    <Table.Header>
+                      <Table.Row bg="#fafcfb">
+                        <Table.ColumnHeader>Date</Table.ColumnHeader>
+                        <Table.ColumnHeader>Type</Table.ColumnHeader>
+                        <Table.ColumnHeader>Reference</Table.ColumnHeader>
+                        <Table.ColumnHeader>Patient</Table.ColumnHeader>
+                        <Table.ColumnHeader textAlign="right">Billed</Table.ColumnHeader>
+                        <Table.ColumnHeader textAlign="right">Doctor share</Table.ColumnHeader>
+                      </Table.Row>
+                    </Table.Header>
+                    <Table.Body>
+                      {statement.rows.length === 0 ? (
+                        <Table.Row><Table.Cell colSpan={6}><Text py="6" textAlign="center" color="#77908b">No earnings in this range.</Text></Table.Cell></Table.Row>
+                      ) : (
+                        statement.rows.map((row, index) => (
+                          <Table.Row key={`${row.kind}-${row.reference}-${index}`}>
+                            <Table.Cell fontSize="sm">{formatDate(row.date)}</Table.Cell>
+                            <Table.Cell fontSize="xs">{row.detail}</Table.Cell>
+                            <Table.Cell fontSize="xs">{row.reference}</Table.Cell>
+                            <Table.Cell fontSize="sm">{row.patient}</Table.Cell>
+                            <Table.Cell fontSize="sm" textAlign="right">{row.amount.toLocaleString("en-PK", { maximumFractionDigits: 2 })}</Table.Cell>
+                            <Table.Cell fontSize="sm" textAlign="right" fontWeight="700">{row.doctorShare.toLocaleString("en-PK", { maximumFractionDigits: 2 })}</Table.Cell>
+                          </Table.Row>
+                        ))
+                      )}
+                    </Table.Body>
+                  </Table.Root>
+                  {statement.payments.length > 0 && (
+                    <Box mt="4">
+                      <Text fontSize="xs" fontWeight="800" color="#607d76" textTransform="uppercase" mb="1">Payments to the doctor in this range</Text>
+                      {statement.payments.map((payment) => (
+                        <Flex key={payment.id} justify="space-between" fontSize="sm" py="1" borderBottom="1px solid #edf2f0">
+                          <Text>{formatDate(payment.date)}{payment.note ? ` · ${payment.note}` : ""}</Text>
+                          <Text fontWeight="700">- PKR {payment.amount.toLocaleString("en-PK", { maximumFractionDigits: 2 })}</Text>
+                        </Flex>
+                      ))}
+                    </Box>
+                  )}
+                </>
+              )}
+            </Box>
           </Box>
         </Flex>
       )}
