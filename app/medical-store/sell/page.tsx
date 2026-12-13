@@ -4,7 +4,7 @@ import { use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Box, Button, Flex, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCashRegister, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faChevronDown, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
@@ -208,6 +208,29 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       medicineInputRefs.current.get(emptyIndex === -1 ? 0 : emptyIndex)?.focus();
     }, 0);
   }
+
+  // The discount list is our own dropdown, not the browser's select: a native select opens upward when
+  // the row is low on the screen. This one always opens below the box (and scrolls if space is short).
+  const [discountMenu, setDiscountMenu] = useState<{ index: number; top: number; left: number; width: number; maxHeight: number } | null>(null);
+  const discountMenuRef = useRef<HTMLDivElement>(null);
+  function openDiscountMenu(index: number, button: HTMLElement) {
+    const rect = button.getBoundingClientRect();
+    setDiscountMenu({ index, top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 84), maxHeight: Math.max(110, Math.min(240, window.innerHeight - rect.bottom - 16)) });
+  }
+  useEffect(() => {
+    if (!discountMenu) return;
+    const close = (event: Event) => {
+      // Scrolling the list itself must not close it.
+      if (event.type === "scroll" && discountMenuRef.current?.contains(event.target as Node)) return;
+      setDiscountMenu(null);
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [discountMenu]);
 
   function openMedicineSearch(index: number) {
     const el = medicineInputRefs.current.get(index);
@@ -741,12 +764,60 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                             const { percent, max } = lineDiscount(line, med);
                             const choices = Array.from({ length: max / DISCOUNT_STEP }, (_, i) => (i + 1) * DISCOUNT_STEP);
                             return (
-                              <NativeSelect.Root size="xs" w="84px" disabled={!med || choices.length === 0}>
-                                <NativeSelect.Field value={String(percent)} onChange={(e) => updateLine(index, { discountPercent: e.target.value })}>
-                                  <option value="0">None</option>
-                                  {choices.map((choice) => <option key={choice} value={choice}>{choice}%</option>)}
-                                </NativeSelect.Field>
-                              </NativeSelect.Root>
+                              <>
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  w="84px"
+                                  justifyContent="space-between"
+                                  borderColor="#c8dad5"
+                                  bg="white"
+                                  color="#17252b"
+                                  fontWeight="600"
+                                  disabled={!med || choices.length === 0}
+                                  onClick={(e) => openDiscountMenu(index, e.currentTarget)}
+                                >
+                                  {percent}%
+                                  <FontAwesomeIcon icon={faChevronDown} size="xs" color="#607d76" />
+                                </Button>
+                                {discountMenu?.index === index && createPortal(
+                                  <>
+                                    {/* Click anywhere else to close. */}
+                                    <Box position="fixed" inset="0" zIndex="999" onClick={() => setDiscountMenu(null)} />
+                                    <Box
+                                      ref={discountMenuRef}
+                                      position="fixed"
+                                      top={`${discountMenu.top}px`}
+                                      left={`${discountMenu.left}px`}
+                                      width={`${discountMenu.width}px`}
+                                      maxH={`${discountMenu.maxHeight}px`}
+                                      overflowY="auto"
+                                      bg="white"
+                                      border="1.5px solid #126b68"
+                                      borderRadius="8px"
+                                      boxShadow="0 8px 24px rgba(18,59,59,0.15)"
+                                      zIndex="1000"
+                                    >
+                                      {[0, ...choices].map((choice) => (
+                                        <Box
+                                          key={choice}
+                                          px="3"
+                                          py="1.5"
+                                          fontSize="sm"
+                                          cursor="pointer"
+                                          fontWeight={choice === percent ? "800" : "500"}
+                                          bg={choice === percent ? "#f0faf7" : "white"}
+                                          _hover={{ bg: "#f0faf7" }}
+                                          onClick={() => { updateLine(index, { discountPercent: String(choice) }); setDiscountMenu(null); }}
+                                        >
+                                          {choice}%
+                                        </Box>
+                                      ))}
+                                    </Box>
+                                  </>,
+                                  document.body
+                                )}
+                              </>
                             );
                           })()}
                         </Table.Cell>
