@@ -490,6 +490,21 @@ const updates = [
       }
     },
   },
+  // "Edit sale" on the medical store's Sell page: the new sale points at the sale it replaced.
+  // Same statements as prisma/migrations/20261213120000_medicine_sale_edit/migration.sql.
+  {
+    name: "medicine sale edit",
+    needed: async (conn) => !(await columnExists(conn, "medicine_sales", "edited_from_sale_id")),
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `medicine_sales` ADD COLUMN `edited_from_sale_id` INTEGER NULL");
+      if (!(await indexExists(conn, "medicine_sales", "medicine_sales_edited_from_sale_id_idx"))) {
+        await conn.query("CREATE INDEX `medicine_sales_edited_from_sale_id_idx` ON `medicine_sales`(`edited_from_sale_id`)");
+      }
+      await addLinks(conn, [
+        ["medicine_sales", "medicine_sales_edited_from_sale_id_fkey", "FOREIGN KEY (`edited_from_sale_id`) REFERENCES `medicine_sales`(`id`) ON DELETE NO ACTION ON UPDATE NO ACTION"],
+      ]);
+    },
+  },
   // The hospital's test price list (scripts/data/lab-price-list.json, built by scripts/attach-lab-templates.ts).
   // The one step here that adds DATA instead of structure, because GoDaddy's "Import SQL" replaces the whole
   // database and so cannot add rows to a live one. It only INSERTS tests that are missing (matched by module +

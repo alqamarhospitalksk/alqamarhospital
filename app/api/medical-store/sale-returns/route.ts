@@ -63,6 +63,8 @@ export async function POST(request: Request) {
     const result = await runTransaction(async (transaction) => {
       const sale = await transaction.medicineSale.findUnique({ where: { id: saleId }, include: { items: true } });
       if (!sale) throw new Error("Sale not found.");
+      // An edited sale's medicine and payment were already put back when it was replaced.
+      if (sale.status === "CANCELLED") throw new Error(`${sale.saleNumber} was edited and replaced, so nothing can be returned on it. Return the new sale instead.`);
 
       const alreadyReturned = await transaction.medicineSaleReturnItem.groupBy({
         by: ["saleItemId"],

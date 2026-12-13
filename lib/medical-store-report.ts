@@ -15,6 +15,8 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   const [sales, saleReturns, purchases, purchaseReturns, activeBatches] = await Promise.all([
     db.medicineSale.findMany({
       where: {
+        // An edited sale is cancelled and replaced by a new one: only the new one counts.
+        status: { not: "CANCELLED" },
         OR: [
           { creditStatus: null, saleDate: { gte: toDateColumnBoundary(fromDate), lte: toDateColumnBoundary(toDate) } },
           { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } },

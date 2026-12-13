@@ -730,12 +730,14 @@ CREATE TABLE `medicine_sales` (
     `purpose` VARCHAR(10) NULL,
     `credit_status` VARCHAR(12) NULL,
     `settled_at` DATETIME(3) NULL,
+    `edited_from_sale_id` INTEGER NULL,
     `created_by_id` INTEGER NOT NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
     UNIQUE INDEX `medicine_sales_sale_number_key`(`sale_number`),
     INDEX `medicine_sales_admission_id_idx`(`admission_id`),
     INDEX `medicine_sales_ot_case_id_idx`(`ot_case_id`),
+    INDEX `medicine_sales_edited_from_sale_id_idx`(`edited_from_sale_id`),
     UNIQUE INDEX `medicine_sales_sale_date_daily_token_key`(`sale_date`, `daily_token`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -1026,6 +1028,9 @@ ALTER TABLE `medicine_sales` ADD CONSTRAINT `medicine_sales_admission_id_fkey` F
 
 -- AddForeignKey
 ALTER TABLE `medicine_sales` ADD CONSTRAINT `medicine_sales_ot_case_id_fkey` FOREIGN KEY (`ot_case_id`) REFERENCES `ot_cases`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `medicine_sales` ADD CONSTRAINT `medicine_sales_edited_from_sale_id_fkey` FOREIGN KEY (`edited_from_sale_id`) REFERENCES `medicine_sales`(`id`) ON DELETE NO ACTION ON UPDATE NO ACTION;
 
 -- AddForeignKey
 ALTER TABLE `medicine_sales` ADD CONSTRAINT `medicine_sales_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;

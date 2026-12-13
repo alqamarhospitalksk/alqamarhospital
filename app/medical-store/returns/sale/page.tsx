@@ -8,7 +8,7 @@ import { faRotateLeft } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type SaleItem = { id: number; batchId: number; name: string; quantity: string; unitPrice: string; total: string; returnedQuantity?: string };
-type Sale = { id: number; saleNumber: string; customerName: string; total: string; items: SaleItem[] };
+type Sale = { id: number; saleNumber: string; customerName: string; total: string; status?: string; items: SaleItem[] };
 type ReturnHistoryItem = {
   id: number;
   returnNumber: string;
@@ -68,7 +68,8 @@ export default function SaleReturnPage() {
       ]);
       const saleData = await saleRes.json();
       const returnData = await returnRes.json();
-      if (saleRes.ok) setSales(saleData.sales ?? []);
+      // A sale that was edited is cancelled and replaced by a new one: return the new one instead.
+      if (saleRes.ok) setSales((saleData.sales ?? []).filter((s: Sale) => s.status !== "CANCELLED"));
       if (returnRes.ok) setHistory(returnData.returns ?? []);
     } catch {
       toast.error("Unable to reach the clinic server.");

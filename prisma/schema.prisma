@@ -915,8 +915,13 @@ model MedicineSale {
   purpose        String?            @db.VarChar(10)
   creditStatus   String?            @map("credit_status") @db.VarChar(12)
   settledAt      DateTime?          @map("settled_at")
+  // Set on the new sale made by "Edit sale": it points at the sale it replaced. The replaced sale is
+  // kept for the record with status CANCELLED, its stock put back and its payment CANCELLED.
+  editedFromSaleId Int?             @map("edited_from_sale_id")
   createdById    Int                @map("created_by_id")
   createdAt      DateTime           @default(now()) @map("created_at")
+  editedFrom     MedicineSale?      @relation("MedicineSaleEdit", fields: [editedFromSaleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replacedBy     MedicineSale[]     @relation("MedicineSaleEdit")
   patient        Patient?           @relation(fields: [patientId], references: [id])
   admission      Admission?         @relation(fields: [admissionId], references: [id])
   otCase         OtCase?            @relation(fields: [otCaseId], references: [id])
@@ -928,6 +933,7 @@ model MedicineSale {
   @@unique([saleDate, dailyToken])
   @@index([admissionId])
   @@index([otCaseId])
+  @@index([editedFromSaleId])
   @@map("medicine_sales")
 }
 

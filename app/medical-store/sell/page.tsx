@@ -4,7 +4,7 @@ import { use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Box, Button, Flex, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCashRegister, faChevronDown, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faChevronDown, faPen, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
@@ -95,7 +95,18 @@ type InPatient = {
   medicines: { issued: number; owed: number };
 };
 const purposeLabels: Record<string, string> = { WARD: "Ward medicine", OT: "OT medicine", HOME: "Home (discharge) medicine" };
-type SaleHistoryItem = Sale & { id: number; createdAt: string; status: string };
+type SaleHistoryItem = Omit<Sale, "items"> & {
+  id: number;
+  createdAt: string;
+  status: string;
+  patientId: number | null;
+  discountReason?: string | null;
+  creditStatus?: string | null;
+  // "Edit sale" cancels the old sale and makes a new one that points back at it.
+  editedFrom?: string | null;
+  replacedBy?: string | null;
+  items: (Sale["items"][number] & { medicineItemId: number })[];
+};
 type HistoryRange = "ALL" | "TODAY" | "WEEK" | "MONTH";
 
 const emptyLine: SaleLine = { medicineItemId: "", quantities: {}, search: "", discountPercent: "" };
@@ -142,6 +153,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("ALL");
+  const [showEditedSales, setShowEditedSales] = useState(false);
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
 
   const [patientId, setPatientId] = useState("");
@@ -149,6 +161,8 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [useWalkIn, setUseWalkIn] = useState(false);
   const [lines, setLines] = useState<SaleLine[]>([{ ...emptyLine }]);
   const [discountReason, setDiscountReason] = useState("");
+  // Set while a saved sale is being corrected: saving then replaces it instead of making an extra sale.
+  const [editingSale, setEditingSale] = useState<SaleHistoryItem | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
   const [inPatient, setInPatient] = useState<InPatient | null>(null);
@@ -359,6 +373,52 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
     setPatientSearch(""); setSelectedPatient(null); setPatientResults([]); setPatientHistory(null);
   }
 
+  // Today's sales that are still a plain, paid counter sale can be edited (the server checks this again).
+  function canEditSale(s: SaleHistoryItem) {
+    const made = new Date(s.createdAt);
+    const now = new Date();
+    const today = made.getFullYear() === now.getFullYear() && made.getMonth() === now.getMonth() && made.getDate() === now.getDate();
+    return today && s.status === "PAID" && !s.billNumber && !s.creditStatus && !s.replacedBy;
+  }
+
+  // Fills the form with the saved sale. The discount is chosen again (it is per medicine and limited by profit).
+  function startEdit(s: SaleHistoryItem) {
+    resetForm();
+    const byMedicine = new Map<number, number>();
+    for (const item of s.items) byMedicine.set(item.medicineItemId, (byMedicine.get(item.medicineItemId) ?? 0) + Number(item.quantity));
+    setLines([...byMedicine].map(([medicineItemId, quantity]) => {
+      const med = medicines.find((m) => m.id === medicineItemId);
+      const base = levelOptions(med).at(-1);
+      return { medicineItemId: String(medicineItemId), quantities: base ? { [base.key]: String(quantity) } : {}, search: med?.name ?? s.items.find((i) => i.medicineItemId === medicineItemId)?.name ?? "", discountPercent: "" };
+    }));
+    if (s.patientId) {
+      const label = `${s.mrNumber ?? ""} · ${s.customerName}`;
+      setSelectedPatient({ id: s.patientId, mrNumber: s.mrNumber ?? "", name: s.customerName });
+      setPatientId(String(s.patientId));
+      setPatientSearch(label);
+      void loadPatientHistory(s.patientId);
+    } else {
+      setUseWalkIn(true);
+      setWalkInName(s.customerName);
+    }
+    setPaymentMethod(s.paymentMethod === "CREDIT" ? "CASH" : s.paymentMethod);
+    setDiscountReason(s.discountReason ?? "");
+    setEditingSale(s);
+  }
+
+  // The page behind the edit window does not scroll.
+  useEffect(() => {
+    if (!editingSale) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [editingSale]);
+
+  function cancelEdit() {
+    setEditingSale(null);
+    resetForm();
+  }
+
   async function submitSale() {
     const validLines = lines.filter((l) => {
       const med = medicines.find((m) => String(m.id) === l.medicineItemId);
@@ -386,7 +446,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
     });
     setSaving(true);
     try {
-      const res = await fetch("/api/medical-store/sales", {
+      const res = await fetch(editingSale ? `/api/medical-store/sales/${editingSale.id}/edit` : "/api/medical-store/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -407,7 +467,8 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
         toast.error(data.error ?? "Unable to record sale.");
         return;
       }
-      toast.success(inPatient ? `${data.sale.saleNumber} issued to ${inPatient.number} — PKR ${data.sale.total} added to the bill.` : `Sale ${data.sale.saleNumber} recorded — PKR ${data.sale.total}.`);
+      toast.success(inPatient ? `${data.sale.saleNumber} issued to ${inPatient.number} — PKR ${data.sale.total} added to the bill.` : editingSale ? `${editingSale.saleNumber} replaced by ${data.sale.saleNumber} — PKR ${data.sale.total}.` : `Sale ${data.sale.saleNumber} recorded — PKR ${data.sale.total}.`);
+      setEditingSale(null);
       setSale(data.sale);
       setShowSlipModal(true);
       if (inPatient) {
@@ -475,7 +536,9 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
     printWindow.document.close();
   }
 
-  const filteredHistory = history.filter((s) => withinHistoryRange(s.createdAt, historyRange));
+  // An edited sale is replaced by a new one and kept only for the record, so it is hidden unless asked for.
+  const hasEditedSales = history.some((s) => s.status === "CANCELLED");
+  const filteredHistory = history.filter((s) => withinHistoryRange(s.createdAt, historyRange) && (showEditedSales || s.status !== "CANCELLED"));
   const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / historyPageSize));
   const visibleHistory = filteredHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
   const firstHistoryRecord = filteredHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
@@ -528,13 +591,27 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
             )}
           </Box>
         )}
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p={{ base: "20px", md: "28px" }} mb="8" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <HStack mb="5" justify="space-between">
+        {/* While a sale is being edited the same form is shown in a pop-up window over the page. */}
+        <Box
+          position={editingSale ? "fixed" : undefined}
+          inset={editingSale ? "0" : undefined}
+          zIndex={editingSale ? "100" : undefined}
+          bg={editingSale ? "rgba(15, 30, 28, 0.55)" : undefined}
+          overflowY={editingSale ? "auto" : undefined}
+          p={editingSale ? { base: "3", md: "8" } : undefined}
+        >
+        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p={{ base: "20px", md: "28px" }} mb={editingSale ? "0" : "8"} maxW={editingSale ? "1100px" : undefined} mx={editingSale ? "auto" : undefined} boxShadow={editingSale ? "0 20px 40px rgba(0,0,0,0.2)" : "0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)"} position="relative">
+          {editingSale && (
+            <Button position="absolute" top="12px" right="12px" size="sm" variant="ghost" color="#607d76" _hover={{ bg: "#eef2f0" }} onClick={cancelEdit} aria-label="Close edit" title="Close without saving">
+              <FontAwesomeIcon icon={faXmark} />
+            </Button>
+          )}
+          <HStack mb="5" justify="space-between" pr={editingSale ? "44px" : undefined}>
             <HStack>
               <Flex w="36px" h="36px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
                 <FontAwesomeIcon icon={faCashRegister} />
               </Flex>
-              <Heading size="sm">{inPatientMode ? "Medicine for this patient" : "New Sale"}</Heading>
+              <Heading size="sm">{editingSale ? `Edit sale ${editingSale.saleNumber}` : inPatientMode ? "Medicine for this patient" : "New Sale"}</Heading>
             </HStack>
             {!inPatientMode && (
               <Button
@@ -880,14 +957,21 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
             <Text fontWeight="800" fontSize="lg" color="#123d3b">Total: PKR {(inPatientMode ? subtotal : total).toFixed(2)}</Text>
             <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={submitSale} disabled={inPatientMode && (!inPatient || !inPatient.canIssue)}>
               <FontAwesomeIcon icon={faCashRegister} />
-              &nbsp; {inPatientMode ? "Issue on patient's bill" : "Complete Sale"}
+              &nbsp; {inPatientMode ? "Issue on patient's bill" : editingSale ? "Save edited sale" : "Complete Sale"}
             </Button>
           </Flex>
+        </Box>
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" flexWrap="wrap" gap="3">
             <Heading size="sm">Recent Sales</Heading>
+            <HStack gap="3">
+            {hasEditedSales && (
+              <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => { setShowEditedSales((v) => !v); setHistoryPage(1); }}>
+                {showEditedSales ? "Hide edited sales" : "Show edited sales"}
+              </Button>
+            )}
             <NativeSelect.Root width="140px" size="sm">
               <NativeSelect.Field
                 value={historyRange}
@@ -902,6 +986,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                 <option value="MONTH">Monthly</option>
               </NativeSelect.Field>
             </NativeSelect.Root>
+            </HStack>
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -930,15 +1015,28 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                           <Badge colorPalette={s.paymentMethod === "CREDIT" ? "orange" : "green"} borderRadius="full">
                             {s.billNumber} · {s.paymentMethod === "CREDIT" ? "unpaid" : "paid"}
                           </Badge>
+                        ) : s.replacedBy ? (
+                          <Badge colorPalette="gray" borderRadius="full">Edited → {s.replacedBy}</Badge>
                         ) : (
-                          <Badge colorPalette={s.status === "PAID" ? "green" : "red"} borderRadius="full">{s.status}</Badge>
+                          <>
+                            <Badge colorPalette={s.status === "PAID" ? "green" : "red"} borderRadius="full">{s.status}</Badge>
+                            {s.editedFrom && <Text fontSize="10px" color="#607d76">Replaces {s.editedFrom}</Text>}
+                          </>
                         )}
                       </Table.Cell>
                       <Table.Cell textAlign="right">
-                        <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => printReceipt(s)}>
-                          <FontAwesomeIcon icon={faPrint} />
-                          &nbsp; Print
-                        </Button>
+                        <HStack justify="flex-end" gap="2">
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => printReceipt(s)} disabled={s.status === "CANCELLED"}>
+                            <FontAwesomeIcon icon={faPrint} />
+                            &nbsp; Print
+                          </Button>
+                          {!inPatientMode && canEditSale(s) && (
+                            <Button size="xs" variant="outline" borderColor="#fcd9a8" color="#b45309" onClick={() => startEdit(s)}>
+                              <FontAwesomeIcon icon={faPen} />
+                              &nbsp; Edit
+                            </Button>
+                          )}
+                        </HStack>
                       </Table.Cell>
                     </Table.Row>
                   ))
