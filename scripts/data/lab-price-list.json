@@ -349,43 +349,113 @@
    "rows": [
     {
      "kind": "NUMERIC",
-     "name": "Hemoglobin",
-     "unit": "g/dl",
+     "name": "WBC",
+     "unit": "10^9/L",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 12,
-     "refHigh": 17,
-     "refText": "M: 13 - 17 / F: 12 - 15"
+     "refLow": 4,
+     "refHigh": 10,
+     "refText": "4.00 - 10.00"
     },
     {
      "kind": "NUMERIC",
-     "name": "Total RBC Count",
-     "unit": "million/cmm",
+     "name": "LYM#",
+     "unit": "10^9/L",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 3.8,
-     "refHigh": 6,
-     "refText": "M: 4.5 - 6.0 / F: 3.8 - 5.2"
+     "refLow": 0.8,
+     "refHigh": 4,
+     "refText": "0.80 - 4.00"
     },
     {
      "kind": "NUMERIC",
-     "name": "PCV / Hematocrit",
+     "name": "MID#",
+     "unit": "10^9/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 0.1,
+     "refHigh": 0.9,
+     "refText": "0.10 - 0.90"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "GRA#",
+     "unit": "10^9/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 2,
+     "refHigh": 7,
+     "refText": "2.00 - 7.00"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "LYM%",
      "unit": "%",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 36,
-     "refHigh": 52,
-     "refText": "M: 40 - 52 / F: 36 - 47"
+     "refLow": 20,
+     "refHigh": 40,
+     "refText": "20.0 - 40.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "MID%",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3,
+     "refHigh": 9,
+     "refText": "3.0 - 9.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "GRA%",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 50,
+     "refHigh": 70,
+     "refText": "50.0 - 70.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "RBC",
+     "unit": "10^12/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 3.5,
+     "refHigh": 5.5,
+     "refText": "3.50 - 5.50"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "HGB",
+     "unit": "g/dL",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 11,
+     "refHigh": 16,
+     "refText": "11.0 - 16.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "HCT",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 37,
+     "refHigh": 54,
+     "refText": "37.0 - 54.0"
     },
     {
      "kind": "NUMERIC",
      "name": "MCV",
-     "unit": "fl",
+     "unit": "fL",
      "altUnit": null,
      "altFactor": null,
      "refLow": 80,
      "refHigh": 100,
-     "refText": null
+     "refText": "80.0 - 100.0"
     },
     {
      "kind": "NUMERIC",
@@ -394,108 +464,98 @@
      "altUnit": null,
      "altFactor": null,
      "refLow": 27,
-     "refHigh": 33,
-     "refText": null
+     "refHigh": 34,
+     "refText": "27.0 - 34.0"
     },
     {
      "kind": "NUMERIC",
      "name": "MCHC",
-     "unit": "g/dl",
+     "unit": "g/dL",
      "altUnit": null,
      "altFactor": null,
      "refLow": 32,
      "refHigh": 36,
-     "refText": null
+     "refText": "32.0 - 36.0"
     },
     {
      "kind": "NUMERIC",
-     "name": "RDW",
+     "name": "RDWc",
      "unit": "%",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 11.5,
-     "refHigh": 14.5,
-     "refText": null
+     "refLow": 11,
+     "refHigh": 16,
+     "refText": "11.0 - 16.0"
     },
     {
      "kind": "NUMERIC",
-     "name": "Total WBC Count",
-     "unit": "/cmm",
+     "name": "RDWs",
+     "unit": "fL",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 4000,
-     "refHigh": 11000,
-     "refText": null
-    },
-    {
-     "kind": "HEADING",
-     "name": "Differential Count",
-     "unit": null,
-     "altUnit": null,
-     "altFactor": null,
-     "refLow": null,
-     "refHigh": null,
-     "refText": null
+     "refLow": 35,
+     "refHigh": 56,
+     "refText": "35.0 - 56.0"
     },
     {
      "kind": "NUMERIC",
-     "name": "Neutrophils",
+     "name": "PLT",
+     "unit": "10^9/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 100,
+     "refHigh": 300,
+     "refText": "100 - 300"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "MPV",
+     "unit": "fL",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 6.5,
+     "refHigh": 12,
+     "refText": "6.5 - 12.0"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "PDW",
      "unit": "%",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 40,
-     "refHigh": 75,
-     "refText": null
+     "refLow": 9,
+     "refHigh": 17,
+     "refText": "9.0 - 17.0"
     },
     {
      "kind": "NUMERIC",
-     "name": "Lymphocytes",
+     "name": "PCT",
      "unit": "%",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 20,
+     "refLow": 0.108,
+     "refHigh": 0.282,
+     "refText": "0.108 - 0.282"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "PLCC",
+     "unit": "10^9/L",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 30,
+     "refHigh": 90,
+     "refText": "30 - 90"
+    },
+    {
+     "kind": "NUMERIC",
+     "name": "PLCR",
+     "unit": "%",
+     "altUnit": null,
+     "altFactor": null,
+     "refLow": 11,
      "refHigh": 45,
-     "refText": null
-    },
-    {
-     "kind": "NUMERIC",
-     "name": "Monocytes",
-     "unit": "%",
-     "altUnit": null,
-     "altFactor": null,
-     "refLow": 2,
-     "refHigh": 10,
-     "refText": null
-    },
-    {
-     "kind": "NUMERIC",
-     "name": "Eosinophils",
-     "unit": "%",
-     "altUnit": null,
-     "altFactor": null,
-     "refLow": 1,
-     "refHigh": 6,
-     "refText": null
-    },
-    {
-     "kind": "NUMERIC",
-     "name": "Basophils",
-     "unit": "%",
-     "altUnit": null,
-     "altFactor": null,
-     "refLow": 0,
-     "refHigh": 1,
-     "refText": null
-    },
-    {
-     "kind": "NUMERIC",
-     "name": "Platelet Count",
-     "unit": "/cmm",
-     "altUnit": null,
-     "altFactor": null,
-     "refLow": 150000,
-     "refHigh": 450000,
-     "refText": null
+     "refText": "11.0 - 45.0"
     }
    ]
   },
