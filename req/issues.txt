@@ -1,3 +1,8 @@
-1: when add more mediciens in the ot it cannot add this payment in to the management dashboard
-2: while payout to doctor the payment add in expenses card and total collected as it 
-and net reviewn card is increase
+Sorry, You have been blocked
+You are unable to access secureservercdv2airo.net
+
+Local:  192.168.1.1
+
+IPV4:   119.152.199.10
+IPV6:   2001:4860:7:1722::f8
+
