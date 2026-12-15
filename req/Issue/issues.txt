@@ -1,0 +1,20 @@
+Sorry, You have been blocked
+You are unable to access secureservercdv2airo.net
+
+Local:  192.168.1.1
+
+
+Customer ID: 750629304
+Gmail:   alqamarhospitalksk@gmail.com
+Website: alqamarhospital.com
+
+Below is my office internet ips:
+IPV4:   119.152.199.10
+IPV6:   2001:4860:7:1722::f8
+
+While open website from this IPS its block by godaddy cdn which give below error:
+
+Sorry, You have been blocked
+You are unable to access secureservercdv2airo.net
+
+So it requested to unblock and add this ip in allow ip list, this website will mostly be access by this ips
