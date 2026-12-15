@@ -8,6 +8,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faClipboardCheck, faPenToSquare, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
+import { ResultsRefreshSelect } from "../../results-refresh-interval";
 
 type ResultItem = { id: number; name: string; done: boolean };
 type ResultReceipt = {
@@ -223,7 +224,10 @@ export default function LabUploadPage() {
             Enter Laboratory Results
           </Heading>
         </Box>
-        <RefreshButton onRefresh={() => load()} />
+        <HStack gap="2" flexWrap="wrap">
+          <ResultsRefreshSelect />
+          <RefreshButton onRefresh={() => load()} />
+        </HStack>
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">

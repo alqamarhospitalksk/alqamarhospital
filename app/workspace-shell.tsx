@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePolling } from "./use-polling";
+import { useResultsRefreshInterval } from "./results-refresh-interval";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -65,9 +66,6 @@ const roleWorkspace: Record<Role, string> = { OPERATOR: "Front desk", MANAGEMENT
 
 type User = { id?: number; username: string; name?: string | null; role: Role; mustChangePassword?: boolean };
 type HospitalSettings = { name: string; logoDataUrl?: string | null };
-
-// How often an operator's browser asks whether the lab has uploaded a new result.
-const RESULT_POLL_INTERVAL_MS = 20000;
 
 // The build this screen was loaded from (stamped in at build time by next.config.ts), and how often an open
 // tab asks the server whether a newer build has been installed since.
@@ -135,6 +133,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const baselineEstablishedRef = useRef(false);
 
   const isOperator = user?.role === "OPERATOR";
+  // How often the operator's browser asks whether the lab has uploaded a new result: the same
+  // "Auto-refresh" choice as the Lab results page (results-refresh-interval.tsx).
+  const resultsRefreshMs = useResultsRefreshInterval();
 
   // Start from a clean slate whenever the signed-in role changes, so opening the app never replays old uploads.
   useEffect(() => {
@@ -173,8 +174,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     } catch { /* ignore */ }
   }
 
-  // One request at a time, none while the tab is hidden, and only for operators.
-  usePolling(pollRecentResults, RESULT_POLL_INTERVAL_MS, { enabled: isOperator });
+  // One request at a time, none while the tab is hidden, and only while an operator is signed in
+  // (never on the login page, where `user` from an earlier session may not be cleared yet).
+  usePolling(pollRecentResults, resultsRefreshMs, { enabled: isOperator && pathname !== "/login" });
 
   // A tab left open across an update keeps running the old screens until it is reloaded. Ask the server
   // which build it runs; when it is newer, show a Reload bar, and reload by itself at the next page change
@@ -195,7 +197,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       }
     } catch { /* offline for a moment: try again next time */ }
   }
-  usePolling(checkForUpdate, VERSION_POLL_INTERVAL_MS, { enabled: process.env.NODE_ENV === "production" && Boolean(LOADED_BUILD) });
+  // Only while someone is signed in: a login screen left open all day has nothing to update.
+  usePolling(checkForUpdate, VERSION_POLL_INTERVAL_MS, {
+    enabled: process.env.NODE_ENV === "production" && Boolean(LOADED_BUILD) && Boolean(user) && pathname !== "/login",
+  });
   useEffect(() => {
     if (updateReadyRef.current && updatePathRef.current !== null && pathname !== updatePathRef.current) window.location.reload();
   }, [pathname]);

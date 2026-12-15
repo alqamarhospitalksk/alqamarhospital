@@ -21,6 +21,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowLeft, faClockRotateLeft, faEye, faPersonWalking, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { ResultsRefreshSelect } from "../results-refresh-interval";
 import { TablePagination } from "../table-pagination";
 import { qualitativeLabel } from "../../lib/lab-results";
 
@@ -372,7 +373,10 @@ export default function ResultsPage() {
             </Heading>
           </Box>
         </HStack>
-        <RefreshButton onRefresh={() => Promise.all([load(), loadWalkIns()])} />
+        <HStack gap="2" flexWrap="wrap">
+          <ResultsRefreshSelect />
+          <RefreshButton onRefresh={() => Promise.all([load(), loadWalkIns()])} />
+        </HStack>
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">

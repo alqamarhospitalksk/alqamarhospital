@@ -17,6 +17,7 @@ import {
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { ResultsRefreshSelect } from "../results-refresh-interval";
 import { StatCard } from "../stat-card";
 
 type ResultItem = { id: number; name: string; done: boolean; resultUploadedAt: string | null };
@@ -233,7 +234,10 @@ export default function LabDashboardPage() {
             Laboratory Dashboard
           </Heading>
         </Box>
-        <Box ml="auto"><RefreshButton onRefresh={() => load()} /></Box>
+        <HStack ml="auto" gap="2" flexWrap="wrap">
+          <ResultsRefreshSelect />
+          <RefreshButton onRefresh={() => load()} />
+        </HStack>
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
