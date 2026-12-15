@@ -506,15 +506,20 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       @page { size: 80mm auto; margin: 0; }
       * { box-sizing: border-box; }
       html, body { width: 80mm; margin: 0; padding: 0; background: #fff; color: #000; }
-      body { font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.3; padding: 4mm; }
-      .receipt { width: 72mm; }
+      body { font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.3; padding: 0; }
+      /* The Sonic SNC-830 driver cuts off the right edge of an 80mm page and shifts the print to the right,
+         so the text stays inside a narrower column with a safe gap on both sides. */
+      .receipt { width: 64mm; margin: 0 0 0 5mm; padding: 4mm 0; }
       .center { text-align: center; }
       .clinic { font-size: 14pt; font-weight: 800; }
       .subtitle { font-size: 9pt; font-weight: 700; margin-top: 1mm; }
       .meta { font-size: 8pt; margin-top: 2mm; }
       .rule { border-top: 1px dashed #000; margin: 3mm 0; }
       .token { text-align: center; font-size: 13pt; font-weight: 800; margin: 2mm 0; }
-      .row { display: flex; justify-content: space-between; gap: 4mm; padding: 1mm 0; }
+      .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 3mm; padding: 1mm 0; }
+      /* Long medicine names wrap; the amount never does. */
+      .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+      .row > :last-child { flex-shrink: 0; white-space: nowrap; text-align: right; }
       .total { font-size: 12pt; font-weight: 800; }
       .footer { text-align: center; font-size: 8pt; margin-top: 5mm; }
     </style></head><body><main class="receipt">
