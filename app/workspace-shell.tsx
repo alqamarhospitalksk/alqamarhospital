@@ -67,7 +67,7 @@ const roleWorkspace: Record<Role, string> = { OPERATOR: "Front desk", MANAGEMENT
 type User = { id?: number; username: string; name?: string | null; role: Role; mustChangePassword?: boolean };
 type HospitalSettings = { name: string; logoDataUrl?: string | null };
 
-// The build this screen was loaded from (stamped in at build time by next.config.ts), and how often an open
+// The build this screen was loaded from (stamped in at build time by next.config.mjs), and how often an open
 // tab asks the server whether a newer build has been installed since.
 const LOADED_BUILD = process.env.BUILD_TIME;
 const VERSION_POLL_INTERVAL_MS = 120000;

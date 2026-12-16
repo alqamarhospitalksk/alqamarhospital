@@ -1,4 +1,6 @@
-import type { NextConfig } from "next";
+// Plain JavaScript on purpose, not next.config.ts. A .ts config must first be compiled by Next's SWC. On Hostinger's
+// build server the native SWC cannot load (its glibc is older than 2.29), so Next falls back to the WebAssembly SWC
+// and then fails to load the compiled config ("Cannot find module ...next.config"). Node loads this file as it is.
 
 const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
@@ -9,7 +11,8 @@ const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
 ];
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
   // Stamped into the code when it is built, and shown by /api/health, so you can tell from outside which
   // build a host is really running (a deployment can restart an old build without anyone noticing).
   // Computed once and stored in process.env: the build compiles the server and the browser code in separate

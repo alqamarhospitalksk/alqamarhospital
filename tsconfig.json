@@ -34,7 +34,7 @@
     "prisma/**/*.ts",
     "proxy.ts",
     "instrumentation.ts",
-    "next.config.ts",
+    "next.config.mjs",
     "prisma.config.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"

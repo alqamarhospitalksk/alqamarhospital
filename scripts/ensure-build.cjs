@@ -24,7 +24,7 @@ const NEW_BUILD_EXIT = 42; // tells scripts/start.cjs that .next was replaced
 // Everything that changes what `next build` produces. public/ is served straight from disk, and tsconfig.json
 // and package-lock.json are rewritten by tools on the host, so they are left out to avoid needless rebuilds.
 const SOURCE_DIRS = ["app", "lib"];
-const SOURCE_FILES = ["instrumentation.ts", "instrumentation-node.ts", "next.config.ts", "proxy.ts", "package.json", "prisma/schema.prisma"];
+const SOURCE_FILES = ["instrumentation.ts", "instrumentation-node.ts", "next.config.mjs", "proxy.ts", "package.json", "prisma/schema.prisma"];
 const SOURCE_EXT = /\.(tsx?|jsx?|cjs|mjs|css|json)$/;
 
 function listFiles(dir) {
