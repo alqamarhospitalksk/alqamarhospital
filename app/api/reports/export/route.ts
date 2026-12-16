@@ -8,6 +8,7 @@ import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { doctorShareForPeriod } from "../../../../lib/doctor-share";
 import { STORE_EXPENSE_CATEGORIES } from "../../../../lib/store-separation";
+import { storeProfitTotals } from "../../../../lib/medical-store-report";
 import { describePaymentParty, paymentInclude, paymentSource, serviceLabels } from "../../../../lib/payment-source";
 
 const BRAND = "FF123D3B";
@@ -106,11 +107,13 @@ export async function GET(request: Request) {
   const dateColStart = toDateColumnBoundary(start);
   const dateColEnd = toDateColumnBoundary(end);
 
-  const [payments, allExpenses, hospitalSettings, doctorShares] = await Promise.all([
+  const [payments, allExpenses, hospitalSettings, doctorShares, store] = await Promise.all([
     db.payment.findMany({ where: { createdAt: { gte: start, lt: end }, status: "PAID", medicineSaleId: null }, orderBy: { createdAt: "asc" }, include: paymentInclude }),
     db.expense.findMany({ where: { expenseDate: { gte: dateColStart, lt: dateColEnd }, category: { notIn: STORE_EXPENSE_CATEGORIES } }, orderBy: { expenseDate: "asc" }, include: { doctor: true, employee: true } }),
     db.hospitalSettings.findUnique({ where: { id: 1 } }),
     doctorShareForPeriod(start, end),
+    // The medical store's revenue and profit, the same figures as the dashboard and the store's Reports page.
+    storeProfitTotals(start, new Date(end.getTime() - 1)),
   ]);
 
   // Doctor payouts settle money owed to doctors (their share is already taken off the gross below),
@@ -119,8 +122,10 @@ export async function GET(request: Request) {
   const doctorPayouts = allExpenses.filter((expense) => expense.category === "DOCTOR_PAYOUT").reduce((sum, expense) => sum + Number(expense.amount), 0);
 
   const hospitalName = hospitalSettings?.name || "Al Qamar General Hospital";
-  // The medical store keeps its own books, so its sales, refunds and expenses are not in this report (lib/store-separation.ts).
-  const collected = payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
+  // The store's payments, refunds and expenses are not in the lists (lib/store-separation.ts); its revenue (after
+  // discounts and returns) and the cost of what it sold are added as single figures, as on the dashboard.
+  const hospitalCollected = payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
+  const collected = hospitalCollected + store.grossCollected;
   const doctorShare = doctorShares.total;
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
   const periodLabel = `Period: ${formatDate(localDateKey(start))} to ${formatDate(localDateKey(reportEndInclusive))}  ·  Generated: ${new Date().toLocaleString("en-GB", { hour12: true })}`;
@@ -130,6 +135,7 @@ export async function GET(request: Request) {
     const source = paymentSource(payment);
     serviceTotals[source] = (serviceTotals[source] ?? 0) + Number(payment.amount);
   }
+  serviceTotals.MEDICAL_STORE = store.grossCollected;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Al Qamar General Hospital";
@@ -162,13 +168,16 @@ export async function GET(request: Request) {
   const summaryDataStart = sheet.rowCount + 1;
   labelRow("Report start", formatDate(localDateKey(start)));
   labelRow("Report end", formatDate(localDateKey(reportEndInclusive)));
-  const collectedRowNum = labelRow("Total collected", collected).number;
+  const hospitalRowNum = labelRow("Collected by the hospital", hospitalCollected).number;
+  const storeRowNum = labelRow("Collected by the medical store (after discounts and returns)", store.grossCollected).number;
+  const collectedRowNum = labelRow("Total collected", { formula: `G${hospitalRowNum}+G${storeRowNum}` }).number;
   const doctorShareRowNum = labelRow("Doctor share (owed to doctors)", doctorShare).number;
   const hospitalShareRowNum = labelRow("Hospital share", { formula: `G${collectedRowNum}-G${doctorShareRowNum}` }).number;
   const expensesRowNum = labelRow("Total expenses", totalExpenses).number;
-  const netRowNum = labelRow("Net revenue (hospital share - expenses)", { formula: `G${hospitalShareRowNum}-G${expensesRowNum}` }).number;
+  const medicineRowNum = labelRow("Cost of medicines sold (medical store)", store.costOfGoodsSold).number;
+  const netRowNum = labelRow("Net revenue (hospital share - expenses - medicine cost)", { formula: `G${hospitalShareRowNum}-G${expensesRowNum}-G${medicineRowNum}` }).number;
   const payoutsRowNum = labelRow("Doctor payouts made (paid from doctor share)", doctorPayouts).number;
-  for (const rowNum of [collectedRowNum, doctorShareRowNum, hospitalShareRowNum, expensesRowNum, netRowNum, payoutsRowNum]) {
+  for (const rowNum of [hospitalRowNum, storeRowNum, collectedRowNum, doctorShareRowNum, hospitalShareRowNum, expensesRowNum, medicineRowNum, netRowNum, payoutsRowNum]) {
     sheet.getCell(`G${rowNum}`).numFmt = MONEY_FMT;
   }
   styleDataRows(sheet, summaryDataStart, sheet.rowCount);
@@ -180,9 +189,7 @@ export async function GET(request: Request) {
   sectionBanner("Income by service");
   styleHeaderRow(labelRow("Service", "Collected (PKR)", "Share"));
   const serviceDataStart = sheet.rowCount + 1;
-  // The medical store keeps its own books, so it has no line in the hospital's income by service.
   const sortedServices = Object.keys(serviceLabels)
-    .filter((key) => key !== "MEDICAL_STORE")
     .map((key) => ({ label: serviceLabels[key], amount: serviceTotals[key] ?? 0 }))
     .sort((a, b) => b.amount - a.amount);
   for (const row of sortedServices) {
@@ -247,7 +254,8 @@ export async function GET(request: Request) {
   }
 
   // ---- One line per day ----
-  sectionBanner("Daily summary");
+  // The days list the hospital's own payments; the store's sales are one figure in the summary above.
+  sectionBanner("Daily summary (hospital payments)");
   const dailyHeader = sheet.addRow(["Date", "Payments", "Collected (PKR)", "Expenses (PKR)", "Paid to doctors (PKR)", "Collected - expenses (PKR)"]);
   styleHeaderRow(dailyHeader);
   const dailyStart = sheet.rowCount + 1;

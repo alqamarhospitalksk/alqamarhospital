@@ -3,7 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 
-// Management's list of cash the front desk has handed over, newest first. `?status=PENDING` shows only
+// Management's list of cash the front desk and the medical store have handed over, newest first. `?status=PENDING` shows only
 // what has not been confirmed yet.
 export async function GET(request: Request) {
   const user = await getCurrentUser();
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     where: status === "PENDING" || status === "RECEIVED" ? { status } : undefined,
     orderBy: { id: "desc" },
     take: 300,
-    include: { operator: { select: { name: true, username: true } }, receivedBy: { select: { name: true, username: true } } },
+    include: { operator: { select: { name: true, username: true, role: true } }, receivedBy: { select: { name: true, username: true } } },
   });
   const pending = await db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } });
 
@@ -27,11 +27,14 @@ export async function GET(request: Request) {
     handovers: rows.map((row) => ({
       id: row.id,
       operator: row.operator.name || row.operator.username,
+      // Which counter: the closer's role (a store login closes the store drawer, lib/store-drawer.ts).
+      counter: row.operator.role === "MEDICAL_STORE" ? "STORE" : "FRONT_DESK",
       periodStart: row.periodStart,
       closedAt: row.closedAt,
       cashCollected: Number(row.cashCollected),
       cashRefunds: Number(row.cashRefunds),
       doctorPayouts: Number(row.doctorPayouts),
+      supplierCashPaid: Number(row.supplierCashPaid),
       nonCashCollected: Number(row.nonCashCollected),
       expectedCash: Number(row.expectedCash),
       countedCash: Number(row.countedCash),

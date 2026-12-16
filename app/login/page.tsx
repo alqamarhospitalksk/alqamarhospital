@@ -17,6 +17,32 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
   const [hospitalLoaded, setHospitalLoaded] = useState(false);
+  // After repeated wrong passwords the server makes this username wait (lib/login-lock.ts). The wait belongs to
+  // that username only: typing another one clears it here, as it does not apply to them.
+  const [wait, setWait] = useState<{ username: string; until: number } | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const secondsLeft = wait ? Math.max(0, Math.ceil((wait.until - now) / 1000)) : 0;
+
+  // A one-second tick for the countdown, only while a wait is running.
+  useEffect(() => {
+    if (!wait) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= wait.until) setWait(null);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [wait]);
+
+  function changeUsername(next: string) {
+    setUsername(next);
+    if (wait && next.trim().toLowerCase() !== wait.username) setWait(null);
+    if (blocked) {
+      setBlocked(false);
+      setError("");
+    }
+  }
 
   useEffect(() => {
     fetch("/api/hospital-settings")
@@ -29,7 +55,9 @@ export default function LoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (secondsLeft > 0) return;
     setError("");
+    setBlocked(false);
     setIsSubmitting(true);
 
     try {
@@ -42,6 +70,14 @@ export default function LoginPage() {
 
       if (!response.ok) {
         setError(result.error ?? "Unable to sign in.");
+        setBlocked(Boolean(result.blocked));
+        const seconds = Number(result.retryAfterSeconds);
+        if (seconds > 0) {
+          setNow(Date.now());
+          setWait({ username: username.trim().toLowerCase(), until: Date.now() + seconds * 1000 });
+        }
+        // A wrong password is cleared so the next try starts from an empty box.
+        if (response.status !== 400) setPassword("");
         return;
       }
 
@@ -213,7 +249,7 @@ export default function LoginPage() {
                   transition="all 0.18s ease"
                 >
                   <FontAwesomeIcon icon={faUser} color="#9aada8" />
-                  <Input required variant="flushed" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Enter your username" />
+                  <Input required variant="flushed" value={username} onChange={(event) => changeUsername(event.target.value)} placeholder="Enter your username" />
                 </HStack>
               </Box>
               <Box>
@@ -248,11 +284,22 @@ export default function LoginPage() {
                   borderRadius="8px" px="3" py="2"
                 >
                   <Text fontSize="sm" color="#b91c1c" fontWeight="500">{error}</Text>
+                  {secondsLeft > 0 && (
+                    <Text fontSize="sm" color="#b91c1c" fontWeight="700" mt="1">
+                      You can try again in {secondsLeft} second{secondsLeft === 1 ? "" : "s"}.
+                    </Text>
+                  )}
+                  {blocked && (
+                    <Text fontSize="xs" color="#7f1d1d" mt="1">
+                      Other staff can still sign in with their own username.
+                    </Text>
+                  )}
                 </Box>
               )}
               <Button
                 type="submit"
                 loading={isSubmitting}
+                disabled={secondsLeft > 0}
                 bg="#11695e"
                 color="white"
                 h="48px"
@@ -260,7 +307,7 @@ export default function LoginPage() {
                 letterSpacing="0.02em"
                 _hover={{ bg: "#0d5850" }}
               >
-                Sign in <FontAwesomeIcon icon={faArrowRight} />
+                {secondsLeft > 0 ? `Wait ${secondsLeft}s` : <>Sign in <FontAwesomeIcon icon={faArrowRight} /></>}
               </Button>
             </VStack>
           </form>

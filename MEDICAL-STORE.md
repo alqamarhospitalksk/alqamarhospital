@@ -62,8 +62,15 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - Add-only — there's currently no edit/delete for suppliers.
 
 ### Day Closing — `/medical-store/day-closing`
-- For one day: cash sales, cash refunds, **suppliers paid in cash**, and the cash that should be in the drawer (sales − refunds − suppliers paid in cash). The staff count the drawer and save; the difference (matches / over / short) is kept with the closing.
-- **Supplier payments** recorded on the Supplier Payments page with that payment date are listed. CASH ones are taken from the store drawer; card, bank and online payments are listed but do not change the drawer figure.
+- Each store login has its own cash drawer, counted from their last closing (not by calendar day), like the front desk (`lib/store-drawer.ts`): opening cash (kept at the last closing) + cash taken (counter sales and in-patient bills marked paid) − cash handed back (sale returns, edited sales) − suppliers paid in cash + cash suppliers handed back for returned stock.
+- **Close my day**: count the drawer, hand the cash to management (or keep some as change for the next shift; it becomes the opening cash), with a note if the count differs. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
+- The suppliers this login paid in the period are listed; only CASH ones come out of the drawer.
+- Day closings made before this (one per day for the whole store) are listed below as history.
+
+### Dashboard — `/medical-store`
+- The four cards on top are the store login's own, for a period (this shift, today, yesterday, this week, custom up to 31 days): gross collected, paid to suppliers, discount given, and cash in hand right now. Management sees the whole store there.
+- The next four cards (in-patients pending, low stock, expiring, expired) and the charts are the same for everyone.
+- The store's profit (gross collected, cost of medicines sold, profit, margin) is on the management dashboard, and the store's revenue and profit are part of the hospital's gross collected and net revenue there.
 
 ### Purchase Returns — `/medical-store/returns/purchase`
 - Pick a supplier, see every batch with remaining stock from that supplier's purchases, enter a return quantity per batch and a reason.

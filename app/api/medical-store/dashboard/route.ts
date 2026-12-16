@@ -2,17 +2,60 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { creditOwed, round2 } from "../../../../lib/admission";
+import { storeDrawerSummary } from "../../../../lib/store-drawer";
+import { resolveCounterPeriod } from "../../../../lib/dashboard-period";
 
 function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
 }
 
-export async function GET() {
+// The four money cards at the top are the store login's own, for the chosen period (?period=shift|today|yesterday|
+// week|custom&from=&to=, as on the front desk): what they collected, paid to suppliers and gave as discount, and the
+// cash in their drawer right now (lib/store-drawer.ts). Management looking at this page sees the whole store.
+async function counterFigures(user: { id: number; role: string }, params: URLSearchParams, now: Date) {
+  const ownOnly = user.role === "MEDICAL_STORE";
+  const drawers = ownOnly
+    ? [await storeDrawerSummary(user.id, now)]
+    : await db.user
+        .findMany({ where: { role: "MEDICAL_STORE", active: true }, select: { id: true } })
+        .then((users) => Promise.all(users.map((u) => storeDrawerSummary(u.id, now))));
+  // Management has no drawer of its own, so its "this shift" is today.
+  const shiftStart = ownOnly ? drawers[0].since : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const period = resolveCounterPeriod(params, now, shiftStart);
+  if ("error" in period) return period;
+  const byMe = ownOnly ? { createdById: user.id } : {};
+
+  const [collected, supplierPaid, discounts] = await Promise.all([
+    // Every medicine payment taken (counter sales and in-patient bills marked paid), by any method, before refunds.
+    db.payment.aggregate({ where: { ...byMe, medicineSaleId: { not: null }, status: "PAID", createdAt: period.createdIn }, _sum: { amount: true }, _count: { _all: true } }),
+    db.supplierPayment.aggregate({ where: { ...byMe, createdAt: period.createdIn }, _sum: { amount: true }, _count: { _all: true } }),
+    db.medicineSale.aggregate({ where: { ...byMe, status: { not: "CANCELLED" }, discount: { gt: 0 }, createdAt: period.createdIn }, _sum: { discount: true }, _count: { _all: true } }),
+  ]);
+  return {
+    key: period.key,
+    from: period.from.toISOString(),
+    until: period.until.toISOString(),
+    ownOnly,
+    collected: Number(collected._sum.amount ?? 0),
+    payments: collected._count._all,
+    supplierPaid: Number(supplierPaid._sum.amount ?? 0),
+    supplierPayments: supplierPaid._count._all,
+    discount: Number(discounts._sum.discount ?? 0),
+    discountedSales: discounts._count._all,
+    // Live, not tied to the period: since the login's last closing.
+    cashInHand: round2(drawers.reduce((sum, drawer) => sum + drawer.expectedCash, 0)),
+    drawerSince: ownOnly ? drawers[0].since.toISOString() : null,
+  };
+}
+
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const now = new Date();
+  const counter = await counterFigures(user, new URL(request.url).searchParams, now);
+  if ("error" in counter) return NextResponse.json({ error: counter.error }, { status: 400 });
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   // A real calendar month, not a fixed 30-day window — 31-day months would otherwise
   // fall a day short, and February would run two days long.
@@ -124,6 +167,7 @@ export async function GET() {
   );
 
   return NextResponse.json({
+    counter,
     todayRevenue,
     todayRefunds,
     todaySalesCount: todaySales.length,

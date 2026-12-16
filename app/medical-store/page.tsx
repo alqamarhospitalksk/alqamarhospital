@@ -4,7 +4,7 @@ import { DateInput } from "../date-input";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePolling } from "../use-polling";
 import { Box, Button, Flex, Grid, Heading, HStack, NativeSelect, Text, VStack } from "@chakra-ui/react";
-import { faChartLine, faCoins, faFileInvoiceDollar, faHospitalUser, faHourglassHalf, faSkullCrossbones, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faHospitalUser, faHourglassHalf, faPercent, faSkullCrossbones, faTriangleExclamation, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
 import { toast } from "react-toastify";
@@ -23,7 +23,23 @@ type StockRow = {
 };
 type StockStatusCounts = { ok: number; lowStock: number; expiringSoon: number; expired: number };
 type SalesHistoryEntry = { createdAt: string; total: number; credit?: boolean };
+// The login's own money for the chosen period (the whole store when management looks), and their cash in hand now.
+type CounterFigures = {
+  key: CounterPeriod;
+  from: string;
+  until: string;
+  ownOnly: boolean;
+  collected: number;
+  payments: number;
+  supplierPaid: number;
+  supplierPayments: number;
+  discount: number;
+  discountedSales: number;
+  cashInHand: number;
+  drawerSince: string | null;
+};
 type DashboardData = {
+  counter: CounterFigures;
   todayRevenue: number;
   todaySalesCount: number;
   inPatientPending: number;
@@ -100,71 +116,48 @@ function buildSalesTrend(sales: SalesHistoryEntry[], refunds: SalesHistoryEntry[
   });
 }
 
-type StatsPeriod = "today" | "yesterday" | "weekly" | "monthly" | "custom";
+type CounterPeriod = "shift" | "today" | "yesterday" | "week" | "custom";
 
-function statsPeriodRange(period: "today" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "today") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
-}
-
-const statsPeriodLabel: Record<StatsPeriod, string> = {
-  today: "Today",
-  yesterday: "Yesterday",
-  weekly: "This Week",
-  monthly: "This Month",
-  custom: "In Range",
-};
-
-
-// The profit figures come from the same report the Reports page uses, so both always agree.
-type ProfitTotals = { costOfGoodsSold: number; grossCollected: number; grossProfit: number; profitMarginPercent: number };
+const periodOptions: { value: CounterPeriod; label: string }[] = [
+  { value: "shift", label: "This shift" },
+  { value: "today", label: "Today" },
+  { value: "yesterday", label: "Yesterday" },
+  { value: "week", label: "This week" },
+  { value: "custom", label: "Custom" },
+];
+const periodNames: Record<CounterPeriod, string> = { shift: "This shift", today: "Today", yesterday: "Yesterday", week: "This week", custom: "In range" };
 
 export default function MedicalStoreDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
-  const [profit, setProfit] = useState<ProfitTotals | null>(null);
   const [loading, setLoading] = useState(true);
   const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("weekly");
-  const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>("today");
-  const [customStart, setCustomStart] = useState(() => toDateStr(new Date()));
+  // The top money cards and "Revenue by source" follow this period; the stock cards and other charts do not.
+  const [period, setPeriod] = useState<CounterPeriod>("shift");
+  const [customStart, setCustomStart] = useState(() => toDateStr(new Date(Date.now() - 6 * 86400000)));
   const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
 
-  function changeStatsPeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
-    const range = statsPeriodRange(next);
-    setStatsPeriod(next);
-    setCustomStart(range.start);
-    setCustomEnd(range.end);
-    void loadProfit(range.start, range.end);
+  function choosePeriod(next: CounterPeriod) {
+    setPeriod(next);
+    void load(false, { period: next });
   }
 
-  // Profit follows the period picker. A half-typed custom range (end before start) is skipped.
-  async function loadProfit(start = customStart, end = customEnd) {
-    if (!start || !end || start > end) return;
-    try {
-      const res = await fetch(`/api/medical-store/reports?start=${start}&end=${end}`);
-      if (res.ok) setProfit((await res.json()).totals);
-    } catch {
-      // The cards keep their last figures; the rest of the dashboard is unaffected.
-    }
+  function chooseCustom(start: string, end: string) {
+    setCustomStart(start);
+    setCustomEnd(end);
+    // A half-typed range (end before start) waits until it is complete.
+    if (start && end && start <= end) void load(false, { period: "custom", start, end });
   }
 
-  async function load(silent = false) {
-    void loadProfit();
+  async function load(silent = false, next?: { period?: CounterPeriod; start?: string; end?: string }) {
     if (!silent) setLoading(true);
+    const key = next?.period ?? period;
+    const query = new URLSearchParams({ period: key });
+    if (key === "custom") {
+      query.set("from", next?.start ?? customStart);
+      query.set("to", next?.end ?? customEnd);
+    }
     try {
-      const res = await fetch("/api/medical-store/dashboard");
+      const res = await fetch(`/api/medical-store/dashboard?${query}`);
       const json = await res.json();
       if (res.ok) setData(json);
       else if (!silent) toast.error(json.error ?? "Unable to load the store dashboard.");
@@ -183,10 +176,12 @@ export default function MedicalStoreDashboardPage() {
   // Refreshes quietly in the background; pauses while the tab is hidden and never overlaps requests.
   usePolling(() => load(true), 30000, { runNow: false });
 
-  // The period picker drives the profit cards and the charts; the stock cards are "right now" snapshots and don't.
+  // The period the server used for the top cards, so "Revenue by source" covers exactly the same time.
+  const counter = data?.counter;
   const salesInRange = (data?.salesHistory ?? []).filter((s) => {
-    const d = toDateStr(new Date(s.createdAt));
-    return d >= customStart && d <= customEnd;
+    if (!counter) return false;
+    const t = new Date(s.createdAt).getTime();
+    return t >= new Date(counter.from).getTime() && t < new Date(counter.until).getTime();
   });
 
   const stats = [
@@ -202,13 +197,37 @@ export default function MedicalStoreDashboardPage() {
     { label: "Already Expired", value: data ? String(data.expired.length) : "…", icon: faSkullCrossbones, color: "#7c2d2d" },
   ];
 
-  const periodLabel = statsPeriodLabel[statsPeriod];
-  const isLoss = Boolean(profit && profit.grossProfit < 0);
-  const profitStats: { label: string; value: string; icon: typeof faChartLine; color: string; valueColor?: string }[] = [
-    { label: `Gross Collected ${periodLabel}`, value: profit ? money(profit.grossCollected) : "…", icon: faChartLine, color: "#126b68" },
-    { label: `Cost of medicines sold ${periodLabel}`, value: profit ? money(profit.costOfGoodsSold) : "…", icon: faFileInvoiceDollar, color: "#b26732" },
-    { label: `Profit ${periodLabel}`, value: profit ? money(profit.grossProfit) : "…", icon: faCoins, color: isLoss ? "#a34258" : "#22633e", valueColor: isLoss ? "#a34258" : "#22633e" },
-    { label: `Profit margin ${periodLabel}`, value: profit ? `${profit.profitMarginPercent.toFixed(1)}%` : "…", icon: faChartLine, color: "#22633e" },
+  // The store's profit is management's figure now (on the management dashboard); this counter sees its own money.
+  const periodLabel = periodNames[period];
+  const counterStats: { label: string; value: string; icon: typeof faVault; color: string; footnote?: string }[] = [
+    {
+      label: `Gross collected · ${periodLabel}`,
+      value: counter ? money(counter.collected) : "…",
+      icon: faCashRegister,
+      color: "#126b68",
+      footnote: counter ? `${counter.payments} payment${counter.payments === 1 ? "" : "s"}, all methods, before refunds` : undefined,
+    },
+    {
+      label: `Paid to suppliers · ${periodLabel}`,
+      value: counter ? money(counter.supplierPaid) : "…",
+      icon: faTruck,
+      color: "#9a5b13",
+      footnote: counter ? `${counter.supplierPayments} payment${counter.supplierPayments === 1 ? "" : "s"}` : undefined,
+    },
+    {
+      label: `Discount given · ${periodLabel}`,
+      value: counter ? money(counter.discount) : "…",
+      icon: faPercent,
+      color: "#a34258",
+      footnote: counter ? `on ${counter.discountedSales} sale${counter.discountedSales === 1 ? "" : "s"}` : undefined,
+    },
+    {
+      label: counter?.ownOnly === false ? "Cash with store staff" : "Cash in hand",
+      value: counter ? money(counter.cashInHand) : "…",
+      icon: faVault,
+      color: "#22633e",
+      footnote: counter?.drawerSince ? `Right now, since ${new Date(counter.drawerSince).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", hour: "numeric", minute: "2-digit", hour12: true })}. Hand it over on Day closing.` : "Right now, in every store drawer.",
+    },
   ];
 
   // The trend nets refunds off the day they were paid back.
@@ -385,52 +404,48 @@ export default function MedicalStoreDashboardPage() {
       </Flex>
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
-        <VStack align="flex-end" gap="3" mb="5">
-          <HStack gap="2">
-            {(["today", "yesterday", "weekly", "monthly"] as const).map((p) => (
-              <Button
-                key={p}
-                size="sm"
-                variant={statsPeriod === p ? "solid" : "outline"}
-                bg={statsPeriod === p ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
-                color={statsPeriod === p ? "white" : "#3e5e58"}
-                borderColor={statsPeriod === p ? "transparent" : "#c8dad5"}
-                borderRadius="8px"
-                fontWeight="700"
-                boxShadow={statsPeriod === p ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
-                onClick={() => changeStatsPeriod(p)}
-              >
-                {p === "today" ? "Today" : p.charAt(0).toUpperCase() + p.slice(1)}
-              </Button>
-            ))}
-            <Button
-              size="sm"
-              variant={statsPeriod === "custom" ? "solid" : "outline"}
-              bg={statsPeriod === "custom" ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
-              color={statsPeriod === "custom" ? "white" : "#3e5e58"}
-              borderColor={statsPeriod === "custom" ? "transparent" : "#c8dad5"}
-              borderRadius="8px"
-              fontWeight="700"
-              boxShadow={statsPeriod === "custom" ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
-              onClick={() => setStatsPeriod("custom")}
-            >
-              Custom
-            </Button>
-          </HStack>
-
-          {statsPeriod === "custom" && (
-            <HStack gap="2" flexWrap="wrap">
-              <DateInput size="sm" value={customStart} onChange={(event) => { setCustomStart(event.target.value); void loadProfit(event.target.value, customEnd); }} w="150px" borderRadius="8px" bg="white" />
-              <Text fontSize="sm" color="#77908b">to</Text>
-              <DateInput size="sm" value={customEnd} onChange={(event) => { setCustomEnd(event.target.value); void loadProfit(customStart, event.target.value); }} w="150px" borderRadius="8px" bg="white" />
+        <Flex justify="space-between" align="flex-start" gap="3" mb="5" flexWrap="wrap">
+          <Text fontSize="sm" color="#5b706b" maxW="560px">
+            {counter?.ownOnly === false
+              ? "The whole store's figures for the period. Each store login sees only their own."
+              : period === "shift"
+                ? "Your own figures since your last day closing. They start again from 0 after you close and hand over."
+                : `Your own figures for ${periodNames[period].toLowerCase()}. Cash in hand is always right now.`}
+          </Text>
+          <VStack align="flex-end" gap="3">
+            <HStack gap="2" flexWrap="wrap" justify="flex-end">
+              {periodOptions.map((option) => (
+                <Button
+                  key={option.value}
+                  size="sm"
+                  variant={period === option.value ? "solid" : "outline"}
+                  bg={period === option.value ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
+                  color={period === option.value ? "white" : "#3e5e58"}
+                  borderColor={period === option.value ? "transparent" : "#c8dad5"}
+                  borderRadius="8px"
+                  fontWeight="700"
+                  boxShadow={period === option.value ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
+                  onClick={() => choosePeriod(option.value)}
+                >
+                  {option.label}
+                </Button>
+              ))}
             </HStack>
-          )}
-        </VStack>
 
-        {/* One grid, so every card has the same size: profit figures first, then the stock snapshot cards. */}
+            {period === "custom" && (
+              <HStack gap="2" flexWrap="wrap">
+                <DateInput size="sm" value={customStart} max={customEnd} onChange={(event) => chooseCustom(event.target.value, customEnd)} w="150px" borderRadius="8px" bg="white" />
+                <Text fontSize="sm" color="#77908b">to</Text>
+                <DateInput size="sm" value={customEnd} min={customStart} max={toDateStr(new Date())} onChange={(event) => chooseCustom(customStart, event.target.value)} w="150px" borderRadius="8px" bg="white" />
+              </HStack>
+            )}
+          </VStack>
+        </Flex>
+
+        {/* One grid, so every card has the same size: this login's money first, then the store-wide stock cards. */}
         <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gridAutoRows="1fr" gap="4" mb="8">
-          {profitStats.map((stat) => (
-            <StatCard key={stat.label} label={stat.label} value={stat.value} icon={stat.icon} color={stat.color} valueColor={stat.valueColor} />
+          {counterStats.map((stat) => (
+            <StatCard key={stat.label} label={stat.label} value={stat.value} icon={stat.icon} color={stat.color} footnote={stat.footnote} />
           ))}
           {stats.map((stat) => (
             <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} />
@@ -477,7 +492,7 @@ export default function MedicalStoreDashboardPage() {
             {loading ? <EmptyChart text="Loading…" /> : trendSalesCount === 0 ? <EmptyChart text="No sales in this period." /> : <SimpleBars data={salesTrend} series={[{ key: "count", name: "Sales", color: ACCENT }]} format={countFormat} tickFormat={(v) => String(v)} />}
           </ChartCard>
 
-          <ChartCard title="Revenue by source" subtitle={statsPeriodLabel[statsPeriod]}>
+          <ChartCard title="Revenue by source" subtitle={`${periodLabel} · the whole store`}>
             {loading ? (
               <EmptyChart text="Loading…" />
             ) : sourceData.length === 0 ? (

@@ -66,6 +66,12 @@ model User {
   // Set true whenever an admin resets a password to the one-time "AlQamarPass-###" value —
   // forces the user to pick their own password before they can use the app at all.
   mustChangePassword       Boolean                   @default(false) @map("must_change_password")
+  // Wrong-password lock, kept per user (never per IP: the clinic's PCs share one address). See lib/login-lock.ts:
+  // the count of wrong passwords in a row, the wait before the next try, and when the account was blocked.
+  // A block is lifted only by management resetting the password on the Users page.
+  failedLoginCount         Int                       @default(0) @map("failed_login_count")
+  loginLockedUntil         DateTime?                 @map("login_locked_until")
+  loginBlockedAt           DateTime?                 @map("login_blocked_at")
   createdAt                DateTime                  @default(now()) @map("created_at")
   updatedAt                DateTime                  @updatedAt @map("updated_at")
   auditLogs                AuditLog[]
@@ -786,6 +792,9 @@ model OperatorDayClosing {
   cashCollected Decimal   @map("cash_collected") @db.Decimal(12, 2)
   cashRefunds   Decimal   @map("cash_refunds") @db.Decimal(12, 2)
   doctorPayouts Decimal   @map("doctor_payouts") @db.Decimal(12, 2)
+  // Medical store closings only (the closer's role is MEDICAL_STORE): cash paid to suppliers from the store drawer,
+  // less cash suppliers handed back for returned stock. Always 0 for the front desk (lib/store-drawer.ts).
+  supplierCashPaid Decimal @default(0) @map("supplier_cash_paid") @db.Decimal(12, 2)
   // Card, bank and online money taken in the period: shown for information, it is not in the drawer.
   nonCashCollected Decimal @default(0) @map("non_cash_collected") @db.Decimal(12, 2)
   expectedCash  Decimal   @map("expected_cash") @db.Decimal(12, 2)

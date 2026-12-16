@@ -9,17 +9,20 @@ import { RefreshButton } from "../refresh-button";
 import { usePolling } from "../use-polling";
 import { Segmented, DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, ink, money, series, status } from "../dashboard-ui";
 
-// Management's side of the front desk's day close: confirm that the cash an operator handed over was received.
-// Nothing here is income or expense: the money is already in the ledger as payments and doctor payouts.
+// Management's side of the counters' day close (front desk and medical store): confirm that the cash handed over
+// was received. Only then does it go into the admin wallet (lib/admin-wallet.ts). Nothing here is income or
+// expense: the money is already in the ledger as payments, doctor payouts and supplier payments.
 
 type Handover = {
   id: number;
   operator: string;
+  counter: "FRONT_DESK" | "STORE";
   periodStart: string;
   closedAt: string;
   cashCollected: number;
   cashRefunds: number;
   doctorPayouts: number;
+  supplierCashPaid: number;
   nonCashCollected: number;
   expectedCash: number;
   countedCash: number;
@@ -100,7 +103,7 @@ export default function HandoversPage() {
       <DashboardHeader
         eyebrow="Finance"
         title="Cash received"
-        subtitle="Cash the front desk handed over at the end of duty. Confirm it when you receive it."
+        subtitle="Cash the front desk and the medical store handed over at the end of duty. Confirm it when you receive it; it then goes into the admin wallet."
         actions={<RefreshButton onRefresh={() => reload()} />}
       />
       <DashboardBody>
@@ -131,11 +134,11 @@ export default function HandoversPage() {
               <Table.Header>
                 <Table.Row bg="#fafcfb">
                   <Table.ColumnHeader pl={{ base: "4", md: "5" }}>#</Table.ColumnHeader>
-                  <Table.ColumnHeader>Operator</Table.ColumnHeader>
+                  <Table.ColumnHeader>From</Table.ColumnHeader>
                   <Table.ColumnHeader>Period</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Collected</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Refunds</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Paid to doctors</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Paid out</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Handed over</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
                   <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Status</Table.ColumnHeader>
@@ -152,7 +155,10 @@ export default function HandoversPage() {
                   data.handovers.map((row) => (
                     <Table.Row key={row.id} _hover={{ bg: "#f9fbfa" }} verticalAlign="top">
                       <Table.Cell pl={{ base: "4", md: "5" }} fontWeight="800">{row.id}</Table.Cell>
-                      <Table.Cell fontWeight="600">{row.operator}</Table.Cell>
+                      <Table.Cell fontWeight="600">
+                        {row.operator}
+                        <Text fontSize="xs" fontWeight="700" color={row.counter === "STORE" ? series.violet : ink.muted}>{row.counter === "STORE" ? "Medical store" : "Front desk"}</Text>
+                      </Table.Cell>
                       <Table.Cell fontSize="xs" color={ink.secondary} whiteSpace="nowrap">
                         {stamp(row.periodStart)}
                         <br />
@@ -160,7 +166,10 @@ export default function HandoversPage() {
                       </Table.Cell>
                       <Table.Cell textAlign="right">{money(row.cashCollected)}</Table.Cell>
                       <Table.Cell textAlign="right">{money(row.cashRefunds)}</Table.Cell>
-                      <Table.Cell textAlign="right">{money(row.doctorPayouts)}</Table.Cell>
+                      <Table.Cell textAlign="right">
+                        {money(row.counter === "STORE" ? row.supplierCashPaid : row.doctorPayouts)}
+                        <Text fontSize="xs" color={ink.muted}>{row.counter === "STORE" ? "to suppliers" : "to doctors"}</Text>
+                      </Table.Cell>
                       <Table.Cell textAlign="right" fontWeight="800">
                         {money(row.handedOver)}
                         {row.keptCash > 0 && <Text fontSize="xs" fontWeight="600" color={ink.muted} whiteSpace="nowrap">{money(row.keptCash)} kept in drawer</Text>}
@@ -207,7 +216,7 @@ export default function HandoversPage() {
               </Button>
             </Flex>
             <Box p="24px">
-              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>From</Text><Text fontWeight="700">{receiving.operator}</Text></Flex>
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>From</Text><Text fontWeight="700">{receiving.operator} · {receiving.counter === "STORE" ? "Medical store" : "Front desk"}</Text></Flex>
               <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Expected by the system</Text><Text fontWeight="700">{money(receiving.expectedCash)}</Text></Flex>
               <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Operator counted</Text><Text fontWeight="700">{money(receiving.countedCash)}</Text></Flex>
               {receiving.keptCash > 0 && (

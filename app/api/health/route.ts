@@ -22,6 +22,8 @@ const FEATURES = [
   "no-page-cache",
   "day-closing-suppliers",
   "update-banner",
+  "store-cash-handover",
+  "user-login-lock",
 ];
 
 // The code version this build was made from (written by scripts/ensure-build.cjs). Compare it with

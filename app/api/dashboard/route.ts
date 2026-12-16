@@ -6,7 +6,9 @@ import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
 import { STORE_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
 import { drawerSummary } from "../../../lib/operator-drawer";
+import { storeDrawerSummary } from "../../../lib/store-drawer";
 import { adminWallet } from "../../../lib/admin-wallet";
+import { storeProfitTotals } from "../../../lib/medical-store-report";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
 
 
@@ -124,7 +126,7 @@ export async function GET(request: Request) {
     db.admission.count({ where: { status: { in: ["ADMITTED", "INVOICED"] } } }),
   ]);
 
-  const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash] = await Promise.all([
+  const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash, store, pendingHandovers, wallet] = await Promise.all([
     db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...STORE_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
     doctorShareByDay(yearAgo),
     // NICU babies in a bed right now (same statuses as admittedNow).
@@ -133,13 +135,25 @@ export async function GET(request: Request) {
     db.otCase.count({ where: { status: { not: "CANCELLED" }, ...(allTime ? {} : { createdAt: { gte: start, lt: end } }) } }),
     // Minor emergency visits in the period (visitDate is a @db.Date column, hence the date-column boundaries).
     db.emergencyVisit.count({ where: allTime ? {} : { visitDate: { gte: dateColStart, lt: dateColEnd } } }),
-    // Cash each front-desk operator is holding right now (since their last "Close my day"), the same figure as
-    // their own "Cash in hand" card. Live, not tied to the period picker.
+    // Cash each front-desk operator and store login is holding right now (since their last "Close my day"), the
+    // same figure as their own "Cash in hand" card. Live, not tied to the period picker.
     db.user
-      .findMany({ where: { role: "OPERATOR", active: true }, select: { id: true, name: true, username: true }, orderBy: { username: "asc" } })
+      .findMany({ where: { role: { in: ["OPERATOR", "MEDICAL_STORE"] }, active: true }, select: { id: true, name: true, username: true, role: true }, orderBy: { username: "asc" } })
       .then((operators) =>
-        Promise.all(operators.map(async (op) => ({ operator: op.name || op.username, cash: (await drawerSummary(op.id, today)).expectedCash })))
+        Promise.all(
+          operators.map(async (op) => ({
+            operator: `${op.name || op.username}${op.role === "MEDICAL_STORE" ? " (store)" : ""}`,
+            cash: op.role === "MEDICAL_STORE" ? (await storeDrawerSummary(op.id, today)).expectedCash : (await drawerSummary(op.id, today)).expectedCash,
+          }))
+        )
       ),
+    // The medical store's sales and profit in the period, by the same rules as the store's Reports page. Its
+    // revenue is part of the gross collected and its profit part of the net revenue below.
+    storeProfitTotals(start, new Date(end.getTime() - 1)),
+    // Cash a counter has handed over that management has not confirmed yet: it is no longer in their drawer
+    // and only goes into the admin wallet once received on the Cash received page.
+    db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } }),
+    adminWallet(),
   ]);
 
   const totals: Record<string, number> = Object.fromEntries(serviceKeys.map((key) => [key, 0]));
@@ -151,7 +165,9 @@ export async function GET(request: Request) {
       totals[source] = (totals[source] ?? 0) + serializeAmount(payment.amount);
     }
   }
-  // The medical store's sales and refunds are not here: the store keeps its own books (lib/store-separation.ts).
+  // The store's payments are left out of the loop above (they are not its revenue: credit sales count when paid,
+  // and returns come off), so its revenue comes from the store's own figures instead (lib/store-separation.ts).
+  totals.MEDICAL_STORE = store.grossCollected;
   const collected = Object.values(totals).reduce((sum, value) => sum + value, 0);
   // The doctor's part of every slip is collected by the hospital but belongs to the doctor, so it
   // comes off the gross as soon as it is earned. Paying the doctor later only clears what the
@@ -161,6 +177,8 @@ export async function GET(request: Request) {
   const doctorPayoutRows = allExpenses.filter((expense) => expense.category === "DOCTOR_PAYOUT");
   const doctorShare = doctorShares.total;
   const hospitalShare = collected - doctorShare;
+  // What the medicines sold cost the store: taken off with the store's revenue, so only its profit is in the net.
+  const medicineCost = store.costOfGoodsSold;
   // All time reads the per-category sums the database added up; a period adds up the rows it loaded.
   const groupSum = (category: string) => serializeAmount(expenseGroups.find((group) => group.category === category)?._sum.amount ?? 0);
   const doctorPayouts = allTime ? groupSum("DOCTOR_PAYOUT") : doctorPayoutRows.reduce((sum, expense) => sum + serializeAmount(expense.amount), 0);
@@ -303,13 +321,28 @@ export async function GET(request: Request) {
     doctorEarnedTotal: doctorBalances.totalEarned,
     doctorPaidTotal: doctorBalances.totalPaid,
     totalExpenses,
-    netRevenue: hospitalShare - totalExpenses,
+    medicineCost,
+    // Gross collected = net + doctor share + expenses + medicine cost.
+    netRevenue: hospitalShare - totalExpenses - medicineCost,
+    // The store's own figures for the period (the cards the store dashboard used to show).
+    store: {
+      grossCollected: store.grossCollected,
+      costOfGoodsSold: store.costOfGoodsSold,
+      grossProfit: store.grossProfit,
+      profitMarginPercent: store.profitMarginPercent,
+      linesWithoutCost: store.linesWithoutCost,
+    },
     patientsSeen: uniquePatients,
     nicuNow,
     emergencyVisits,
     operatorCash,
     // Cash management holds right now (confirmed handovers less owner payouts); not tied to the period picker.
-    adminWalletBalance: (await adminWallet()).balance,
+    adminWalletBalance: wallet.balance,
+    // Handed over by the counters, waiting for management to confirm it (then it joins the wallet).
+    pendingHandover: {
+      count: pendingHandovers._count._all,
+      amount: Number(pendingHandovers._sum.countedCash ?? 0) - Number(pendingHandovers._sum.keptCash ?? 0),
+    },
     otCasesInPeriod,
     opdReturns: { count: opdReturned._count._all, amount: serializeAmount(opdReturned._sum.consultationFee ?? 0) },
     opdDiscounts: { count: opdDiscounted._count._all, amount: serializeAmount(opdDiscounted._sum.discountAmount ?? 0) },

@@ -30,16 +30,20 @@ function lastClosing(userId: number) {
   return db.operatorDayClosing.findFirst({ where: { operatorId: userId }, orderBy: { closedAt: "desc" }, select: { closedAt: true, keptCash: true } });
 }
 
+// Where a login's current drawer period starts (their last closing, or today's midnight when they never closed)
+// and the cash they kept at that closing. Shared by the front desk and the medical store (lib/store-drawer.ts).
+export async function drawerOpening(userId: number, until: Date) {
+  const last = await lastClosing(userId);
+  return { since: last?.closedAt ?? new Date(until.getFullYear(), until.getMonth(), until.getDate()), openingCash: round2(amount(last?.keptCash)) };
+}
+
 // Where the operator's current period starts: their last closing, or today's midnight when they never closed.
 export async function drawerStart(userId: number, now: Date) {
-  const last = await lastClosing(userId);
-  return last?.closedAt ?? new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return (await drawerOpening(userId, now)).since;
 }
 
 export async function drawerSummary(userId: number, until: Date = new Date()): Promise<DrawerSummary> {
-  const last = await lastClosing(userId);
-  const since = last?.closedAt ?? new Date(until.getFullYear(), until.getMonth(), until.getDate());
-  const openingCash = round2(amount(last?.keptCash));
+  const { since, openingCash } = await drawerOpening(userId, until);
   const inPeriod = { gt: since, lte: until };
 
   const [takenRows, returnedVisits, receiptActions, payouts] = await Promise.all([

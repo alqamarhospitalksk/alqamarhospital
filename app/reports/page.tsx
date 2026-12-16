@@ -23,6 +23,8 @@ type Report = {
   doctorPayouts: number;
   hospitalShare: number;
   totalExpenses: number;
+  // What the medicines the store sold had cost it; collected includes the store's sales (totals.MEDICAL_STORE).
+  medicineCost: number;
   netRevenue: number;
   patientsSeen: number;
   opdReturns: { count: number; amount: number };
@@ -41,7 +43,7 @@ type Report = {
 const money = (value: number) =>
   `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 
-const emptyReport: Report = { totals: {}, collected: 0, doctorShare: 0, doctorPayouts: 0, hospitalShare: 0, totalExpenses: 0, netRevenue: 0, patientsSeen: 0, opdReturns: { count: 0, amount: 0 }, opdDiscounts: { count: 0, amount: 0 }, trend: { granularity: "day", points: [] }, byMethod: [], doctorShareDetail: [], firstActivity: null, allTime: false, activity: [], revenueHistory: [], transactions: [], expenseDetail: [] };
+const emptyReport: Report = { totals: {}, collected: 0, doctorShare: 0, doctorPayouts: 0, hospitalShare: 0, totalExpenses: 0, medicineCost: 0, netRevenue: 0, patientsSeen: 0, opdReturns: { count: 0, amount: 0 }, opdDiscounts: { count: 0, amount: 0 }, trend: { granularity: "day", points: [] }, byMethod: [], doctorShareDetail: [], firstActivity: null, allTime: false, activity: [], revenueHistory: [], transactions: [], expenseDetail: [] };
 
 type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom" | "all";
 
@@ -147,7 +149,8 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
         const day = days.get(key)!;
         return "<tr><td>" + escapeHtml(dayTitle(key)) + "</td><td class='num'>" + day.payments.length + "</td><td class='num'>" + money(sum(day.payments)) + "</td><td class='num'>" + money(sum(day.expenses)) + "</td></tr>";
       }).join("") +
-      "<tr class='totalrow'><td>Total</td><td class='num'>" + report.transactions.length + "</td><td class='num'>" + money(report.collected) + "</td><td class='num'>" + money(report.totalExpenses) + "</td></tr>" +
+      // The days list the hospital's payments; the store's sales are one figure in the summary, not per payment.
+      "<tr class='totalrow'><td>Total</td><td class='num'>" + report.transactions.length + "</td><td class='num'>" + money(sum(report.transactions)) + "</td><td class='num'>" + money(report.totalExpenses) + "</td></tr>" +
       "</tbody></table>";
 
   const dayCards = dayKeys.map((key) => {
@@ -188,10 +191,11 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
     "<tr><td>Doctor share (owed to doctors)</td><td class='num'>" + money(report.doctorShare) + "</td></tr>",
     "<tr><td>Hospital share</td><td class='num'>" + money(report.collected - report.doctorShare) + "</td></tr>",
     "<tr><td>Total expenses</td><td class='num'>" + money(report.totalExpenses) + "</td></tr>",
-    "<tr class='totalrow'><td>Net revenue (hospital share - expenses)</td><td class='num'>" + money(report.netRevenue) + "</td></tr>",
+    "<tr><td>Cost of medicines sold (medical store)</td><td class='num'>" + money(report.medicineCost) + "</td></tr>",
+    "<tr class='totalrow'><td>Net revenue (hospital share - expenses - medicine cost)</td><td class='num'>" + money(report.netRevenue) + "</td></tr>",
     "</tbody></table></div>",
     "<div class='card'><div class='card-head'><h2>Income by Service</h2></div>" + serviceTable + "</div>",
-    "<div class='card'><div class='card-head'><h2>Day by Day Summary</h2></div>" + dailySummaryTable + "</div>",
+    "<div class='card'><div class='card-head'><h2>Day by Day Summary</h2><div class='muted'>Hospital payments. The medical store's sales are in the summary above and on the store's own report.</div></div>" + dailySummaryTable + "</div>",
     dayCards,
     "<div class='footer'>" + clinicName + " &nbsp;&middot;&nbsp; Confidential &nbsp;&middot;&nbsp; " + start + " to " + end + "</div>",
     "</body></html>",
@@ -480,10 +484,10 @@ export default function ReportsPage() {
 
         {/* KPI Cards */}
         <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="4">
-          <StatCard compact label="Total collected (gross)" value={money(report.collected)} icon={faArrowTrendUp} color="#22633e" />
+          <StatCard compact label="Total collected (gross)" value={money(report.collected)} icon={faArrowTrendUp} color="#22633e" footnote={report.totals.MEDICAL_STORE ? `incl. medical store ${money(report.totals.MEDICAL_STORE)}` : undefined} />
           <StatCard compact label="Doctor share" value={money(report.doctorShare)} icon={faUserDoctor} color="#4a3aa7" />
           <StatCard compact label="Total expenses" value={money(report.totalExpenses)} icon={faCoins} color="#b26732" />
-          <StatCard compact label="Net revenue (hospital)" value={money(report.netRevenue)} icon={faSackDollar} color="#22633e" />
+          <StatCard compact label="Net revenue (hospital + store)" value={money(report.netRevenue)} icon={faSackDollar} color="#22633e" footnote={report.medicineCost ? `after medicine cost ${money(report.medicineCost)}` : undefined} />
         </Grid>
         <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="6">
           <StatCard compact label="Hospital share" value={money(report.hospitalShare)} icon={faHospital} color="#126b68" />

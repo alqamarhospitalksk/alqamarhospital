@@ -1,261 +1,325 @@
 "use client";
-import { DateInput } from "../../date-input";
 
 import { useEffect, useState } from "react";
-import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, Table, Text } from "@chakra-ui/react";
-import { faArrowTrendDown, faArrowTrendUp, faCashRegister, faTruck } from "@fortawesome/free-solid-svg-icons";
+import { Badge, Box, Button, Flex, Grid, Input, Table, Text } from "@chakra-ui/react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faCashRegister, faClockRotateLeft, faRotateLeft, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
-import { StatCard } from "../../stat-card";
+import { RefreshButton } from "../../refresh-button";
+import { useConfirm } from "../../confirm-dialog";
+import { usePolling } from "../../use-polling";
+import { printSlip } from "../../cash-slip";
+import { formatDate } from "../../../lib/format-date";
+import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../../dashboard-ui";
 
-type Summary = {
-  cashSales: number;
+// The store counter's end of duty, the same as the front desk's: the cash in this login's drawer since their last
+// closing (lib/store-drawer.ts) is counted and handed to management, who confirms it on the Cash received page.
+// Some cash may be kept as change; it becomes the opening cash of the next period.
+
+type Drawer = {
+  since: string;
+  openingCash: number;
+  cashCollected: number;
   cashRefunds: number;
-  supplierCashPaid: number;
-  supplierOtherPaid: number;
+  supplierPaid: number;
+  supplierCashBack: number;
+  nonCashCollected: number;
   expectedCash: number;
-  otherMethods: { method: string; amount: number }[];
-  salesCount: number;
-  refundsCount: number;
-  supplierPayments: SupplierPaymentRow[];
 };
-type SupplierPaymentRow = {
-  id: number;
-  supplierName: string;
-  amount: number;
-  method: string;
-  note: string | null;
-  createdBy: string;
-  createdAt: string;
-};
-type Closing = {
-  closingDate: string;
-  cashSales: number;
-  cashRefunds: number;
-  supplierCashPaid: number;
-  expectedCash: number;
-  countedCash: number;
-  difference: number;
-  note: string | null;
-  closedBy: string;
-  updatedAt: string;
-};
+type SupplierPaymentRow = { id: number; supplierName: string; amount: number; method: string; note: string | null; createdAt: string };
+type ClosingRow = { id: number; closedAt: string; expectedCash: number; handedOver: number; keptCash: number; difference: number; status: string; receivedAt: string | null; receivedAmount: number | null };
+type LegacyClosing = { closingDate: string; expectedCash: number; countedCash: number; difference: number; note: string | null; closedBy: string };
+type PageData = { drawer: Drawer; supplierPayments: SupplierPaymentRow[]; closings: ClosingRow[]; legacy: LegacyClosing[] };
+type SavedClosing = Drawer & { id: number; operator: string; periodStart: string; closedAt: string; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
 
-const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-const todayStr = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const stamp = (value: string) => {
+  const at = new Date(value);
+  return `${at.toLocaleDateString("en-GB")} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
+const methodLabel = (method: string) => (method === "CASH" ? "Cash · from drawer" : method.replaceAll("_", " ").toLowerCase());
 
-function differenceLabel(diff: number) {
-  if (Math.abs(diff) < 0.005) return { text: "Matches", color: "green" };
-  return diff > 0 ? { text: `Over by ${money(diff)}`, color: "blue" } : { text: `Short by ${money(-diff)}`, color: "red" };
-}
-
-export default function DayClosingPage() {
-  const [date, setDate] = useState(todayStr);
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [closing, setClosing] = useState<Closing | null>(null);
-  const [recent, setRecent] = useState<Closing[]>([]);
-  const [countedCash, setCountedCash] = useState("");
+export default function StoreDayClosingPage() {
+  const [data, setData] = useState<PageData | null>(null);
+  const [clinicName, setClinicName] = useState("Al Qamar General Hospital");
+  const [counted, setCounted] = useState("");
+  // Empty means "hand over everything counted"; a smaller amount leaves the rest in the drawer for the next shift.
+  const [handOver, setHandOver] = useState("");
   const [note, setNote] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [confirm, confirmDialog] = useConfirm();
 
-  async function load(day: string) {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/medical-store/day-closing?date=${day}`);
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error ?? "Unable to load the day's figures.");
-        return;
-      }
-      setSummary(data.summary);
-      setClosing(data.closing);
-      setRecent(data.recent ?? []);
-      setCountedCash(data.closing ? String(data.closing.countedCash) : "");
-      setNote(data.closing?.note ?? "");
-    } catch {
-      toast.error("Unable to reach the clinic server.");
-    } finally {
-      setLoading(false);
+  async function load() {
+    const response = await fetch("/api/medical-store/day-closing");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      toast.error(body.error ?? "Unable to load your drawer.");
+      throw new Error("load failed"); // lets usePolling slow down after a failure
     }
+    setData(body);
   }
+  const reload = () => load().catch(() => undefined);
+
+  // Sales at other tills and in other tabs change the drawer, so keep it fresh (paused while the tab is hidden).
+  usePolling(load, 60000);
 
   useEffect(() => {
-    void load(date);
-  }, [date]);
+    void fetch("/api/hospital-settings").then(async (response) => {
+      if (response.ok) {
+        const name = (await response.json()).settings?.name;
+        if (name) setClinicName(name);
+      }
+    });
+  }, []);
 
-  async function save() {
-    if (countedCash === "" || !(Number(countedCash) >= 0)) {
-      toast.error("Enter the cash you counted in the drawer.");
+  const drawer = data?.drawer;
+  const countedValue = counted === "" ? null : Number(counted);
+  const difference = countedValue === null || !Number.isFinite(countedValue) ? null : Math.round((countedValue - (drawer?.expectedCash ?? 0)) * 100) / 100;
+  const handOverValue = handOver === "" ? countedValue ?? 0 : Number(handOver);
+  const handOverInvalid = handOver !== "" && (!Number.isFinite(handOverValue) || handOverValue < 0 || handOverValue > (countedValue ?? 0) + 0.005);
+  const keptValue = handOverInvalid ? 0 : Math.round(((countedValue ?? 0) - handOverValue) * 100) / 100;
+
+  async function closeDay() {
+    if (difference === null) {
+      toast.error("Enter the cash you counted in the drawer (0 if there is none).");
       return;
     }
-    setSaving(true);
+    if (handOverInvalid) {
+      toast.error("The cash you hand over cannot be more than the cash you counted.");
+      return;
+    }
+    if (difference !== 0 && !note.trim()) {
+      toast.error("Write a note explaining the difference.");
+      return;
+    }
+    const ok = await confirm({
+      title: "Close my day?",
+      message: keptValue > 0
+        ? `You are handing PKR ${formatNumber(handOverValue)} to management and keeping PKR ${formatNumber(keptValue)} in your drawer. Your next period starts with PKR ${formatNumber(keptValue)} cash in hand. This cannot be undone.`
+        : `You are handing PKR ${formatNumber(handOverValue)} to management. Your cash in hand becomes 0 and a new period starts. This cannot be undone.`,
+      confirmLabel: "Close and hand over",
+    });
+    if (!ok) return;
+    setClosing(true);
     try {
-      const res = await fetch("/api/medical-store/day-closing", {
+      const response = await fetch("/api/medical-store/day-closing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date, countedCash: Number(countedCash), note }),
+        body: JSON.stringify({ countedCash: counted, handedOver: handOver === "" ? counted : handOver, note }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error ?? "Unable to save the day closing.");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(body.error ?? "Unable to close the day.");
         return;
       }
-      const label = differenceLabel(data.difference);
-      toast.success(`Day closed. Cash ${label.text.toLowerCase()}.`);
-      await load(date);
+      const saved = body.closing as SavedClosing;
+      toast.success("Day closed. Hand the cash and the slip to management.");
+      setCounted("");
+      setHandOver("");
+      setNote("");
+      await reload();
+      const optional = (show: boolean, row: [string, string]) => (show ? [row] : []);
+      printSlip(`Store cash handover #${saved.id}`, clinicName, [
+        ["Medical store", saved.operator],
+        ["From", stamp(saved.periodStart)],
+        ["To", stamp(saved.closedAt)],
+        ...optional(saved.openingCash > 0, ["Opening cash", money(saved.openingCash)]),
+        ["Cash collected", money(saved.cashCollected)],
+        ["Cash handed back", money(saved.cashRefunds)],
+        ["Paid to suppliers", money(saved.supplierPaid)],
+        ...optional(saved.supplierCashBack > 0, ["Cash back from suppliers", money(saved.supplierCashBack)]),
+        ["Expected cash", money(saved.expectedCash)],
+        ["Counted cash", money(saved.countedCash)],
+        ["Difference", money(saved.difference)],
+        ["Handed over", money(saved.handedOver)],
+        ...optional(saved.keptCash > 0, ["Kept in drawer", money(saved.keptCash)]),
+        ...optional(saved.nonCashCollected > 0, ["Card / bank (not cash)", money(saved.nonCashCollected)]),
+        ...optional(Boolean(saved.note), ["Note", saved.note ?? ""]),
+      ], ["Store staff signature", "Received by (management)"]);
     } catch {
-      toast.error("Unable to reach the clinic server.");
+      toast.error("Network error while closing the day.");
     } finally {
-      setSaving(false);
+      setClosing(false);
     }
   }
 
-  const liveDiff = summary && countedCash !== "" ? Number(countedCash) - summary.expectedCash : null;
+  const lines: [string, number, string][] = drawer
+    ? [
+        ...((drawer.openingCash > 0 ? [["Opening cash (kept at last closing)", drawer.openingCash, "+"]] : []) as [string, number, string][]),
+        ["Cash collected (sales and in-patient bills)", drawer.cashCollected, "+"],
+        ["Cash handed back (returns, edited sales)", drawer.cashRefunds, "−"],
+        ["Paid to suppliers in cash", drawer.supplierPaid, "−"],
+        ...((drawer.supplierCashBack > 0 ? [["Cash back from suppliers (returned stock)", drawer.supplierCashBack, "+"]] : []) as [string, number, string][]),
+      ]
+    : [];
 
   return (
-    <Box minH="100vh" bg="#f5f7f8" color="#17252b">
-      <Flex as="header" className="page-header" position="sticky" top="0" zIndex="40" minH={{ base: "60px", md: "72px" }} py="3" gap="3" flexWrap="wrap" align="center" justify="space-between" px={{ base: "16px", md: "24px", xl: "32px" }} bg="rgba(255,255,255,0.92)" borderBottom="1px solid rgba(14,36,32,0.08)" boxShadow="0 1px 2px rgba(14,36,32,0.04)" style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
-        <Heading size={{ base: "md", md: "lg" }} letterSpacing="-0.04em">Day Closing</Heading>
-        <DateInput w="170px" bg="white" value={date} max={todayStr()} onChange={(e) => e.target.value && setDate(e.target.value)} />
-      </Flex>
+    <Box minH="100%" bg="#eef2f0" color={ink.primary}>
+      <DashboardHeader
+        eyebrow="Medical store"
+        title="Day closing"
+        subtitle={drawer ? `Your drawer, counting from ${stamp(drawer.since)}` : undefined}
+        actions={<RefreshButton onRefresh={reload} />}
+      />
 
-      <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
-        <Grid templateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" }} gap="4" mb="4">
-          <StatCard label="Cash sales" value={loading || !summary ? "…" : money(summary.cashSales)} icon={faArrowTrendUp} color="#22633e" />
-          <StatCard label="Cash refunds" value={loading || !summary ? "…" : money(summary.cashRefunds)} icon={faArrowTrendDown} color="#a34258" />
-          <StatCard label="Paid to suppliers (cash)" value={loading || !summary ? "…" : money(summary.supplierCashPaid)} icon={faTruck} color="#9a5b13" />
-          <StatCard label="Cash that should be in the drawer" value={loading || !summary ? "…" : money(summary.expectedCash)} icon={faCashRegister} color="#123d3b" />
+      <DashboardBody>
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={data ? 1 : 0.6}>
+          <KpiTile label="Cash collected" value={<Money value={drawer?.cashCollected ?? 0} size="inherit" />} icon={faCashRegister} color={series.teal} />
+          <KpiTile label="Cash handed back" value={<Money value={drawer?.cashRefunds ?? 0} size="inherit" />} icon={faRotateLeft} color={status.warning} />
+          <KpiTile label="Paid to suppliers (cash)" value={<Money value={drawer?.supplierPaid ?? 0} size="inherit" />} icon={faTruck} color={series.orange} />
+          <KpiTile label="Cash in hand" value={<Money value={drawer?.expectedCash ?? 0} size="inherit" />} icon={faVault} color={status.good} hint="What should be in your drawer now" />
         </Grid>
-        {summary && summary.otherMethods.length > 0 && (
-          <Text fontSize="xs" color="#607d76" mb="4">
-            Not in the drawer: {summary.otherMethods.map((m) => `${m.method.replaceAll("_", " ").toLowerCase()} ${money(m.amount)}`).join(" · ")}
-          </Text>
-        )}
-        {summary && (
-          <Text fontSize="xs" color="#607d76" mb="4">
-            Should be in the drawer = cash sales − cash refunds − suppliers paid in cash.
-            {summary.expectedCash < 0 && ` More cash went out than came in, so ${money(-summary.expectedCash)} must have been added to the drawer from elsewhere (e.g. opening cash); mention it in the note.`}
-          </Text>
-        )}
 
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <HStack p="5" borderBottom="1px solid #edf2f0" justify="space-between" flexWrap="wrap" gap="2">
-            <Heading size="sm">Supplier Payments This Day</Heading>
-            {summary && summary.supplierPayments.length > 0 && (
-              <Text fontSize="xs" color="#607d76">
-                Cash {money(summary.supplierCashPaid)}{summary.supplierOtherPaid > 0 ? ` · Card / bank / online ${money(summary.supplierOtherPaid)} (not from the drawer)` : ""}
+        <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "repeat(2, minmax(0, 1fr))" }} gap={{ base: "4", md: "5" }}>
+          <Panel title="Close my day" icon={faVault} iconColor={status.good}>
+            <Box fontSize="sm" mb="3">
+              {lines.map(([label, value, sign]) => (
+                <Flex key={label} justify="space-between" py="1" color={ink.secondary}>
+                  <Text>{sign} {label}</Text>
+                  <Text>{money(value)}</Text>
+                </Flex>
+              ))}
+              <Flex justify="space-between" py="1.5" mt="1" borderTop={`1px solid ${ink.border}`} fontWeight="800">
+                <Text>Expected cash in drawer</Text>
+                <Text>{money(drawer?.expectedCash ?? 0)}</Text>
+              </Flex>
+              {(drawer?.nonCashCollected ?? 0) > 0 && (
+                <Text fontSize="xs" color={ink.muted}>PKR {formatNumber(drawer?.nonCashCollected ?? 0)} was taken by card, bank or online. It is not in the drawer.</Text>
+              )}
+            </Box>
+
+            <Text fontSize="sm" fontWeight="700" mb="1">Cash you counted</Text>
+            <Input type="number" min="0" value={counted} onChange={(event) => setCounted(event.target.value)} placeholder="0" mb="2" bg="white" />
+            {difference !== null && (
+              <Text fontSize="sm" fontWeight="700" mb="2" color={difference === 0 ? status.good : status.critical}>
+                {difference === 0 ? "Matches the expected cash." : difference > 0 ? `PKR ${formatNumber(difference)} more than expected.` : `PKR ${formatNumber(Math.abs(difference))} short.`}
               </Text>
             )}
-          </HStack>
+            <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to management</Text>
+            <Input
+              type="number"
+              min="0"
+              value={handOver}
+              onChange={(event) => setHandOver(event.target.value)}
+              placeholder={countedValue !== null && Number.isFinite(countedValue) ? `${formatNumber(countedValue)} (all of it)` : "all of the counted cash"}
+              mb="1"
+              bg="white"
+            />
+            <Text fontSize="xs" mb="2" color={handOverInvalid ? status.critical : ink.muted}>
+              {handOverInvalid
+                ? "You cannot hand over more than you counted."
+                : keptValue > 0
+                  ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
+                  : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
+            </Text>
+            <Text fontSize="sm" fontWeight="700" mb="1">Note {difference !== null && difference !== 0 ? "(required)" : "(optional)"}</Text>
+            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. reason for any difference" mb="4" bg="white" />
+            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || difference === null || handOverInvalid}>
+              <FontAwesomeIcon icon={faVault} />
+              &nbsp; {closing ? "Closing…" : "Close my day and hand over"}
+            </Button>
+          </Panel>
+
+          <Panel title="Suppliers you paid in this period" icon={faTruck} iconColor={series.orange} bodyPadding={false}>
+            {!data || data.supplierPayments.length === 0 ? (
+              <Box px={{ base: "4", md: "5" }} pb="4">
+                <EmptyState text={data ? "You have not paid a supplier since your last closing." : "Loading…"} />
+              </Box>
+            ) : (
+              data.supplierPayments.map((row) => (
+                <Flex key={row.id} justify="space-between" align="center" gap="3" px={{ base: "4", md: "5" }} py="2.5" borderTop={`1px solid ${ink.hairline}`}>
+                  <Box minW="0">
+                    <Text fontSize="sm" fontWeight="600" lineClamp={1}>{row.supplierName}</Text>
+                    <Text fontSize="xs" color={ink.muted}>
+                      {stamp(row.createdAt)} · {methodLabel(row.method)}
+                      {row.note ? ` · ${row.note}` : ""}
+                    </Text>
+                  </Box>
+                  <Text fontWeight="800" color={row.method === "CASH" ? ink.primary : ink.muted}>{money(row.amount)}</Text>
+                </Flex>
+              ))
+            )}
+          </Panel>
+        </Grid>
+
+        <Panel title="My handovers" icon={faClockRotateLeft} bodyPadding={false}>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
-                <Table.Row>
-                  <Table.ColumnHeader>Supplier</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Amount</Table.ColumnHeader>
-                  <Table.ColumnHeader>Method</Table.ColumnHeader>
-                  <Table.ColumnHeader>Note</Table.ColumnHeader>
-                  <Table.ColumnHeader>By</Table.ColumnHeader>
+                <Table.Row bg="#fafcfb">
+                  <Table.ColumnHeader pl={{ base: "4", md: "5" }}>#</Table.ColumnHeader>
+                  <Table.ColumnHeader>Closed at</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Expected</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Handed over</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
+                  <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Status</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {!summary || summary.supplierPayments.length === 0 ? (
+                {!data || data.closings.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={5}><Text py="6" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No supplier was paid on this day."}</Text></Table.Cell>
+                    <Table.Cell colSpan={6}>
+                      <EmptyState text={data ? "No handovers yet." : "Loading…"} />
+                    </Table.Cell>
                   </Table.Row>
                 ) : (
-                  summary.supplierPayments.map((p) => (
-                    <Table.Row key={p.id}>
-                      <Table.Cell fontSize="sm" fontWeight="700">{p.supplierName}</Table.Cell>
-                      <Table.Cell textAlign="right" fontSize="sm">{money(p.amount)}</Table.Cell>
-                      <Table.Cell>
-                        <Badge colorPalette={p.method === "CASH" ? "orange" : "gray"} borderRadius="full">
-                          {p.method === "CASH" ? "Cash · from drawer" : p.method.replaceAll("_", " ").toLowerCase()}
-                        </Badge>
+                  data.closings.map((row) => (
+                    <Table.Row key={row.id}>
+                      <Table.Cell pl={{ base: "4", md: "5" }} fontWeight="700">{row.id}</Table.Cell>
+                      <Table.Cell>{stamp(row.closedAt)}</Table.Cell>
+                      <Table.Cell textAlign="right">{money(row.expectedCash)}</Table.Cell>
+                      <Table.Cell textAlign="right">
+                        {money(row.handedOver)}
+                        {row.keptCash > 0 && <Text fontSize="xs" color={ink.muted}>{money(row.keptCash)} kept</Text>}
                       </Table.Cell>
-                      <Table.Cell fontSize="xs" color="#556e68">{p.note ?? "—"}</Table.Cell>
-                      <Table.Cell fontSize="xs">{p.createdBy}</Table.Cell>
+                      <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
+                      <Table.Cell pr={{ base: "4", md: "5" }}>
+                        <Badge bg={row.status === "RECEIVED" ? "#dcf3e4" : "#fdf1d6"} color={row.status === "RECEIVED" ? status.good : status.warning} fontWeight="800" borderRadius="full" px="2">
+                          {row.status === "RECEIVED" ? "Received" : "Waiting for management"}
+                        </Badge>
+                        {row.status === "RECEIVED" && row.receivedAmount !== null && Math.abs(row.receivedAmount - row.handedOver) > 0.005 && (
+                          <Text fontSize="xs" color={status.critical}>Management received {money(row.receivedAmount)}</Text>
+                        )}
+                      </Table.Cell>
                     </Table.Row>
                   ))
                 )}
               </Table.Body>
             </Table.Root>
           </Box>
-        </Box>
+        </Panel>
 
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p={{ base: "20px", md: "28px" }} mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <HStack justify="space-between" mb="4" flexWrap="wrap" gap="2">
-            <Heading size="sm">Count the Drawer</Heading>
-            {closing && <Badge colorPalette="green" borderRadius="full">Closed by {closing.closedBy} — saving again will update it</Badge>}
-          </HStack>
-          <Grid templateColumns={{ base: "1fr", md: "1fr 2fr" }} gap="3" mb="4">
-            <Box>
-              <Text fontSize="sm" fontWeight="700" mb="2">Cash counted (PKR)</Text>
-              <Input type="number" min="0" value={countedCash} onChange={(e) => setCountedCash(e.target.value)} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" fontWeight="700" mb="2">Note (optional)</Text>
-              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. reason for any difference" />
-            </Box>
-          </Grid>
-          <HStack justify="space-between" flexWrap="wrap" gap="3">
-            {liveDiff == null ? (
-              <Text fontSize="sm" color="#607d76">Enter the cash you counted to see if it matches.</Text>
-            ) : (
-              <Badge colorPalette={differenceLabel(liveDiff).color} borderRadius="full" px="3" py="1" fontSize="sm">{differenceLabel(liveDiff).text}</Badge>
-            )}
-            <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={save}>
-              {closing ? "Update Closing" : "Close Day"}
-            </Button>
-          </HStack>
-        </Box>
-
-        <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
-            <Heading size="sm">Past Closings</Heading>
-          </Box>
-          <Box overflowX="auto">
-            <Table.Root size="sm">
-              <Table.Header>
-                <Table.Row>
-                  <Table.ColumnHeader>Date</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Suppliers (cash)</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Should be</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Counted</Table.ColumnHeader>
-                  <Table.ColumnHeader>Result</Table.ColumnHeader>
-                  <Table.ColumnHeader>Note</Table.ColumnHeader>
-                  <Table.ColumnHeader>By</Table.ColumnHeader>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {recent.length === 0 ? (
-                  <Table.Row>
-                    <Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">No days closed yet.</Text></Table.Cell>
+        {data && data.legacy.length > 0 && (
+          <Panel title="Earlier day closings (before handing cash to management)" icon={faClockRotateLeft} bodyPadding={false}>
+            <Box overflowX="auto">
+              <Table.Root size="sm">
+                <Table.Header>
+                  <Table.Row bg="#fafcfb">
+                    <Table.ColumnHeader pl={{ base: "4", md: "5" }}>Date</Table.ColumnHeader>
+                    <Table.ColumnHeader textAlign="right">Should be</Table.ColumnHeader>
+                    <Table.ColumnHeader textAlign="right">Counted</Table.ColumnHeader>
+                    <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
+                    <Table.ColumnHeader>Note</Table.ColumnHeader>
+                    <Table.ColumnHeader pr={{ base: "4", md: "5" }}>By</Table.ColumnHeader>
                   </Table.Row>
-                ) : (
-                  recent.map((c) => {
-                    const label = differenceLabel(c.difference);
-                    return (
-                      <Table.Row key={c.closingDate}>
-                        <Table.Cell fontSize="sm" fontWeight="700">{new Date(c.closingDate).toLocaleDateString("en-GB", { timeZone: "UTC" })}</Table.Cell>
-                        <Table.Cell textAlign="right" fontSize="sm">{money(c.supplierCashPaid)}</Table.Cell>
-                        <Table.Cell textAlign="right" fontSize="sm">{money(c.expectedCash)}</Table.Cell>
-                        <Table.Cell textAlign="right" fontSize="sm">{money(c.countedCash)}</Table.Cell>
-                        <Table.Cell><Badge colorPalette={label.color} borderRadius="full">{label.text}</Badge></Table.Cell>
-                        <Table.Cell fontSize="xs" color="#556e68">{c.note ?? "—"}</Table.Cell>
-                        <Table.Cell fontSize="xs">{c.closedBy}</Table.Cell>
-                      </Table.Row>
-                    );
-                  })
-                )}
-              </Table.Body>
-            </Table.Root>
-          </Box>
-        </Box>
-      </Box>
+                </Table.Header>
+                <Table.Body>
+                  {data.legacy.map((row) => (
+                    <Table.Row key={row.closingDate}>
+                      <Table.Cell pl={{ base: "4", md: "5" }} fontWeight="700">{formatDate(row.closingDate)}</Table.Cell>
+                      <Table.Cell textAlign="right">{money(row.expectedCash)}</Table.Cell>
+                      <Table.Cell textAlign="right">{money(row.countedCash)}</Table.Cell>
+                      <Table.Cell textAlign="right" color={Math.abs(row.difference) < 0.005 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
+                      <Table.Cell fontSize="xs" color={ink.muted}>{row.note ?? "—"}</Table.Cell>
+                      <Table.Cell pr={{ base: "4", md: "5" }} fontSize="xs">{row.closedBy}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Root>
+            </Box>
+          </Panel>
+        )}
+      </DashboardBody>
+      {confirmDialog}
     </Box>
   );
 }

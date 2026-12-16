@@ -15,6 +15,10 @@ type User = {
   role: string;
   active: boolean;
   createdAt: string;
+  // Wrong passwords in a row, and whether that blocked the account (lib/login-lock.ts). A password reset unblocks it.
+  failedLoginCount: number;
+  blocked: boolean;
+  blockedAt: string | null;
 };
 
 const emptyForm = { name: "", username: "", password: "", role: "OPERATOR" };
@@ -127,8 +131,9 @@ export default function UsersPage() {
     toast.warn(
       ({ closeToast }) => (
         <Box>
-          <Text fontSize="sm" fontWeight="700" mb="1">Reset {user.username}&apos;s password?</Text>
+          <Text fontSize="sm" fontWeight="700" mb="1">{user.blocked ? `Unblock ${user.username} and reset their password?` : `Reset ${user.username}'s password?`}</Text>
           <Text fontSize="xs" mb="3">
+            {user.blocked ? "The account was blocked after too many wrong passwords. " : ""}
             They&apos;ll get a one-time password, be signed out everywhere, and must set a new password on next login.
           </Text>
           <HStack gap="2" justify="flex-end">
@@ -143,7 +148,7 @@ export default function UsersPage() {
                 void resetPassword(user);
               }}
             >
-              Reset Password
+              {user.blocked ? "Unblock & Reset" : "Reset Password"}
             </Button>
           </HStack>
         </Box>
@@ -167,6 +172,8 @@ export default function UsersPage() {
         return;
       }
       setResetResult({ user: user.username, password: data.temporaryPassword });
+      if (user.blocked) toast.success(`${user.username} is unblocked.`);
+      await loadUsers();
     } catch {
       toast.error("Unable to reach the clinic server.");
     } finally {
@@ -263,9 +270,21 @@ export default function UsersPage() {
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{formatDate(user.createdAt)}</Table.Cell>
                       <Table.Cell>
-                        <Badge colorPalette={user.active ? "green" : "gray"} borderRadius="full">
-                          {user.active ? "Active" : "Inactive"}
-                        </Badge>
+                        <HStack gap="1.5" flexWrap="wrap">
+                          <Badge colorPalette={user.active ? "green" : "gray"} borderRadius="full">
+                            {user.active ? "Active" : "Inactive"}
+                          </Badge>
+                          {user.blocked && (
+                            <Badge colorPalette="red" borderRadius="full" title={user.blockedAt ? `Blocked ${new Date(user.blockedAt).toLocaleString("en-GB", { hour12: true })}` : undefined}>
+                              Blocked
+                            </Badge>
+                          )}
+                        </HStack>
+                        {user.blocked ? (
+                          <Text fontSize="xs" color="#a34258" mt="1">Too many wrong passwords</Text>
+                        ) : user.failedLoginCount > 0 ? (
+                          <Text fontSize="xs" color="#77908b" mt="1">{user.failedLoginCount} wrong password{user.failedLoginCount === 1 ? "" : "s"} in a row</Text>
+                        ) : null}
                       </Table.Cell>
                       <Table.Cell textAlign="right">
                         <HStack gap="2" justify="flex-end">
@@ -282,13 +301,13 @@ export default function UsersPage() {
                           <Button
                             size="xs"
                             variant="outline"
-                            borderColor="#c8dad5"
-                            color="#126b68"
+                            borderColor={user.blocked ? "#e8b4bf" : "#c8dad5"}
+                            color={user.blocked ? "#a34258" : "#126b68"}
                             loading={resettingId === user.id}
                             onClick={() => confirmResetPassword(user)}
                           >
                             <FontAwesomeIcon icon={faKey} />
-                            &nbsp; Reset Password
+                            &nbsp; {user.blocked ? "Unblock & Reset Password" : "Reset Password"}
                           </Button>
                           <Button
                             size="xs"

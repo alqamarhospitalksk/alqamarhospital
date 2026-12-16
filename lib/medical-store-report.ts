@@ -3,34 +3,105 @@ import { toDateColumnBoundary } from "./date-range";
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+// Which sales and returns count as the store's in a period. In-patient medicine given on credit is not revenue
+// until the store marks it paid: such a sale counts on its settledAt date, and its CREDIT returns (medicine handed
+// back before payment) come off on that same date. Counter sales and cash refunds count on the day they happen.
+// saleDate is a `@db.Date` column, so it needs the UTC-anchored boundaries of lib/date-range.ts.
+function salesInRange(fromDate: Date, toDate: Date) {
+  return {
+    // An edited sale is cancelled and replaced by a new one: only the new one counts.
+    status: { not: "CANCELLED" as const },
+    OR: [
+      { creditStatus: null, saleDate: { gte: toDateColumnBoundary(fromDate), lte: toDateColumnBoundary(toDate) } },
+      { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } },
+    ],
+  };
+}
+function returnsInRange(fromDate: Date, toDate: Date) {
+  return {
+    OR: [
+      { refundMode: "CASH", createdAt: { gte: fromDate, lte: toDate } },
+      { refundMode: "CREDIT", sale: { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } } },
+    ],
+  };
+}
+
+type Num = { toString(): string };
+type ProfitSale = { subtotal: Num; total: Num; items: { total: Num; quantity: Num; costPriceAtSale: Num | null }[] };
+type ProfitReturn = { items: { total: Num; quantity: Num; saleItem: { costPriceAtSale: Num | null } }[] };
+
+// A discount is given on the whole bill, so every line's revenue is what the customer really paid for it: its line
+// total scaled by paid / list price of the bill (the same ratio a return refunds by). Bill total 12 on a list price
+// of 20 means a 20 line is counted as 12. The figures then add up to what was collected.
+const paidRatio = (sale: { subtotal: Num; total: Num }) => (Number(sale.subtotal) > 0 ? Number(sale.total) / Number(sale.subtotal) : 1);
+
+// The store's profit for a set of sales and returns: what customers paid for medicines whose cost is known, less that
+// cost (MedicineSaleItem.costPriceAtSale, saved when sold). Lines sold before the cost was recorded are left out of
+// profit entirely (both revenue and cost) rather than counted as 100% margin. Returned items give back their revenue
+// and their cost, whatever happened to the stock. Used by the store's Reports page and the management dashboard.
+function profitTotals(sales: ProfitSale[], saleReturns: ProfitReturn[]) {
+  let revenue = 0;
+  let cost = 0;
+  let linesWithoutCost = 0;
+  let revenueWithoutCost = 0;
+  for (const sale of sales) {
+    const ratio = paidRatio(sale);
+    for (const item of sale.items) {
+      if (item.costPriceAtSale == null) {
+        linesWithoutCost += 1;
+        revenueWithoutCost += Number(item.total) * ratio;
+        continue;
+      }
+      revenue += Number(item.total) * ratio;
+      cost += Number(item.quantity) * Number(item.costPriceAtSale);
+    }
+  }
+  for (const saleReturn of saleReturns) {
+    for (const item of saleReturn.items) {
+      if (item.saleItem.costPriceAtSale == null) continue;
+      revenue -= Number(item.total);
+      cost -= Number(item.quantity) * Number(item.saleItem.costPriceAtSale);
+    }
+  }
+  // Revenue is already net of discounts (see paidRatio), so profit is simply what was collected less the cost.
+  const grossProfit = revenue - cost;
+  return {
+    // What the customers actually paid for the medicines whose cost is known (after discounts and returns).
+    // Profit is this minus the cost, and the margin is profit out of this.
+    grossCollected: round2(revenue),
+    costOfGoodsSold: cost,
+    grossProfit: round2(grossProfit),
+    profitMarginPercent: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
+    linesWithoutCost,
+    revenueWithoutCost: round2(revenueWithoutCost),
+  };
+}
+
+// The store's profit figures alone, for the management dashboard (the same numbers as the store's Reports page).
+export async function storeProfitTotals(fromDate: Date, toDate: Date) {
+  const [sales, saleReturns] = await Promise.all([
+    db.medicineSale.findMany({
+      where: salesInRange(fromDate, toDate),
+      select: { subtotal: true, total: true, items: { select: { total: true, quantity: true, costPriceAtSale: true } } },
+    }),
+    db.medicineSaleReturn.findMany({
+      where: returnsInRange(fromDate, toDate),
+      select: { items: { select: { total: true, quantity: true, saleItem: { select: { costPriceAtSale: true } } } } },
+    }),
+  ]);
+  return profitTotals(sales, saleReturns);
+}
+
 // Shared by the Medical Store Reports page (JSON) and its Excel export, so both always show the same numbers.
 export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
-  // saleDate is a `@db.Date` column — see lib/date-range.ts for why it needs UTC-anchored
-  // boundaries instead of the plain local-time fromDate/toDate used for the createdAt
-  // (DateTime) queries below.
-  //
-  // In-patient medicine given on credit is not revenue until the store marks it paid: such a sale
-  // counts on its settledAt date, and its CREDIT returns (medicine handed back before payment) come
-  // off on that same date. Counter sales and cash refunds count on the day they happen.
+  // Which sales and returns count, and when: see salesInRange / returnsInRange above.
   const [sales, saleReturns, purchases, purchaseReturns, activeBatches] = await Promise.all([
     db.medicineSale.findMany({
-      where: {
-        // An edited sale is cancelled and replaced by a new one: only the new one counts.
-        status: { not: "CANCELLED" },
-        OR: [
-          { creditStatus: null, saleDate: { gte: toDateColumnBoundary(fromDate), lte: toDateColumnBoundary(toDate) } },
-          { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } },
-        ],
-      },
+      where: salesInRange(fromDate, toDate),
       include: { items: { include: { medicineItem: true } } },
     }),
     db.medicineSaleReturn.findMany({
-      where: {
-        OR: [
-          { refundMode: "CASH", createdAt: { gte: fromDate, lte: toDate } },
-          { refundMode: "CREDIT", sale: { creditStatus: "SETTLED", settledAt: { gte: fromDate, lte: toDate } } },
-        ],
-      },
+      where: returnsInRange(fromDate, toDate),
       include: { items: { include: { saleItem: { include: { medicineItem: true } } } }, sale: { select: { settledAt: true } } },
     }),
     db.medicinePurchase.findMany({
@@ -48,11 +119,7 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
   const purchaseReturnsAmount = purchaseReturns.reduce((sum, r) => sum + Number(r.totalAmount), 0);
   const stockValue = activeBatches.reduce((sum, b) => sum + Number(b.quantityRemaining) * Number(b.purchasePrice), 0);
 
-  // A discount is given on the whole bill, so every medicine's revenue below is what the customer really paid for it:
-  // its line total scaled by paid / list price of the bill (the same ratio a return refunds by). Bill total 12 on
-  // a list price of 20 means a 20 line is counted as 12. The figures then add up to what was collected.
-  const paidRatio = (sale: { subtotal: { toString(): string }; total: { toString(): string } }) => (Number(sale.subtotal) > 0 ? Number(sale.total) / Number(sale.subtotal) : 1);
-
+  // Each medicine's revenue below is what the customer really paid for it (see paidRatio above).
   const medicineAgg = new Map<string, { quantitySold: number; revenue: number }>();
   const categoryAgg = new Map<string, { quantitySold: number; revenue: number }>();
   for (const sale of sales) {
@@ -75,20 +142,12 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
     }
   }
 
-  // Profit uses the purchase price saved on each sale line at the moment of sale
-  // (MedicineSaleItem.costPriceAtSale). Lines sold before that was recorded have no cost, so
-  // they're left out of profit entirely (both revenue and cost) rather than counted as 100% margin.
+  // Profit per medicine, by the same rules as profitTotals() above (lines without a saved cost are left out).
   const profitAgg = new Map<string, { quantitySold: number; revenue: number; cost: number }>();
-  let linesWithoutCost = 0;
-  let revenueWithoutCost = 0;
   for (const sale of sales) {
     const ratio = paidRatio(sale);
     for (const item of sale.items) {
-      if (item.costPriceAtSale == null) {
-        linesWithoutCost += 1;
-        revenueWithoutCost += Number(item.total) * ratio;
-        continue;
-      }
+      if (item.costPriceAtSale == null) continue;
       const entry = profitAgg.get(item.medicineItem.name) ?? { quantitySold: 0, revenue: 0, cost: 0 };
       entry.quantitySold += Number(item.quantity);
       entry.revenue += Number(item.total) * ratio;
@@ -107,10 +166,7 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
       profitAgg.set(item.saleItem.medicineItem.name, entry);
     }
   }
-  const profitRevenue = [...profitAgg.values()].reduce((sum, e) => sum + e.revenue, 0);
-  const costOfGoodsSold = [...profitAgg.values()].reduce((sum, e) => sum + e.cost, 0);
-  // Revenue is already net of discounts (see paidRatio), so profit is simply what was collected less the cost.
-  const grossProfit = profitRevenue - costOfGoodsSold;
+  const profit = profitTotals(sales, saleReturns);
   const profitByMedicine = [...profitAgg.entries()]
     .map(([medicineName, e]) => ({
       medicineName,
@@ -187,14 +243,7 @@ export async function buildMedicalStoreReport(fromDate: Date, toDate: Date) {
       purchaseReturnsAmount,
       netRevenue: salesRevenue - saleReturnsRefund,
       stockValue,
-      costOfGoodsSold,
-      // What the customers actually paid for the medicines whose cost is known (after discounts).
-      // Profit is this minus the cost, and the margin is profit out of this.
-      grossCollected: round2(profitRevenue),
-      grossProfit: round2(grossProfit),
-      profitMarginPercent: profitRevenue > 0 ? (grossProfit / profitRevenue) * 100 : 0,
-      linesWithoutCost,
-      revenueWithoutCost: round2(revenueWithoutCost),
+      ...profit,
     },
     profitByMedicine,
     topMedicines,

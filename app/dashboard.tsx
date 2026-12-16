@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Box, Flex, Grid, HStack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowTrendUp,
   faBed,
+  faCapsules,
+  faChartLine,
+  faPercent,
   faCoins,
   faFlaskVial,
   faXRay,
@@ -67,7 +71,10 @@ type Summary = {
   doctorEarnedTotal: number;
   doctorPaidTotal: number;
   totalExpenses: number;
+  medicineCost: number;
   netRevenue: number;
+  store: { grossCollected: number; costOfGoodsSold: number; grossProfit: number; profitMarginPercent: number; linesWithoutCost: number };
+  pendingHandover: { count: number; amount: number };
   patientsSeen: number;
   nicuNow: number;
   emergencyVisits: number;
@@ -96,7 +103,10 @@ const emptySummary: Summary = {
   doctorEarnedTotal: 0,
   doctorPaidTotal: 0,
   totalExpenses: 0,
+  medicineCost: 0,
   netRevenue: 0,
+  store: { grossCollected: 0, costOfGoodsSold: 0, grossProfit: 0, profitMarginPercent: 0, linesWithoutCost: 0 },
+  pendingHandover: { count: 0, amount: 0 },
   patientsSeen: 0,
   nicuNow: 0,
   emergencyVisits: 0,
@@ -237,7 +247,10 @@ export default function Dashboard() {
     { key: "net", label: "Hospital net", value: summary.netRevenue, color: "#5fd4bf" },
     { key: "doctor", label: "Doctor share", value: summary.doctorShare, color: "#a99cf0" },
     { key: "expenses", label: "Expenses", value: summary.totalExpenses, color: "#f0a35e" },
+    // What the medicines the store sold had cost it: the store's revenue less this is its profit, which is in the net.
+    { key: "medicine", label: "Medicine cost", value: summary.medicineCost, color: "#7fb8f0" },
   ];
+  const storeLoss = summary.store.grossProfit < 0;
   const showSplit = summary.collected > 0 && split.every((part) => part.value >= 0);
 
   return (
@@ -285,7 +298,8 @@ export default function Dashboard() {
           </Flex>
         )}
 
-        {/* Row 1, money for the selected period. Net + doctor share + expenses add up to the gross collected. */}
+        {/* Row 1, money for the selected period, the medical store included. Net + doctor share + expenses + medicine
+            cost add up to the gross collected. */}
         <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "minmax(0, 1.6fr) repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
           <Box
             gridColumn={{ base: "span 2", md: "span 3", xl: "auto" }}
@@ -304,7 +318,7 @@ export default function Dashboard() {
               <Flex align="center" gap="2" mb="1.5">
                 <FontAwesomeIcon icon={faSackDollar} style={{ color: "#5fd4bf" }} />
                 <Text fontSize="11px" fontWeight="700" textTransform="uppercase" letterSpacing="0.08em" color="#a9cfc8">
-                  Net revenue (hospital)
+                  Net revenue (hospital + store)
                 </Text>
               </Flex>
               <Text fontSize={{ base: "2xl", md: "3xl" }} fontWeight="800" letterSpacing="-0.03em" lineHeight="1.1" color={summary.netRevenue < 0 ? "#ff9b8f" : "white"} whiteSpace="nowrap">
@@ -323,7 +337,7 @@ export default function Dashboard() {
                       <Box key={part.key} h="100%" bg={part.color} w={`${(part.value / summary.collected) * 100}%`} title={`${part.label}: ${money(part.value)}`} />
                     ))}
                 </Flex>
-                <Grid templateColumns="repeat(3, minmax(0, 1fr))" gap="3" mt="3">
+                <Grid templateColumns="repeat(4, minmax(0, 1fr))" gap="3" mt="3">
                   {split.map((part) => (
                     <Box key={part.key} minW="0">
                       <Flex align="center" gap="1.5">
@@ -341,14 +355,53 @@ export default function Dashboard() {
               </Box>
             ) : null}
           </Box>
-          <KpiTile label="Gross collected" value={<Money value={summary.collected} size="inherit" />} icon={faArrowTrendUp} color={series.teal} />
+          <KpiTile
+            label="Gross collected"
+            value={<Money value={summary.collected} size="inherit" />}
+            icon={faArrowTrendUp}
+            color={series.teal}
+            hint={summary.store.grossCollected !== 0 ? `incl. medical store ${money(summary.store.grossCollected)}` : undefined}
+          />
           <KpiTile label="Doctor share" value={<Money value={summary.doctorShare} size="inherit" />} icon={faUserDoctor} color={series.violet} />
           <KpiTile label="Expenses" value={<Money value={summary.totalExpenses} size="inherit" />} icon={faCoins} color={series.orange} />
-          {/* Live balance, not tied to the period picker: cash received from operators, less what was paid to the owner. */}
-          <KpiTile label="Admin wallet" value={<Money value={summary.adminWalletBalance} size="inherit" />} icon={faWallet} color={status.good} />
+          {/* Live balance, not tied to the period picker: cash received from the counters, less what was paid to the
+              owner. Cash handed over but not confirmed yet is shown under it, as it is in nobody's drawer meanwhile. */}
+          <KpiTile
+            label="Admin wallet"
+            value={<Money value={summary.adminWalletBalance} size="inherit" />}
+            icon={faWallet}
+            color={status.good}
+            hint={
+              summary.pendingHandover.count > 0 ? (
+                <Link href="/handovers" style={{ color: status.warning, fontWeight: 700 }}>
+                  + {money(summary.pendingHandover.amount)} handed over, waiting for you to confirm ({summary.pendingHandover.count})
+                </Link>
+              ) : undefined
+            }
+          />
         </Grid>
 
-        {/* Row 2: paid test slips per service in the selected period; already inside Gross collected. */}
+        {/* Row 2: the medical store for the selected period, by the same rules as the store's Reports page. Its
+            revenue is inside Gross collected above, and its profit inside Net revenue. */}
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+          <KpiTile label="Medical store gross collected" value={<Money value={summary.store.grossCollected} size="inherit" />} icon={faCapsules} color="#0e7490" hint="Sold for, less discounts and returns" />
+          <KpiTile label="Cost of medicines sold" value={<Money value={summary.store.costOfGoodsSold} size="inherit" />} icon={faCoins} color={series.orange} />
+          <KpiTile
+            label="Medical store profit"
+            value={<Money value={summary.store.grossProfit} size="inherit" color={storeLoss ? status.critical : status.good} />}
+            icon={faChartLine}
+            color={storeLoss ? status.critical : status.good}
+          />
+          <KpiTile
+            label="Store profit margin"
+            value={`${summary.store.profitMarginPercent.toFixed(1)}%`}
+            icon={faPercent}
+            color={status.good}
+            hint={summary.store.linesWithoutCost > 0 ? `${summary.store.linesWithoutCost} older sale line(s) without a cost are left out` : undefined}
+          />
+        </Grid>
+
+        {/* Row 3: paid test slips per service in the selected period; already inside Gross collected. */}
         <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
           <KpiTile label="Laboratory" value={<Money value={summary.totals.LABORATORY ?? 0} size="inherit" />} icon={faFlaskVial} color={series.orange} />
           <KpiTile label="X-Ray" value={<Money value={summary.totals["X-RAY"] ?? 0} size="inherit" />} icon={faXRay} color={series.violet} />
@@ -357,7 +410,7 @@ export default function Dashboard() {
           <KpiTile label="Ultrasound" value={<Money value={summary.totals.ULTRASOUND ?? 0} size="inherit" />} icon={faDisplay} color={series.violet} />
         </Grid>
 
-        {/* Row 3: patients and cases. OPD, minor emergency and OT follow the period; in-patients and NICU are who is in a bed right now. */}
+        {/* Row 4: patients and cases. OPD, minor emergency and OT follow the period; in-patients and NICU are who is in a bed right now. */}
         <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
           <KpiTile label="OPD patients seen" value={formatNumber(summary.patientsSeen)} icon={faUserGroup} color={series.teal} />
           <KpiTile label="In-patients" value={formatNumber(summary.admittedNow)} icon={faHospitalUser} color="#0e7490" />
@@ -397,7 +450,7 @@ export default function Dashboard() {
 
           {/* Live: the cash each operator holds now (since their last "Close my day"), like their own Cash in hand card. */}
           <Box gridColumn={{ md: "span 2", xl: "auto" }} minW="0">
-            <ChartCard title="Cash with each operator" subtitle={`Right now · ${money(summary.operatorCash.reduce((sum, row) => sum + row.cash, 0))} in total`}>
+            <ChartCard title="Cash with each operator and the store" subtitle={`Right now · ${money(summary.operatorCash.reduce((sum, row) => sum + row.cash, 0))} in total`}>
               {summary.operatorCash.every((row) => row.cash === 0) ? (
                 <EmptyChart text="No operator is holding cash right now." />
               ) : (

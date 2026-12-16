@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSession, verifyPassword } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
-import { clearFailures, lockedMinutes, recordFailure } from "../../../../lib/login-throttle";
+import { LOGIN_UNLOCKED, loginRefusal, recordWrongPassword } from "../../../../lib/login-lock";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -12,20 +12,31 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Username and password are required." }, { status: 400 });
   }
 
-  // Throttle per username only: every PC in the clinic shares one IP address, so an IP-based lock
-  // would lock all staff out after a few typos.
-  const keys = [`user:${username.toLowerCase()}`];
-  const wait = lockedMinutes(...keys);
-  if (wait > 0) {
-    return NextResponse.json({ error: `Too many failed attempts. Try again in ${wait} minute${wait === 1 ? "" : "s"}.` }, { status: 429 });
-  }
-
+  // Waits and blocks are per username (lib/login-lock.ts), never per IP: every PC in the clinic shares one
+  // address, so other staff can still sign in while one account is locked.
+  const now = new Date();
   const user = await db.user.findUnique({ where: { username } });
-  if (!user || !user.active || !verifyPassword(password, user.passwordHash)) {
-    recordFailure(...keys);
+  if (!user || !user.active) {
     return NextResponse.json({ error: "Invalid username or password." }, { status: 401 });
   }
-  clearFailures(...keys);
+
+  const refusal = loginRefusal(user, now);
+  if (refusal) {
+    return NextResponse.json({ error: refusal.error, blocked: refusal.blocked, retryAfterSeconds: refusal.retryAfterSeconds }, { status: refusal.status });
+  }
+
+  if (!verifyPassword(password, user.passwordHash)) {
+    const lock = await recordWrongPassword(user.id, now);
+    const warning = `${lock.attemptsLeft} more wrong password${lock.attemptsLeft === 1 ? "" : "s"} will block this account.`;
+    const error = lock.blocked
+      ? "Wrong password. This account is now blocked. Ask management to unblock it and reset your password."
+      : lock.retryAfterSeconds > 0
+        ? `Wrong password. Wait ${lock.retryAfterSeconds} seconds before trying again. ${warning}`
+        : `Invalid username or password. ${warning}`;
+    return NextResponse.json({ error, ...lock }, { status: lock.blocked ? 423 : 401 });
+  }
+
+  if (user.failedLoginCount > 0 || user.loginLockedUntil) await db.user.update({ where: { id: user.id }, data: LOGIN_UNLOCKED });
 
   await createSession(user.id);
   await db.auditLog.create({

@@ -9,6 +9,7 @@ import { ACTIVE_STATUSES } from "../../../../lib/admission";
 import { doctorSchedule, isDoctorAvailable } from "../../../../lib/doctor-availability";
 import { receiptPatient } from "../../../../lib/walk-in";
 import { drawerSummary } from "../../../../lib/operator-drawer";
+import { resolveCounterPeriod } from "../../../../lib/dashboard-period";
 
 // The front desk's view of today: counts of what came through the counter, what is still
 // waiting (lab results, discharges, open OT cases) and the money the desk took. It deliberately
@@ -20,11 +21,7 @@ const TEST_MODULES = ["LABORATORY", "X-RAY", "ULTRASOUND", "ECG", "ECO"];
 
 const amount = (value: { toString(): string }) => Number(value.toString());
 
-// The period the money and count cards cover. An operator sees only their own figures; the period is
-// "this shift" (since their last closing), today, yesterday, this week (Monday on) or up to 31 days of their choice.
-const PERIODS = ["shift", "today", "yesterday", "week", "custom"] as const;
-type PeriodKey = (typeof PERIODS)[number];
-const MAX_CUSTOM_DAYS = 31;
+// The money and count cards follow a period (lib/dashboard-period.ts); an operator sees only their own figures.
 
 export async function GET(request: Request) {
   const user = await getCurrentUser();
@@ -41,37 +38,10 @@ export async function GET(request: Request) {
 
   const drawer = await drawerSummary(user.id, now);
 
-  const params = new URL(request.url).searchParams;
-  const requested = params.get("period") as PeriodKey | null;
-  const key: PeriodKey = requested && PERIODS.includes(requested) ? requested : "shift";
-  let periodFrom = start;
-  let periodUntil = end;
-  let fromIsExclusive = false;
-  if (key === "shift") {
-    // The same boundary the cash drawer uses, so a closing makes these cards start again from 0.
-    periodFrom = drawer.since;
-    periodUntil = new Date(now.getTime() + 1);
-    fromIsExclusive = true;
-  } else if (key === "yesterday") {
-    periodFrom = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    periodUntil = start;
-  } else if (key === "week") {
-    periodFrom = new Date(start);
-    periodFrom.setDate(periodFrom.getDate() - ((start.getDay() + 6) % 7)); // back to Monday
-  } else if (key === "custom") {
-    const day = (name: string) => {
-      const value = params.get(name);
-      const parsed = value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null;
-      return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
-    };
-    const from = day("from");
-    const to = day("to");
-    if (!from || !to || from > to || to >= end) return NextResponse.json({ error: "Choose a valid From and To date (not after today)." }, { status: 400 });
-    if ((to.getTime() - from.getTime()) / 86400000 >= MAX_CUSTOM_DAYS) return NextResponse.json({ error: `Choose at most ${MAX_CUSTOM_DAYS} days.` }, { status: 400 });
-    periodFrom = from;
-    periodUntil = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
-  }
-  const createdIn = fromIsExclusive ? { gt: periodFrom, lt: periodUntil } : { gte: periodFrom, lt: periodUntil };
+  // The same boundary the cash drawer uses for "this shift", so a closing makes these cards start again from 0.
+  const period = resolveCounterPeriod(new URL(request.url).searchParams, now, drawer.since);
+  if ("error" in period) return NextResponse.json({ error: period.error }, { status: 400 });
+  const { key, from: periodFrom, until: periodUntil, createdIn } = period;
   // An operator's cards hold only what that login took; management previewing this screen sees the whole desk.
   const ownOnly = user.role === "OPERATOR";
   const byMe = ownOnly ? { createdById: user.id } : {};

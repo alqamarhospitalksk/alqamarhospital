@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser, hashPassword } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
+import { LOGIN_UNLOCKED } from "../../../../lib/login-lock";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const currentUser = await getCurrentUser();
@@ -16,11 +17,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     // the account can be used for anything else (mustChangePassword, checked on every page load in
     // workspace-shell.tsx). It used to be a guessable pattern from the user's number, which anyone
     // could have used to sign in as that user between the reset and their first change.
+    // It is also the only way to lift a wrong-password block (lib/login-lock.ts), so it clears any wait or block.
     const tempPassword = `AlQamar-${randomBytes(6).toString("hex")}`;
     try {
-      const user = await db.user.update({ where: { id }, data: { passwordHash: hashPassword(tempPassword), mustChangePassword: true } });
+      const before = await db.user.findUnique({ where: { id }, select: { loginBlockedAt: true } });
+      const user = await db.user.update({ where: { id }, data: { passwordHash: hashPassword(tempPassword), mustChangePassword: true, ...LOGIN_UNLOCKED } });
       await db.session.deleteMany({ where: { userId: id } });
-      await db.auditLog.create({ data: { action: "UPDATE", entity: "User", entityId: String(id), userId: currentUser.id, afterJson: JSON.stringify({ passwordReset: true }) } });
+      await db.auditLog.create({ data: { action: "UPDATE", entity: "User", entityId: String(id), userId: currentUser.id, afterJson: JSON.stringify({ passwordReset: true, unblocked: Boolean(before?.loginBlockedAt) }) } });
       return NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role, active: user.active, createdAt: user.createdAt }, temporaryPassword: tempPassword });
     } catch { return NextResponse.json({ error: "User not found." }, { status: 404 }); }
   }

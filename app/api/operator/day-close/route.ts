@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { drawerSummary } from "../../../../lib/operator-drawer";
+import { readClosingForm } from "../../../../lib/drawer-closing";
 
 // End of the operator's duty: the cash in the drawer is counted and handed to management, except what the operator
 // keeps as change for the next shift (that becomes their opening cash). Money already recorded as income and
@@ -15,24 +16,11 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   const body = await request.json().catch(() => null);
-  const counted = Math.round(Number(body?.countedCash) * 100) / 100;
-  const note = typeof body?.note === "string" ? body.note.trim() : "";
-  if (body?.countedCash === "" || body?.countedCash === null || body?.countedCash === undefined || !Number.isFinite(counted) || counted < 0) {
-    return NextResponse.json({ error: "Enter the cash you counted in the drawer (0 if there is none)." }, { status: 400 });
-  }
-  // Without an amount, everything counted is handed over (as before).
-  const handedOver = body?.handedOver === undefined || body?.handedOver === "" || body?.handedOver === null ? counted : Math.round(Number(body.handedOver) * 100) / 100;
-  if (!Number.isFinite(handedOver) || handedOver < 0) return NextResponse.json({ error: "Enter the cash you are handing over (0 if none)." }, { status: 400 });
-  if (handedOver > counted + 0.005) return NextResponse.json({ error: "You cannot hand over more cash than you counted." }, { status: 400 });
-  const keptCash = Math.round((counted - handedOver) * 100) / 100;
-  if (note.length > 500) return NextResponse.json({ error: "The note can be at most 500 characters." }, { status: 400 });
-
   // The figures are worked out here at the moment of closing, never trusted from the screen.
   const summary = await drawerSummary(user.id);
-  const difference = Math.round((counted - summary.expectedCash) * 100) / 100;
-  if (Math.abs(difference) > 0.005 && !note) {
-    return NextResponse.json({ error: `The counted cash differs from the expected PKR ${summary.expectedCash.toLocaleString("en-PK")} by PKR ${difference.toLocaleString("en-PK")}. Write a note explaining the difference.` }, { status: 400 });
-  }
+  const form = readClosingForm(body, summary.expectedCash);
+  if ("error" in form) return NextResponse.json({ error: form.error }, { status: 400 });
+  const { counted, handedOver, keptCash, difference, note } = form;
 
   const closing = await db.operatorDayClosing.create({
     data: {

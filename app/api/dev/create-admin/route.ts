@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isDevAuthenticated } from "../../../../lib/dev-auth";
 import { logDevAction } from "../../../../lib/dev-db-tools";
 import { hashPassword } from "../../../../lib/auth";
+import { LOGIN_UNLOCKED } from "../../../../lib/login-lock";
 import { db } from "../../../../lib/db";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
@@ -22,7 +23,8 @@ export async function POST(request: Request) {
   // needs its password reset.
   const user = await db.user.upsert({
     where: { username },
-    update: { passwordHash: hashPassword(password), role: "MANAGEMENT", active: true, mustChangePassword: false, name: name || undefined },
+    // Also lifts a wrong-password block, the way back in when every management login is blocked.
+    update: { passwordHash: hashPassword(password), role: "MANAGEMENT", active: true, mustChangePassword: false, name: name || undefined, ...LOGIN_UNLOCKED },
     create: { username, passwordHash: hashPassword(password), role: "MANAGEMENT", name: name || null },
   });
 

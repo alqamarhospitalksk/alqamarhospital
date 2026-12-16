@@ -7,6 +7,9 @@ CREATE TABLE `users` (
     `role` ENUM('OPERATOR', 'MANAGEMENT', 'LAB', 'MEDICAL_STORE') NOT NULL,
     `active` BOOLEAN NOT NULL DEFAULT true,
     `must_change_password` BOOLEAN NOT NULL DEFAULT false,
+    `failed_login_count` INTEGER NOT NULL DEFAULT 0,
+    `login_locked_until` DATETIME(3) NULL,
+    `login_blocked_at` DATETIME(3) NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `updated_at` DATETIME(3) NOT NULL,
 
@@ -563,6 +566,7 @@ CREATE TABLE `operator_day_closings` (
     `cash_collected` DECIMAL(12, 2) NOT NULL,
     `cash_refunds` DECIMAL(12, 2) NOT NULL,
     `doctor_payouts` DECIMAL(12, 2) NOT NULL,
+    `supplier_cash_paid` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `non_cash_collected` DECIMAL(12, 2) NOT NULL DEFAULT 0,
     `expected_cash` DECIMAL(12, 2) NOT NULL,
     `counted_cash` DECIMAL(12, 2) NOT NULL,

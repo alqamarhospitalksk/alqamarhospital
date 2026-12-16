@@ -9,8 +9,9 @@ export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (user.role !== "MANAGEMENT") return NextResponse.json({ error: "Management access is required." }, { status: 403 });
-  const users = await db.user.findMany({ orderBy: { username: "asc" }, select: { id: true, name: true, username: true, role: true, active: true, createdAt: true } });
-  return NextResponse.json({ users });
+  const users = await db.user.findMany({ orderBy: { username: "asc" }, select: { id: true, name: true, username: true, role: true, active: true, createdAt: true, failedLoginCount: true, loginBlockedAt: true } });
+  // blocked: locked out after too many wrong passwords (lib/login-lock.ts); "Reset Password" lifts it.
+  return NextResponse.json({ users: users.map(({ loginBlockedAt, ...user }) => ({ ...user, blocked: loginBlockedAt !== null, blockedAt: loginBlockedAt })) });
 }
 
 export async function POST(request: Request) {

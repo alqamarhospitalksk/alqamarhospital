@@ -54,7 +54,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const now = new Date();
       const today = toDateColumnBoundary(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
       if (old.saleDate.getTime() !== today.getTime()) throw new Error("Only a sale made today can be edited. For an older sale, use Sale Returns.");
-      if (await transaction.medicineDayClosing.findUnique({ where: { closingDate: today } })) throw new Error("Today's store day has already been closed, so its sales can no longer be edited.");
+      // No check for a closed shift: the store drawer (lib/store-drawer.ts) books an edit as the editor handing
+      // back the old cash and taking the new, so a sale from a shift already handed over is still counted right.
 
       // 1. Put the medicine back into the exact batches it came from.
       for (const item of old.items) {

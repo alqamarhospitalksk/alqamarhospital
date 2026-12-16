@@ -560,6 +560,27 @@ const updates = [
       console.log(`[db-updates] lab test price list: ${added} test(s) added, ${list.tests.length - added} already existed`);
     },
   },
+  // Same statement as prisma/migrations/20261216120000_store_handover/migration.sql.
+  // The medical store hands its cash to management like the front desk, in the same closings table; this is the
+  // cash a store closing paid to suppliers. Existing (front-desk) closings get 0.
+  {
+    name: "store cash handover",
+    needed: async (conn) => (await tableExists(conn, "operator_day_closings")) && !(await columnExists(conn, "operator_day_closings", "supplier_cash_paid")),
+    run: async (conn) => {
+      await conn.query("ALTER TABLE `operator_day_closings` ADD COLUMN `supplier_cash_paid` DECIMAL(12, 2) NOT NULL DEFAULT 0");
+    },
+  },
+  // Same statement as prisma/migrations/20261217120000_user_login_lock/migration.sql.
+  // The per-user wrong-password lock (lib/login-lock.ts). Existing users start with no wrong tries and no block.
+  {
+    name: "user login lock",
+    needed: async (conn) => !(await columnExists(conn, "users", "login_blocked_at")),
+    run: async (conn) => {
+      if (!(await columnExists(conn, "users", "failed_login_count"))) await conn.query("ALTER TABLE `users` ADD COLUMN `failed_login_count` INTEGER NOT NULL DEFAULT 0");
+      if (!(await columnExists(conn, "users", "login_locked_until"))) await conn.query("ALTER TABLE `users` ADD COLUMN `login_locked_until` DATETIME(3) NULL");
+      await conn.query("ALTER TABLE `users` ADD COLUMN `login_blocked_at` DATETIME(3) NULL");
+    },
+  },
 ];
 
 async function connect(ssl) {
