@@ -1,6 +1,9 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import * as mariadb from "mariadb";
 import { db } from "./db";
@@ -234,6 +237,43 @@ export function readBackupFile(filename: string) {
   const filePath = path.join(ensureBackupsDir(), safeName);
   if (!existsSync(filePath)) throw new Error("Backup file not found.");
   return readFileSync(filePath);
+}
+
+// Far above any real backup of this database; it only stops a wrong file from filling the host's disk.
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+
+// Saves a .sql file sent from the developer's PC into the backups folder, so it can be restored like any
+// other backup and stays listed afterwards. The body is streamed to disk rather than held in memory, and
+// written under a ".part" name until complete, so a broken upload never shows up as a backup.
+export async function saveUploadedBackup(originalName: string, body: ReadableStream<Uint8Array> | null) {
+  if (!originalName.toLowerCase().endsWith(".sql")) throw new Error("Choose a .sql backup file.");
+  if (!body) throw new Error("The file is empty.");
+
+  const base = path.basename(originalName).replace(/\.sql$/i, "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "backup";
+  const filename = `uploaded-${timestamp()}-${base}.sql`;
+  const filePath = path.join(ensureBackupsDir(), filename);
+  const partPath = `${filePath}.part`;
+
+  let size = 0;
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      size += chunk.length;
+      if (size > MAX_UPLOAD_BYTES) callback(new Error("The file is larger than 500 MB."));
+      else callback(null, chunk);
+    },
+  });
+
+  try {
+    await pipeline(Readable.fromWeb(body as WebReadableStream<Uint8Array>), limit, createWriteStream(partPath));
+    if (size === 0) throw new Error("The file is empty.");
+    renameSync(partPath, filePath);
+  } catch (error) {
+    rmSync(partPath, { force: true });
+    throw error;
+  }
+
+  logDevAction(`UPLOAD saved: ${filename} (from ${path.basename(originalName)}, ${size} bytes)`);
+  return { filename, sizeBytes: size };
 }
 
 export async function runRestore(filename: string): Promise<void> {

@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Box, Button, Flex, Heading, HStack, Input, NativeSelect, Text, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowRight, faDatabase, faDownload, faLock, faRightFromBracket, faTriangleExclamation, faUpload, faUserShield } from "@fortawesome/free-solid-svg-icons";
+import { faArrowRight, faDatabase, faDownload, faFolderOpen, faLock, faRightFromBracket, faTriangleExclamation, faUpload, faUserShield } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type Backup = { filename: string; sizeBytes: number; createdAt: string };
@@ -24,9 +24,14 @@ export default function DevConsolePage() {
   const [backups, setBackups] = useState<Backup[]>([]);
   const [creatingBackup, setCreatingBackup] = useState(false);
 
+  // "upload" restores a .sql file chosen on this PC; "server" one already in the server's backups folder.
+  const [restoreSource, setRestoreSource] = useState<"upload" | "server">("upload");
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [restoreFilename, setRestoreFilename] = useState("");
   const [restoreConfirm, setRestoreConfirm] = useState("");
   const [restoring, setRestoring] = useState(false);
+  const [restorePhase, setRestorePhase] = useState("");
 
   const [cleanConfirm, setCleanConfirm] = useState("");
   const [cleaning, setCleaning] = useState(false);
@@ -108,9 +113,18 @@ export default function DevConsolePage() {
     }
   }
 
+  function chooseRestoreFile(file: File | null) {
+    if (file && !file.name.toLowerCase().endsWith(".sql")) {
+      toast.error("Choose a .sql backup file.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    setRestoreFile(file);
+  }
+
   async function restoreBackup() {
-    if (!restoreFilename) {
-      toast.error("Select a backup to restore.");
+    if (restoreSource === "upload" ? !restoreFile : !restoreFilename) {
+      toast.error(restoreSource === "upload" ? "Choose the .sql backup file on this PC." : "Select a backup to restore.");
       return;
     }
     if (restoreConfirm !== "RESTORE") {
@@ -119,23 +133,46 @@ export default function DevConsolePage() {
     }
     setRestoring(true);
     try {
+      let filename = restoreFilename;
+      let shownName = restoreFilename;
+      if (restoreSource === "upload" && restoreFile) {
+        // The file goes into the server's backups folder first, then is restored like any other backup.
+        setRestorePhase("Uploading file…");
+        const upload = await fetch(`/api/dev/backups/upload?name=${encodeURIComponent(restoreFile.name)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: restoreFile,
+        });
+        const uploaded = await upload.json().catch(() => ({}));
+        if (!upload.ok) {
+          toast.error(uploaded.error ?? "Upload failed. The file may be too large for the server.");
+          return;
+        }
+        filename = uploaded.filename;
+        shownName = restoreFile.name;
+      }
+      setRestorePhase("Restoring database…");
       const response = await fetch("/api/dev/restore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: restoreFilename, confirm: restoreConfirm }),
+        body: JSON.stringify({ filename, confirm: restoreConfirm }),
       });
       const data = await response.json();
       if (!response.ok) {
         toast.error(data.error ?? "Restore failed.");
         return;
       }
-      toast.success(`Database restored from ${restoreFilename}. A pre-restore safety backup was saved as ${data.safetyBackupFilename}.`);
+      toast.success(`Database restored from ${shownName}. A pre-restore safety backup was saved as ${data.safetyBackupFilename}.`);
       setRestoreConfirm("");
-      await loadBackups();
+      setRestoreFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch {
       toast.error("Unable to reach the clinic server.");
     } finally {
       setRestoring(false);
+      setRestorePhase("");
+      // An uploaded file stays in the list even if its restore failed, so it can be retried without uploading again.
+      await loadBackups().catch(() => undefined);
     }
   }
 
@@ -315,23 +352,61 @@ export default function DevConsolePage() {
             </Flex>
             <Heading size="sm">Restore Database</Heading>
           </HStack>
-          <Text fontSize="sm" color="#6e8982" mb="4">Replaces all current data with the selected backup. A safety backup of the current state is taken automatically first.</Text>
-          <Box mb="3">
-            <Text fontSize="sm" fontWeight="700" mb="2">Backup to Restore</Text>
-            <NativeSelect.Root>
-              <NativeSelect.Field value={restoreFilename} onChange={(e) => setRestoreFilename(e.target.value)}>
-                <option value="">Select a backup…</option>
-                {backups.map((b) => (
-                  <option key={b.filename} value={b.filename}>{b.filename}</option>
-                ))}
-              </NativeSelect.Field>
-            </NativeSelect.Root>
-          </Box>
+          <Text fontSize="sm" color="#6e8982" mb="4">Replaces all current data with the chosen backup. A safety backup of the current state is taken automatically first.</Text>
+          <HStack gap="2" mb="4">
+            {([["upload", "Upload from this PC"], ["server", "Backup on the server"]] as const).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant="outline"
+                borderColor={restoreSource === value ? "#b26732" : "#dbe5e1"}
+                bg={restoreSource === value ? "#fdf3e6" : "white"}
+                color={restoreSource === value ? "#96521f" : "#607d76"}
+                fontWeight="700"
+                disabled={restoring}
+                onClick={() => setRestoreSource(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </HStack>
+          {restoreSource === "upload" ? (
+            <Box mb="3">
+              <Text fontSize="sm" fontWeight="700" mb="2">Backup File (.sql)</Text>
+              <input ref={fileInputRef} type="file" accept=".sql" hidden onChange={(e) => chooseRestoreFile(e.target.files?.[0] ?? null)} />
+              <HStack gap="3" border="1px dashed #dbe5e1" borderRadius="8px" px="3" py="2.5">
+                <Button size="xs" variant="outline" disabled={restoring} onClick={() => fileInputRef.current?.click()}>
+                  <FontAwesomeIcon icon={faFolderOpen} />
+                  &nbsp; Choose File
+                </Button>
+                {restoreFile ? (
+                  <Text fontSize="sm" fontFamily="mono" truncate>
+                    {restoreFile.name} <Text as="span" color="#77908b">({formatSize(restoreFile.size)})</Text>
+                  </Text>
+                ) : (
+                  <Text fontSize="sm" color="#77908b">No file chosen</Text>
+                )}
+              </HStack>
+              <Text fontSize="xs" color="#77908b" mt="2">Use a backup downloaded from this console. The file is also kept in the server&apos;s backup list.</Text>
+            </Box>
+          ) : (
+            <Box mb="3">
+              <Text fontSize="sm" fontWeight="700" mb="2">Backup to Restore</Text>
+              <NativeSelect.Root>
+                <NativeSelect.Field value={restoreFilename} onChange={(e) => setRestoreFilename(e.target.value)}>
+                  <option value="">Select a backup…</option>
+                  {backups.map((b) => (
+                    <option key={b.filename} value={b.filename}>{b.filename}</option>
+                  ))}
+                </NativeSelect.Field>
+              </NativeSelect.Root>
+            </Box>
+          )}
           <Box mb="4">
             <Text fontSize="sm" fontWeight="700" mb="2">Type &quot;RESTORE&quot; to confirm</Text>
             <Input value={restoreConfirm} onChange={(e) => setRestoreConfirm(e.target.value)} placeholder="RESTORE" />
           </Box>
-          <Button size="sm" bg="#b26732" color="white" _hover={{ bg: "#96521f" }} loading={restoring} onClick={restoreBackup}>
+          <Button size="sm" bg="#b26732" color="white" _hover={{ bg: "#96521f" }} loading={restoring} loadingText={restorePhase || "Restoring…"} onClick={restoreBackup}>
             Restore Database
           </Button>
         </Box>
