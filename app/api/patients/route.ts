@@ -84,10 +84,22 @@ export async function GET(request: Request) {
     // Without this a database problem (e.g. a host whose tables were never updated) is a bare 500
     // and the search box simply shows nothing. The code (and a missing column's name) says what to fix.
     console.error("Unable to search patients", error);
-    const failure = error as { code?: string; meta?: { column?: unknown }; cause?: { code?: string } } | null;
-    const code = failure?.cause?.code ?? failure?.code ?? "UNKNOWN";
-    const column = typeof failure?.meta?.column === "string" ? `, missing column ${failure.meta.column}` : "";
-    return NextResponse.json({ error: `Unable to search patients. (error ${code}${column})` }, { status: 500 });
+    // P2039 is Prisma's catch-all "database error": the database's own code and message are inside it.
+    const failure = error as {
+      code?: string;
+      message?: string;
+      meta?: { column?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown; originalMessage?: unknown } } };
+      cause?: { code?: string };
+    } | null;
+    const inner = failure?.meta?.driverAdapterError?.cause;
+    const fromText = /Code: `([^`]*)`\. Message: `([^`]*)`/.exec(failure?.message ?? "");
+    const dbCode = inner?.originalCode ? String(inner.originalCode) : fromText?.[1];
+    const dbMessage = typeof inner?.originalMessage === "string" ? inner.originalMessage : fromText?.[2];
+    const code = dbCode ? `${failure?.code} / database ${dbCode}` : failure?.cause?.code ?? failure?.code ?? "UNKNOWN";
+    const detail = dbMessage
+      ? `: ${dbMessage.slice(0, 200)}`
+      : typeof failure?.meta?.column === "string" ? `, missing column ${failure.meta.column}` : "";
+    return NextResponse.json({ error: `Unable to search patients. (error ${code}${detail})` }, { status: 500 });
   }
 }
 
