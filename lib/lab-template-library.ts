@@ -239,8 +239,9 @@ export const LAB_TEMPLATE_LIBRARY: LibraryTemplate[] = [
       text("Urobilinogen", "Normal"),
       text("Blood", "Nil"),
       head("Microscopic Examination"),
-      num("Pus Cells", "/HPF", 0, 5, "0 - 5 /HPF"),
-      num("Red Blood Cells", "/HPF", 0, 2, "0 - 2 /HPF"),
+      // Typed as text: the lab reports these as ranges ("2-3") or words ("Occasional"), which a number box cannot hold.
+      { kind: "TEXT", name: "Pus Cells", unit: "/HPF", refText: "0 - 5 /HPF" },
+      { kind: "TEXT", name: "Red Blood Cells", unit: "/HPF", refText: "0 - 2 /HPF" },
       text("Epithelial Cells", "Occasional"),
       text("Casts", "Nil"),
       text("Crystals", "Nil"),

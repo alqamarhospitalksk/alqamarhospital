@@ -2106,23 +2106,23 @@
      "refText": null
     },
     {
-     "kind": "NUMERIC",
+     "kind": "TEXT",
      "name": "Pus Cells",
      "unit": "/HPF",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 0,
-     "refHigh": 5,
+     "refLow": null,
+     "refHigh": null,
      "refText": "0 - 5 /HPF"
     },
     {
-     "kind": "NUMERIC",
+     "kind": "TEXT",
      "name": "Red Blood Cells",
      "unit": "/HPF",
      "altUnit": null,
      "altFactor": null,
-     "refLow": 0,
-     "refHigh": 2,
+     "refLow": null,
+     "refHigh": null,
      "refText": "0 - 2 /HPF"
     },
     {

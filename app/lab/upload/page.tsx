@@ -157,6 +157,7 @@ export default function LabUploadPage() {
 
   async function submitResults() {
     if (!entryReceipt) return;
+    let badNumber: string | null = null;
     const results = entryReceipt.items
       .map((item) => {
         const draft = draftResults[item.id];
@@ -165,11 +166,22 @@ export default function LabUploadPage() {
           .filter(([, value]) => value.trim() !== "")
           .map(([parameterId, value]) => ({ parameterId: Number(parameterId), value }));
         const hasTemplate = item.template.some((row) => row.kind !== "HEADING");
+        // A number field never silently loses what was typed (e.g. "2-3" for pus cells): say which row is wrong.
+        for (const v of values) {
+          const row = item.template.find((r) => r.id === v.parameterId);
+          if (row?.kind === "NUMERIC" && !Number.isFinite(Number(v.value))) {
+            badNumber ??= `"${row.name}" in ${item.name} must be a number (e.g. 3). It cannot hold a range like "2-3" or words.`;
+          }
+        }
         if (hasTemplate ? values.length === 0 : !draft.result.trim()) return null;
         return { itemId: item.id, values, result: draft.result, remarks: draft.remarks };
       })
       .filter((entry) => entry !== null);
 
+    if (badNumber) {
+      toast.error(badNumber);
+      return;
+    }
     if (results.length === 0) {
       toast.error("Enter a result for at least one test before saving.");
       return;
@@ -524,8 +536,8 @@ value={rangeEnd}
                                       ) : (
                                         <Input
                                           size="sm"
-                                          type={row.kind === "NUMERIC" ? "number" : "text"}
-                                          step="any"
+                                          type="text"
+                                          inputMode={row.kind === "NUMERIC" ? "decimal" : undefined}
                                           value={value}
                                           onChange={(event) => setValue(item.id, row.id, event.target.value)}
                                         />
