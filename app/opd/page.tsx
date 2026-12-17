@@ -189,6 +189,9 @@ export default function OpdPage() {
   const [showPatientDropdown, setShowPatientDropdown] = useState(false);
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
   const [isSearchingPatients, setIsSearchingPatients] = useState(false);
+  // Why the last patient search failed (expired session, server down...). Shown in the dropdown,
+  // because a failed search that shows nothing looks to the desk like "search does not work".
+  const [patientSearchError, setPatientSearchError] = useState("");
   const patientSearchRef = useRef<HTMLDivElement>(null);
 
   // Doctor search combobox state (the doctor list is already loaded, so it is filtered on the page)
@@ -243,6 +246,7 @@ export default function OpdPage() {
     const q = patientSearch.trim();
     if (!q) {
       setPatientResults([]);
+      setPatientSearchError("");
       setShowPatientDropdown(false);
       return;
     }
@@ -258,12 +262,28 @@ export default function OpdPage() {
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/patients?q=${encodeURIComponent(q)}`);
-        const data = await res.json();
-        if (!cancelled && res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok) {
           setPatientResults(data.patients ?? []);
+          setPatientSearchError("");
+        } else {
+          // An operator's session ends after 8 hours, often while this page is still open.
+          setPatientResults([]);
+          setPatientSearchError(
+            res.status === 401
+              ? "Your login has expired. Log in again to search patients."
+              : data.error ?? `Patient search failed (error ${res.status}).`,
+          );
+        }
+        setShowPatientDropdown(true);
+      } catch {
+        if (!cancelled) {
+          setPatientResults([]);
+          setPatientSearchError("Unable to reach the clinic server. Check the connection and try again.");
           setShowPatientDropdown(true);
         }
-      } catch { /* ignore */ } finally {
+      } finally {
         if (!cancelled) setIsSearchingPatients(false);
       }
     }, 250);
@@ -595,7 +615,7 @@ export default function OpdPage() {
                     }
                   }}
                   onFocus={() => {
-                    if (patientResults.length > 0) setShowPatientDropdown(true);
+                    if (patientResults.length > 0 || patientSearchError) setShowPatientDropdown(true);
                   }}
                   bg={selectedPatient ? "#f0faf7" : "white"}
                   borderColor={selectedPatient ? "#126b68" : undefined}
@@ -624,7 +644,14 @@ export default function OpdPage() {
                   maxH="240px"
                   overflowY="auto"
                 >
-                  {patientResults.length === 0 ? (
+                  {patientSearchError ? (
+                    <Box px="4" py="3">
+                      <Text fontSize="sm" color="#b42318" fontWeight="600">{patientSearchError}</Text>
+                      {patientSearchError.startsWith("Your login has expired") && (
+                        <Link href="/login" fontSize="sm" color="#126b68" fontWeight="700">Go to login</Link>
+                      )}
+                    </Box>
+                  ) : patientResults.length === 0 ? (
                     <Box px="4" py="3">
                       <Text fontSize="sm" color="#77908b">No patients found for &ldquo;{patientSearch}&rdquo;</Text>
                     </Box>

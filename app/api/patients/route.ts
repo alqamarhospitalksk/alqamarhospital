@@ -45,10 +45,16 @@ export async function GET(request: Request) {
   }
 
   const query = url.searchParams.get("q")?.trim() ?? "";
+  // MR numbers are stored zero-padded (MR-2026-000045), but the desk often types "MR-2026-45" or
+  // "2026 45", which a plain "contains" never finds. Rebuild the stored form for those.
+  const mrParts = /^(?:mr[\s-]*)?(\d{4})[\s-]+(\d{1,6})$/i.exec(query);
+  const paddedMr = mrParts ? `MR-${mrParts[1]}-${mrParts[2].padStart(6, "0")}` : null;
+  try {
   const patients = await db.patient.findMany({
     where: query
       ? {
           OR: [
+            ...(paddedMr ? [{ mrNumber: paddedMr }] : []),
             { mrNumber: { contains: query } },
             { cnic: { contains: query } },
             { mobile: { contains: query } },
@@ -74,6 +80,15 @@ export async function GET(request: Request) {
   });
 
   return NextResponse.json({ patients });
+  } catch (error) {
+    // Without this a database problem (e.g. a host whose tables were never updated) is a bare 500
+    // and the search box simply shows nothing. The code (and a missing column's name) says what to fix.
+    console.error("Unable to search patients", error);
+    const failure = error as { code?: string; meta?: { column?: unknown }; cause?: { code?: string } } | null;
+    const code = failure?.cause?.code ?? failure?.code ?? "UNKNOWN";
+    const column = typeof failure?.meta?.column === "string" ? `, missing column ${failure.meta.column}` : "";
+    return NextResponse.json({ error: `Unable to search patients. (error ${code}${column})` }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
