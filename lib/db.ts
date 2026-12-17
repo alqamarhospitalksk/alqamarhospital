@@ -16,6 +16,12 @@ const adapter = new PrismaMariaDb({
   database: setting("DB_NAME", "clinicdb"),
   connectionLimit: 5,
   connectTimeout: 10000,
+  // The collation every table is created with (deploy/schema.sql). Pinned rather than left to the
+  // host's default: Hostinger gives new connections utf8mb4_bin, and every text search (LIKE) then
+  // failed with "Illegal mix of collations (utf8mb4_unicode_ci,IMPLICIT) and (utf8mb4_bin,NONE)".
+  // initSql repeats it on each new connection, in case the server ignores the handshake value.
+  collation: "UTF8MB4_UNICODE_CI",
+  initSql: "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci",
   // Hosted MySQL (GoDaddy and most others) refuses an unencrypted login, so production connects
   // over SSL by default. Set DB_SSL=off to turn it off (e.g. a database on the same machine),
   // or DB_SSL=strict to also verify the server's certificate. Local development stays unencrypted.
