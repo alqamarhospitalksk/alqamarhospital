@@ -6,6 +6,7 @@ import { Badge, Box, Button, Flex, Heading, HStack, Input, Link, NativeSelect, T
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faChevronDown, faPen, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { clinicDateOf, clinicNow, clinicToday } from "../../../lib/clinic-date";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -115,11 +116,10 @@ const emptyLine: SaleLine = { medicineItemId: "", quantities: {}, search: "", di
 
 function withinHistoryRange(createdAt: string, range: HistoryRange) {
   if (range === "ALL") return true;
+  // By the clinic's clock and calendar (Pakistan, internet time), not the PC's own.
   const date = new Date(createdAt);
-  const now = new Date();
-  if (range === "TODAY") {
-    return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  }
+  const now = clinicNow();
+  if (range === "TODAY") return clinicDateOf(date) === clinicDateOf(now);
   const cutoff = new Date(now);
   if (range === "WEEK") cutoff.setDate(now.getDate() - 7);
   else cutoff.setMonth(now.getMonth() - 1);
@@ -377,9 +377,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
 
   // Today's sales that are still a plain, paid counter sale can be edited (the server checks this again).
   function canEditSale(s: SaleHistoryItem) {
-    const made = new Date(s.createdAt);
-    const now = new Date();
-    const today = made.getFullYear() === now.getFullYear() && made.getMonth() === now.getMonth() && made.getDate() === now.getDate();
+    const today = clinicDateOf(s.createdAt) === clinicToday();
     return today && s.status === "PAID" && !s.billNumber && !s.creditStatus && !s.replacedBy;
   }
 
@@ -490,7 +488,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   function printReceipt(s: Sale) {
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
-    const date = new Date().toLocaleDateString("en-GB");
+    const date = clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" });
     const rows = s.items.map((i) => `<div class="row"><span>${escapeHtml(i.name)} x${escapeHtml(i.quantity)}</span><strong>PKR ${escapeHtml(i.total)}</strong></div>`).join("");
     const discountRow = Number(s.discount) > 0 ? `<div class="row discount"><span>Discount</span><strong>- PKR ${escapeHtml(s.discount)}</strong></div>` : "";
 
@@ -718,7 +716,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                   {patientHistory.map((s) => (
                     <Flex key={s.id} justify="space-between" gap="4" py="1.5" borderBottom="1px solid #edf2f0" fontSize="sm">
                       <Box minW="0">
-                        <Text fontSize="xs" color="#77908b">{new Date(s.createdAt).toLocaleDateString("en-GB")} · {s.saleNumber}</Text>
+                        <Text fontSize="xs" color="#77908b">{new Date(s.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} · {s.saleNumber}</Text>
                         <Text>{s.items.map((i) => `${i.name} ×${i.quantity}`).join(", ")}</Text>
                       </Box>
                       <Text fontWeight="700" whiteSpace="nowrap">PKR {s.total}</Text>

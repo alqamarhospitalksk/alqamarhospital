@@ -11,8 +11,11 @@ import { Segmented } from "../dashboard-ui";
 import { serviceLabels } from "../../lib/payment-source";
 import { LatestPaymentsCard, RevenueTrendCard, type ActivityRow, type RevenueHistoryEntry } from "../finance-cards";
 import { formatDate } from "../../lib/format-date";
+import { useClinicToday } from "../clinic-clock";
+import { clinicDateOf, clinicPeriodRange } from "../../lib/clinic-date";
 import { ChartCard, DonutWithLegend, EmptyChart } from "../medical-store/store-charts";
 import { serviceSlices, type MethodRow, type TrendData } from "../finance-chart-data";
+import { clinicNow } from "../../lib/clinic-date";
 
 type TransactionRow = { id: number; patient: string; mrNumber: string; doctor: string; detail: string; type: string; amount: number; status: string; method: string; createdAt: string };
 type ExpenseRow = { id: number; category: string; linkedTo: string; amount: number; method: string; note: string; expenseDate: string };
@@ -47,26 +50,9 @@ const emptyReport: Report = { totals: {}, collected: 0, doctorShare: 0, doctorPa
 
 type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom" | "all";
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "daily") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
+// The report's period buttons ("daily" is the clinic's today) as from/to days, by Pakistan internet time.
+function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly", today: string) {
+  return clinicPeriodRange(period === "daily" ? "today" : period, today);
 }
 
 function escapeHtml(value: string) {
@@ -122,10 +108,7 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
       "</tbody></table>";
 
   // Every day of the range on its own: that day's payments and expenses, with the day's totals.
-  const dayOf = (iso: string) => {
-    const d = new Date(iso);
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-  };
+  const dayOf = (iso: string) => clinicDateOf(iso);
   const days = new Map<string, { payments: TransactionRow[]; expenses: ExpenseRow[] }>();
   const dayEntry = (key: string) => {
     let entry = days.get(key);
@@ -156,7 +139,7 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
   const dayCards = dayKeys.map((key) => {
     const day = days.get(key)!;
     const payRows = day.payments.map((row) => {
-      const time = new Date(row.createdAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase();
+      const time = new Date(row.createdAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase();
       return "<tr><td>" + time + "</td><td>" + escapeHtml(row.patient) + "<div class='muted'>MR: " + escapeHtml(row.mrNumber) + "</div></td><td>" + escapeHtml(row.doctor) + "</td><td>" + escapeHtml(row.type) + "</td><td>" + escapeHtml(row.method.replaceAll("_", " ")) + "</td><td class='num'>" + money(row.amount) + "</td></tr>";
     }).join("");
     const payTable = day.payments.length === 0
@@ -173,7 +156,7 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
     return "<div class='card day" + (day.payments.length + day.expenses.length > 0 ? " busy" : "") + "'><div class='card-head'><h2>" + escapeHtml(dayTitle(key)) + "</h2><div class='muted'>" + day.payments.length + " payment" + (day.payments.length === 1 ? "" : "s") + " · collected " + money(sum(day.payments)) + " · expenses " + money(sum(day.expenses)) + "</div></div>" + payTable + expTable + "</div>";
   }).join("");
 
-  const generated = new Date().toLocaleString("en-GB", { hour12: true });
+  const generated = clinicNow().toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true });
   const logoImg = hospitalLogo ? "<img src='" + hospitalLogo + "' alt='logo' />" : "";
 
   // Build using array join so </script> never appears as a literal token in this source file
@@ -203,9 +186,12 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
 }
 
 export default function ReportsPage() {
+  // The clinic's day (Pakistan, internet time). A preset period follows it, also past midnight on an open screen.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<Period>("daily");
-  const [start, setStart] = useState(new Date().toISOString().slice(0, 10));
-  const [end, setEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [customStart, setStart] = useState(today);
+  const [customEnd, setEnd] = useState(today);
+  const { start, end } = period === "custom" || period === "all" ? { start: customStart, end: customEnd } : periodRange(period, today);
   const [report, setReport] = useState<Report>(emptyReport);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -246,10 +232,14 @@ export default function ReportsPage() {
     }
   }
 
-  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // On opening, and again for a preset period when the day changes (midnight, or the internet time showed
+  // that this PC's date was wrong). A custom range or All time stays as chosen.
+  useEffect(() => {
+    if (period !== "custom" && period !== "all") void load();
+  }, [today]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function changePeriod(next: "daily" | "yesterday" | "weekly" | "monthly") {
-    const range = periodRange(next);
+    const range = periodRange(next, today);
     setPeriod(next);
     setStart(range.start);
     setEnd(range.end);
@@ -273,14 +263,14 @@ export default function ReportsPage() {
           toast.error((data as { error?: string }).error ?? "Unable to find the first record.");
           return;
         }
-        setDownloadFrom((data as { firstActivity?: string | null }).firstActivity ?? toDateStr(new Date()));
-        setDownloadTo(toDateStr(new Date()));
+        setDownloadFrom((data as { firstActivity?: string | null }).firstActivity ?? today);
+        setDownloadTo(today);
       } catch {
         toast.error("Unable to reach the server.");
       }
       return;
     }
-    const range = periodRange(next === "today" ? "daily" : next === "week" ? "weekly" : "monthly");
+    const range = periodRange(next === "today" ? "daily" : next === "week" ? "weekly" : "monthly", today);
     setDownloadFrom(range.start);
     setDownloadTo(range.end);
   }

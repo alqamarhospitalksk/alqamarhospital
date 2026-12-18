@@ -485,7 +485,7 @@ export default function PurchasePage() {
                           .join(", ")}
                       </Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">PKR {p.totalCost}</Table.Cell>
-                      <Table.Cell fontSize="sm">{new Date(p.createdAt).toLocaleDateString("en-GB")}</Table.Cell>
+                      <Table.Cell fontSize="sm">{new Date(p.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })}</Table.Cell>
                     </Table.Row>
                   ))
                 )}

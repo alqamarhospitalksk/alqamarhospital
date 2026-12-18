@@ -336,7 +336,7 @@ export default function DevConsolePage() {
                   <HStack gap="3" color="#77908b">
                     <a href={`/api/dev/backups/download?file=${encodeURIComponent(b.filename)}`} download style={{ color: "#126b68", fontWeight: 700 }}>Download</a>
                     <Text>{formatSize(b.sizeBytes)}</Text>
-                    <Text>{new Date(b.createdAt).toLocaleString("en-GB", { hour12: true })}</Text>
+                    <Text>{new Date(b.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Text>
                   </HStack>
                 </Flex>
               ))}

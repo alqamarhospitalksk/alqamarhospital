@@ -19,6 +19,8 @@ import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { ResultsRefreshSelect } from "../results-refresh-interval";
 import { StatCard } from "../stat-card";
+import { useClinicToday } from "../clinic-clock";
+import { addDaysToDate, clinicDateOf, clinicPeriodRange, labelForDate, monthKeyBack, type PresetPeriod } from "../../lib/clinic-date";
 
 type ResultItem = { id: number; name: string; done: boolean; resultUploadedAt: string | null };
 type ResultReceipt = {
@@ -35,31 +37,9 @@ type ResultReceipt = {
   payments: { amount: string; method: string; status: string }[];
 };
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
 const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 
 type StatsPeriod = "today" | "yesterday" | "weekly" | "monthly" | "custom";
-
-function statsPeriodRange(period: "today" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "today") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
-}
 
 const statsPeriodLabel: Record<StatsPeriod, string> = {
   today: "Today",
@@ -85,20 +65,16 @@ const receiptsPeriodCopy: Record<ReceiptsPeriod, { title: string }> = {
   yearly: { title: "Receipts — Last 12 Months" },
 };
 
-function buildReceiptsTrend(receipts: ResultReceipt[], period: ReceiptsPeriod) {
+// Bars by the clinic's calendar (Pakistan time), counted back from `today`.
+function buildReceiptsTrend(receipts: ResultReceipt[], period: ReceiptsPeriod, today: string) {
   if (period === "yearly") {
     return Array.from({ length: 12 }, (_, i) => {
-      const d = new Date();
-      d.setDate(1); // pin to day 1 first, so subtracting months never rolls into the wrong month
-      d.setMonth(d.getMonth() - (11 - i));
-      const label = d.toLocaleDateString("en-PK", { month: "short" });
+      const month = monthKeyBack(today, 11 - i);
+      const label = labelForDate(month, { month: "short" });
       return {
         label,
         axisText: label,
-        count: receipts.filter((r) => {
-          const rd = new Date(r.createdAt);
-          return rd.getFullYear() === d.getFullYear() && rd.getMonth() === d.getMonth();
-        }).length,
+        count: receipts.filter((r) => clinicDateOf(r.createdAt).startsWith(month)).length,
       };
     });
   }
@@ -107,30 +83,26 @@ function buildReceiptsTrend(receipts: ResultReceipt[], period: ReceiptsPeriod) {
     // never collapses same-named ticks and hover/tooltip stays correctly aligned
     // to each bar) while `axisText` — shown only once per month, at its first bar —
     // is what the axis actually prints.
-    let lastMonth = -1;
+    let lastMonth = "";
     return Array.from({ length: 30 }, (_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - (29 - i));
-      const key = toDateStr(d);
-      const month = d.getMonth();
+      const key = addDaysToDate(today, -(29 - i));
+      const month = key.slice(0, 7);
       const showMonthLabel = month !== lastMonth;
       lastMonth = month;
       return {
-        label: d.toLocaleDateString("en-PK", { day: "2-digit", month: "short" }),
-        axisText: showMonthLabel ? d.toLocaleDateString("en-PK", { month: "short" }) : "",
-        count: receipts.filter((r) => toDateStr(new Date(r.createdAt)) === key).length,
+        label: labelForDate(key, { day: "2-digit", month: "short" }),
+        axisText: showMonthLabel ? labelForDate(key, { month: "short" }) : "",
+        count: receipts.filter((r) => clinicDateOf(r.createdAt) === key).length,
       };
     });
   }
   return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-    const key = toDateStr(d);
-    const label = d.toLocaleDateString("en-PK", { weekday: "short" });
+    const key = addDaysToDate(today, -(6 - i));
+    const label = labelForDate(key, { weekday: "short" });
     return {
       label,
       axisText: label,
-      count: receipts.filter((r) => toDateStr(new Date(r.createdAt)) === key).length,
+      count: receipts.filter((r) => clinicDateOf(r.createdAt) === key).length,
     };
   });
 }
@@ -139,12 +111,15 @@ export default function LabDashboardPage() {
   const [receipts, setReceipts] = useState<ResultReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [receiptsPeriod, setReceiptsPeriod] = useState<ReceiptsPeriod>("weekly");
+  // The clinic's day (Pakistan, internet time); it moves on by itself at midnight on a screen left open.
+  const today = useClinicToday();
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>("today");
-  const [customStart, setCustomStart] = useState(() => toDateStr(new Date()));
-  const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
+  const [customStart, setCustomStart] = useState(today);
+  const [customEnd, setCustomEnd] = useState(today);
+  const range = statsPeriod === "custom" ? { start: customStart, end: customEnd } : clinicPeriodRange(statsPeriod, today);
 
-  function changeStatsPeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
-    const range = statsPeriodRange(next);
+  function changeStatsPeriod(next: PresetPeriod) {
+    const range = clinicPeriodRange(next, today);
     setStatsPeriod(next);
     setCustomStart(range.start);
     setCustomEnd(range.end);
@@ -179,8 +154,8 @@ export default function LabDashboardPage() {
   const pendingReceipts = receipts.filter((r) => r.resultStatus === "PENDING");
 
   const inRange = (dateStr: string) => {
-    const d = toDateStr(new Date(dateStr));
-    return d >= customStart && d <= customEnd;
+    const d = clinicDateOf(dateStr);
+    return d >= range.start && d <= range.end;
   };
   const receiptsInRange = receipts.filter((r) => inRange(r.createdAt));
   const completedInRange = receipts.flatMap((r) => r.items).filter((item) => item.resultUploadedAt && inRange(item.resultUploadedAt));
@@ -201,7 +176,7 @@ export default function LabDashboardPage() {
     { label: `Collected ${periodSuffix}`, value: money(collectedInRange), icon: faMoneyBillWave, color: "#126b68" },
   ];
 
-  const receiptsTrend = buildReceiptsTrend(receipts, receiptsPeriod);
+  const receiptsTrend = buildReceiptsTrend(receipts, receiptsPeriod, today);
 
   const doneUnprinted = receipts.filter((r) => r.resultStatus === "DONE" && !r.printedAt).length;
 

@@ -37,6 +37,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
+import { clinicNow } from "../../lib/clinic-date";
 
 const moduleOptions = ["LABORATORY", "ECO", "X-RAY", "ECG", "ULTRASOUND"];
 const moduleCopyLabels: Record<string, string> = {
@@ -124,7 +125,7 @@ export default function DiagnosticsPage() {
       value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
 
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
-    const date = receipt.createdAt ? formatDate(receipt.createdAt) : new Date().toLocaleDateString("en-GB");
+    const date = receipt.createdAt ? formatDate(receipt.createdAt) : clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" });
     const time = formatTime(receipt.createdAt);
     const moduleLabel = moduleCopyLabels[receipt.module] ?? receipt.module;
     const copyLabel = copyType === "DEPARTMENT" ? `${moduleLabel} Copy` : "Patient Copy";
@@ -1005,7 +1006,7 @@ export default function DiagnosticsPage() {
                       Receipt #: {receipt.receiptNumber}
                     </Text>
                     <Text fontSize="10px" color="#77908b">
-                      Date: {receipt.createdAt ? formatDate(receipt.createdAt) : new Date().toLocaleDateString("en-GB")} · Time: {formatTime(receipt.createdAt)}
+                      Date: {receipt.createdAt ? formatDate(receipt.createdAt) : clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} · Time: {formatTime(receipt.createdAt)}
                     </Text>
                   </Box>
                 </Flex>

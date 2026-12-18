@@ -6,6 +6,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPrint } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { TablePagination } from "../../table-pagination";
+import { clinicNow } from "../../../lib/clinic-date";
 
 type ReorderItem = {
   medicineId: number;
@@ -67,7 +68,7 @@ export default function ReorderListPage() {
       th { background: #eee; }
     </style></head><body>
       <h1>Medicine Reorder List</h1>
-      <p>${escapeHtml(new Date().toLocaleDateString("en-GB"))}</p>
+      <p>${escapeHtml(clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }))}</p>
       <table><thead><tr><th>Medicine</th><th>In stock</th><th>Order qty</th><th>Last supplier</th><th>Ordered ✓</th></tr></thead><tbody>${rows}</tbody></table>
     </body></html>`);
     win.document.close();

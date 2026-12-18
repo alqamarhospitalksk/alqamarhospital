@@ -10,6 +10,8 @@ import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, 
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { StatCard } from "../stat-card";
+import { useClinicToday } from "../clinic-clock";
+import { addDaysToDate, clinicDateOf, clinicToday, labelForDate, monthKeyBack } from "../../lib/clinic-date";
 
 type StockRow = {
   id: number;
@@ -54,19 +56,14 @@ type DashboardData = {
 
 function daysUntil(dateStr: string) {
   // Compare pure calendar dates in UTC on both sides — the expiry date is stored as
-  // UTC midnight, so mixing it with a local-midnight "today" can round a day off.
+  // UTC midnight; "today" is the clinic's date (Pakistan, internet time).
   const target = new Date(dateStr);
-  const now = new Date();
-  const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayUTC = Date.parse(`${clinicToday()}T00:00:00Z`);
   const targetUTC = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate());
   return Math.max(0, Math.round((targetUTC - todayUTC) / (24 * 60 * 60 * 1000)));
 }
 
 type SalesPeriod = "weekly" | "monthly" | "yearly";
-
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 const salesPeriodCopy: Record<SalesPeriod, { window: string; previous: string }> = {
   weekly: { window: "Last 7 days", previous: "previous 7 days" },
@@ -74,28 +71,27 @@ const salesPeriodCopy: Record<SalesPeriod, { window: string; previous: string }>
   yearly: { window: "Last 12 months", previous: "" },
 };
 
-type Bucket = { label: string; axisText: string; from: Date; to: Date };
+// A slot of clinic days, "YYYY-MM-DD" from (inclusive) to (exclusive), on the Pakistan calendar.
+type Bucket = { label: string; axisText: string; from: string; to: string };
 
 // The chart's time slots, oldest first. `offset` 1 gives the slots of the period just before (for the
 // "vs previous" change); the yearly view has no previous year of data, so it is never compared.
-function salesBuckets(period: SalesPeriod, offset = 0): Bucket[] {
-  const now = new Date();
+function salesBuckets(period: SalesPeriod, today: string, offset = 0): Bucket[] {
   if (period === "yearly") {
     return Array.from({ length: 12 }, (_, i) => {
-      const from = new Date(now.getFullYear(), now.getMonth() - (11 - i) - offset * 12, 1);
-      const to = new Date(from.getFullYear(), from.getMonth() + 1, 1);
-      const label = from.toLocaleDateString("en-PK", { month: "short", year: "2-digit" });
-      return { label, axisText: from.toLocaleDateString("en-PK", { month: "short" }), from, to };
+      const month = monthKeyBack(today, 11 - i + offset * 12);
+      const next = monthKeyBack(today, 10 - i + offset * 12);
+      const label = labelForDate(month, { month: "short", year: "2-digit" });
+      return { label, axisText: labelForDate(month, { month: "short" }), from: `${month}-01`, to: `${next}-01` };
     });
   }
   const days = period === "monthly" ? 30 : 7;
   return Array.from({ length: days }, (_, i) => {
-    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - i) - offset * days);
-    const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1);
-    const label = from.toLocaleDateString("en-PK", { day: "2-digit", month: "short" });
+    const from = addDaysToDate(today, -(days - 1 - i) - offset * days);
+    const label = labelForDate(from, { day: "2-digit", month: "short" });
     // Weekly: every day named. Monthly: every 6th day counted back from today, so labels never crowd.
-    const axisText = days === 7 ? from.toLocaleDateString("en-PK", { weekday: "short" }) : (days - 1 - i) % 6 === 0 ? label : "";
-    return { label, axisText, from, to };
+    const axisText = days === 7 ? labelForDate(from, { weekday: "short" }) : (days - 1 - i) % 6 === 0 ? label : "";
+    return { label, axisText, from, to: addDaysToDate(from, 1) };
   });
 }
 
@@ -103,8 +99,8 @@ function salesBuckets(period: SalesPeriod, offset = 0): Bucket[] {
 function buildSalesTrend(sales: SalesHistoryEntry[], refunds: SalesHistoryEntry[], buckets: Bucket[]) {
   return buckets.map((b) => {
     const inSlot = (e: SalesHistoryEntry) => {
-      const t = new Date(e.createdAt).getTime();
-      return t >= b.from.getTime() && t < b.to.getTime();
+      const day = clinicDateOf(e.createdAt);
+      return day >= b.from && day < b.to;
     };
     const slotSales = sales.filter(inSlot);
     return {
@@ -133,8 +129,10 @@ export default function MedicalStoreDashboardPage() {
   const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("weekly");
   // The top money cards and "Revenue by source" follow this period; the stock cards and other charts do not.
   const [period, setPeriod] = useState<CounterPeriod>("shift");
-  const [customStart, setCustomStart] = useState(() => toDateStr(new Date(Date.now() - 6 * 86400000)));
-  const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
+  // The clinic's day (Pakistan, internet time) for the charts and the custom range's limits.
+  const today = useClinicToday();
+  const [customStart, setCustomStart] = useState(() => clinicToday(6));
+  const [customEnd, setCustomEnd] = useState(() => clinicToday());
 
   function choosePeriod(next: CounterPeriod) {
     setPeriod(next);
@@ -226,15 +224,15 @@ export default function MedicalStoreDashboardPage() {
       value: counter ? money(counter.cashInHand) : "…",
       icon: faVault,
       color: "#22633e",
-      footnote: counter?.drawerSince ? `Right now, since ${new Date(counter.drawerSince).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", hour: "numeric", minute: "2-digit", hour12: true })}. Hand it over on Day closing.` : "Right now, in every store drawer.",
+      footnote: counter?.drawerSince ? `Right now, since ${new Date(counter.drawerSince).toLocaleString("en-GB", { timeZone: "Asia/Karachi", day: "2-digit", month: "2-digit", hour: "numeric", minute: "2-digit", hour12: true })}. Hand it over on Day closing.` : "Right now, in every store drawer.",
     },
   ];
 
   // The trend nets refunds off the day they were paid back.
-  const salesTrend = buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod));
+  const salesTrend = buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod, today));
   const trendTotal = salesTrend.reduce((sum, p) => sum + p.value, 0);
   const trendSalesCount = salesTrend.reduce((sum, p) => sum + p.count, 0);
-  const previousTotal = salesPeriod === "yearly" ? null : buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod, 1)).reduce((sum, p) => sum + p.value, 0);
+  const previousTotal = salesPeriod === "yearly" ? null : buildSalesTrend(data?.salesHistory ?? [], data?.refundsHistory ?? [], salesBuckets(salesPeriod, today, 1)).reduce((sum, p) => sum + p.value, 0);
   const trendDelta = previousTotal != null && previousTotal > 0 ? ((trendTotal - previousTotal) / previousTotal) * 100 : null;
 
   // Where the period's money came from: the counter, or in-patient medicine paid at "Mark paid".
@@ -436,7 +434,7 @@ export default function MedicalStoreDashboardPage() {
               <HStack gap="2" flexWrap="wrap">
                 <DateInput size="sm" value={customStart} max={customEnd} onChange={(event) => chooseCustom(event.target.value, customEnd)} w="150px" borderRadius="8px" bg="white" />
                 <Text fontSize="sm" color="#77908b">to</Text>
-                <DateInput size="sm" value={customEnd} min={customStart} max={toDateStr(new Date())} onChange={(event) => chooseCustom(customStart, event.target.value)} w="150px" borderRadius="8px" bg="white" />
+                <DateInput size="sm" value={customEnd} min={customStart} max={today} onChange={(event) => chooseCustom(customStart, event.target.value)} w="150px" borderRadius="8px" bg="white" />
               </HStack>
             )}
           </VStack>

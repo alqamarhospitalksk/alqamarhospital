@@ -31,6 +31,8 @@ import { RefreshButton } from "./refresh-button";
 import { usePolling } from "./use-polling";
 import { LatestPaymentsCard, RevenueTrendCard, type ActivityRow, type RevenueHistoryEntry } from "./finance-cards";
 import { formatDate } from "../lib/format-date";
+import { useClinicToday } from "./clinic-clock";
+import { clinicPeriodRange } from "../lib/clinic-date";
 import { ChartCard, DonutWithLegend, EmptyChart, RankedBars } from "./medical-store/store-charts";
 import { foldSlices, serviceSlices, type MethodRow, type TrendData } from "./finance-chart-data";
 import {
@@ -128,27 +130,11 @@ const emptySummary: Summary = {
 };
 
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-
 type Period = "daily" | "yesterday" | "weekly" | "monthly" | "custom" | "all";
 
-function periodRange(period: Exclude<Period, "custom" | "all">) {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "daily") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(addDays(now, -1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    return { start: toDateStr(addDays(now, -diffToMonday)), end };
-  }
-  return { start: toDateStr(new Date(now.getFullYear(), now.getMonth(), 1)), end };
+// The period buttons ("daily" is the clinic's today) as from/to days, by Pakistan internet time.
+function periodRange(period: Exclude<Period, "custom" | "all">, today: string) {
+  return clinicPeriodRange(period === "daily" ? "today" : period, today);
 }
 
 // All time sends ?all=1; the server then answers from database totals (see app/api/dashboard/route.ts).
@@ -168,9 +154,12 @@ async function fetchSummary(start: string, end: string, all = false): Promise<Su
 
 
 export default function Dashboard() {
+  // The clinic's day (Pakistan, internet time). A preset period follows it, also past midnight on an open screen.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<Period>("daily");
-  const [start, setStart] = useState(() => toDateStr(new Date()));
-  const [end, setEnd] = useState(() => toDateStr(new Date()));
+  const [customStart, setStart] = useState(today);
+  const [customEnd, setEnd] = useState(today);
+  const { start, end } = period === "custom" || period === "all" ? { start: customStart, end: customEnd } : periodRange(period, today);
   const [summary, setSummary] = useState<Summary>(emptySummary);
   // The range the figures on screen belong to; while it differs from the picker, a load is under way.
   const [loadedRange, setLoadedRange] = useState("");
@@ -223,7 +212,7 @@ export default function Dashboard() {
   function changePeriod(next: Period) {
     setPeriod(next);
     if (next === "custom" || next === "all") return;
-    const range = periodRange(next);
+    const range = periodRange(next, today);
     setStart(range.start);
     setEnd(range.end);
   }

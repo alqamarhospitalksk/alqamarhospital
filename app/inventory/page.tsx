@@ -34,7 +34,7 @@ const emptyForm = { name: "", kind: "NON_CONSUMABLE", category: "OTHER", unit: "
 const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 const stamp = (value: string) => {
   const at = new Date(value);
-  return `${at.toLocaleDateString("en-GB")} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
+  return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
 const round2 = (value: number) => Math.round(value * 100) / 100;
 

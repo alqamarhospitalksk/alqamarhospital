@@ -8,6 +8,8 @@ import { Box, Flex, Text } from "@chakra-ui/react";
 import { faReceipt } from "@fortawesome/free-solid-svg-icons";
 import { EmptyState, Panel, Segmented, ink, money, status } from "./dashboard-ui";
 import { ChartCard, EmptyChart, Headline, LineLegend, MultiTrendLines, type LineSeries } from "./medical-store/store-charts";
+import { useClinicToday } from "./clinic-clock";
+import { addDaysToDate, clinicDateOf, labelForDate, monthKeyBack } from "../lib/clinic-date";
 
 // Per clinic day: gross collected, expenses (doctor payouts left out) and net (gross - doctor share - expenses).
 export type RevenueHistoryEntry = { createdAt: string; amount: number; expenses?: number; net?: number };
@@ -15,8 +17,6 @@ export type ActivityRow = { id: number; patient: string; mrNumber: string; docto
 
 type TrendRange = "7d" | "30d" | "12m";
 
-const toDateStr = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 
 function sumEntries(entries: RevenueHistoryEntry[]) {
   return {
@@ -33,43 +33,39 @@ const trendLines: LineSeries[] = [
   { key: "expenses", name: "Expenses", color: "#d0731f" },
 ];
 
-function buildRevenueTrend(history: RevenueHistoryEntry[], range: TrendRange) {
-  const now = new Date();
+// Points by the clinic's calendar (Pakistan time), counted back from `today`.
+function buildRevenueTrend(history: RevenueHistoryEntry[], range: TrendRange, today: string) {
   if (range === "12m") {
     return Array.from({ length: 12 }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
+      const month = monthKeyBack(today, 11 - i);
       return {
-        label: d.toLocaleDateString("en-PK", { month: "short", year: "2-digit" }),
-        tooltip: d.toLocaleDateString("en-PK", { month: "long", year: "numeric" }),
-        ...sumEntries(
-          history.filter((p) => {
-            const pd = new Date(p.createdAt);
-            return pd.getFullYear() === d.getFullYear() && pd.getMonth() === d.getMonth();
-          })
-        ),
+        label: labelForDate(month, { month: "short", year: "2-digit" }),
+        tooltip: labelForDate(month, { month: "long", year: "numeric" }),
+        ...sumEntries(history.filter((p) => clinicDateOf(p.createdAt).startsWith(month))),
       };
     });
   }
   const days = range === "30d" ? 30 : 7;
   const byDay = new Map<string, RevenueHistoryEntry[]>();
   for (const p of history) {
-    const key = toDateStr(new Date(p.createdAt));
+    const key = clinicDateOf(p.createdAt);
     byDay.set(key, [...(byDay.get(key) ?? []), p]);
   }
   return Array.from({ length: days }, (_, i) => {
-    const d = addDays(now, -(days - 1 - i));
+    const key = addDaysToDate(today, -(days - 1 - i));
     return {
       // Labels stay unique per point so the axis never merges two days into one tick.
-      label: days === 7 ? d.toLocaleDateString("en-PK", { weekday: "short", day: "numeric" }) : d.toLocaleDateString("en-PK", { day: "numeric", month: "short" }),
-      tooltip: d.toLocaleDateString("en-PK", { weekday: "long", day: "numeric", month: "long" }),
-      ...sumEntries(byDay.get(toDateStr(d)) ?? []),
+      label: days === 7 ? labelForDate(key, { weekday: "short", day: "numeric" }) : labelForDate(key, { day: "numeric", month: "short" }),
+      tooltip: labelForDate(key, { weekday: "long", day: "numeric", month: "long" }),
+      ...sumEntries(byDay.get(key) ?? []),
     };
   });
 }
 
 export function RevenueTrendCard({ history, loading, title = "Revenue trend" }: { history: RevenueHistoryEntry[]; loading: boolean; title?: string }) {
   const [range, setRange] = useState<TrendRange>("7d");
-  const trend = buildRevenueTrend(history, range);
+  const today = useClinicToday();
+  const trend = buildRevenueTrend(history, range, today);
   const points = trend.map((row, index) => ({ label: row.tooltip, axisText: range === "30d" && index % 4 !== 0 ? "" : row.label, gross: row.total, net: row.net, expenses: row.expenses }));
   const total = trend.reduce((sum, row) => sum + row.total, 0);
   const average = trend.length ? total / trend.length : 0;
@@ -103,7 +99,7 @@ export function RevenueTrendCard({ history, loading, title = "Revenue trend" }: 
 }
 
 const methodLabels: Record<string, string> = { CASH: "Cash", CARD: "Card", BANK_TRANSFER: "Bank", ONLINE: "Online", FREE: "Free" };
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour: "numeric", minute: "2-digit" });
 
 export function LatestPaymentsCard({ rows }: { rows: ActivityRow[] }) {
   return (

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Box, Button, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { faCoins, faHandHoldingDollar, faTruckMedical } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { clinicToday } from "../../../lib/clinic-date";
 import { StatCard } from "../../stat-card";
 import { TablePagination } from "../../table-pagination";
 
@@ -12,10 +13,8 @@ type SupplierBalance = { id: number; name: string; active: boolean; purchased: n
 type Payment = { id: number; supplierName: string; amount: string; method: string; paidOn: string; note: string | null; createdBy: string; createdAt: string };
 
 const money = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+// The clinic's date (Pakistan, internet time), not the PC's own clock.
+const today = () => clinicToday();
 
 export default function SupplierPaymentsPage() {
   const [suppliers, setSuppliers] = useState<SupplierBalance[]>([]);

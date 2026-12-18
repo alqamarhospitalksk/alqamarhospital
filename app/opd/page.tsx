@@ -36,6 +36,7 @@ import { RefreshButton } from "../refresh-button";
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 import { type DaySchedule, formatScheduleLines } from "../../lib/doctor-availability";
 import { formatTime } from "../../lib/format-date";
+import { clinicNow } from "../../lib/clinic-date";
 
 type Patient = {
   id: number;
@@ -142,7 +143,7 @@ function computeAge(dob?: string | null) {
 function formatSlipDateTime(value?: string) {
   const when = value ? new Date(value) : new Date();
   const at = isNaN(when.getTime()) ? new Date() : when;
-  return `${at.toLocaleDateString("en-GB")}  ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true })}`;
+  return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })}  ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true })}`;
 }
 
 // Duty hours for the slip, one line per set of hours: ["Mon - Fri: 9:00 AM - 5:00 PM", "Sat & Sun: 10:00 AM - 2:00 PM"].
@@ -363,7 +364,7 @@ export default function OpdPage() {
 
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
     // Same registration date and time as the slip itself, not the moment of printing.
-    const slipDate = visit.createdAt && !isNaN(new Date(visit.createdAt).getTime()) ? new Date(visit.createdAt).toLocaleDateString("en-GB") : new Date().toLocaleDateString("en-GB");
+    const slipDate = visit.createdAt && !isNaN(new Date(visit.createdAt).getTime()) ? new Date(visit.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }) : clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" });
     const slipTime = formatTime(visit.createdAt);
     const age = computeAge(visit.patient.dateOfBirth);
     const copyLabel = copyType === "DOCTOR" ? "Doctor Copy" : "Patient Copy";
@@ -1024,7 +1025,7 @@ export default function OpdPage() {
                       </Table.Cell>
                       <Table.Cell whiteSpace="nowrap">
                         <Text fontSize="sm" fontWeight="600">
-                          {item.createdAt ? new Date(item.createdAt).toLocaleDateString("en-GB") : ""}
+                          {item.createdAt ? new Date(item.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }) : ""}
                         </Text>
                         <Text fontSize="xs" color="#607d76">
                           {item.createdAt ? formatTime(item.createdAt) : ""}

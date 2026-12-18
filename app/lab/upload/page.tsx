@@ -9,6 +9,8 @@ import { faClipboardCheck, faPenToSquare, faVial, faXmark } from "@fortawesome/f
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
 import { ResultsRefreshSelect } from "../../results-refresh-interval";
+import { useClinicToday } from "../../clinic-clock";
+import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../../lib/clinic-date";
 
 type ResultItem = { id: number; name: string; done: boolean };
 type ResultReceipt = {
@@ -58,28 +60,6 @@ type EntryReceipt = {
 type Draft = { values: Record<number, string>; result: string; remarks: string };
 type Period = "today" | "yesterday" | "weekly" | "monthly" | "custom";
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function periodRange(period: "today" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "today") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
-}
-
 export default function LabUploadPage() {
   const [receipts, setReceipts] = useState<ResultReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,15 +71,19 @@ export default function LabUploadPage() {
   const [saving, setSaving] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  // "Today" is the clinic's day in Pakistan by internet time, and moves on by itself at midnight: the queue is
+  // left open all day, and a range fixed when the page was opened (or a PC on the wrong date) hid new receipts.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<Period>("today");
-  const [rangeStart, setRangeStart] = useState(toDateStr(new Date()));
-  const [rangeEnd, setRangeEnd] = useState(toDateStr(new Date()));
+  const [customStart, setCustomStart] = useState(today);
+  const [customEnd, setCustomEnd] = useState(today);
+  const { start: rangeStart, end: rangeEnd } = period === "custom" ? { start: customStart, end: customEnd } : clinicPeriodRange(period, today);
 
-  function changePeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
-    const range = periodRange(next);
+  function changePeriod(next: PresetPeriod) {
+    const range = clinicPeriodRange(next, today);
     setPeriod(next);
-    setRangeStart(range.start);
-    setRangeEnd(range.end);
+    setCustomStart(range.start);
+    setCustomEnd(range.end);
     setPage(1);
   }
 
@@ -211,7 +195,7 @@ export default function LabUploadPage() {
   }
 
   const filtered = receipts.filter((r) => {
-    const created = toDateStr(new Date(r.createdAt));
+    const created = clinicDateOf(r.createdAt);
     if (created < rangeStart || created > rangeEnd) return false;
     if (statusFilter !== "ALL" && r.resultStatus !== statusFilter) return false;
     if (!searchFilter.trim()) return true;
@@ -318,7 +302,7 @@ export default function LabUploadPage() {
                       size="sm"
 value={rangeStart}
                       onChange={(event) => {
-                        setRangeStart(event.target.value);
+                        setCustomStart(event.target.value);
                         setPage(1);
                       }}
                       w="150px"
@@ -328,7 +312,7 @@ value={rangeStart}
                       size="sm"
 value={rangeEnd}
                       onChange={(event) => {
-                        setRangeEnd(event.target.value);
+                        setCustomEnd(event.target.value);
                         setPage(1);
                       }}
                       w="150px"
@@ -389,7 +373,7 @@ value={rangeEnd}
                           {r.resultStatus === "DONE" ? "Done" : "Pending"}
                         </Badge>
                       </Table.Cell>
-                      <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { hour12: true })}</Table.Cell>
+                      <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>
                       <Table.Cell textAlign="right">
                         <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={openingId === r.id} onClick={() => void openEntryModal(r)}>
                           <FontAwesomeIcon icon={faPenToSquare} />

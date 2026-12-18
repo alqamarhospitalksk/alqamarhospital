@@ -8,6 +8,9 @@ import { faChartLine, faCoins, faDownload, faFileInvoiceDollar, faPrint, faRotat
 import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Funnel, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, compactMoney, money } from "../store-charts";
 import { toast } from "react-toastify";
 import { StatCard } from "../../stat-card";
+import { useClinicToday } from "../../clinic-clock";
+import { clinicPeriodRange } from "../../../lib/clinic-date";
+import { clinicNow } from "../../../lib/clinic-date";
 
 type Report = {
   totals: {
@@ -41,22 +44,9 @@ function toDateStr(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "daily") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
+// The period buttons ("daily" is the clinic's today) as from/to days, by Pakistan internet time.
+function periodRange(period: "daily" | "yesterday" | "weekly" | "monthly", today: string) {
+  return clinicPeriodRange(period === "daily" ? "today" : period, today);
 }
 
 type Slot = { label: string; axisText: string; sales: number; refunds: number; purchases: number; net: number };
@@ -183,7 +173,7 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
     report.bySupplier.map((s) => [escapeHtml(s.supplierName), String(s.purchaseCount), money(s.totalCost)]), "No purchases in this period.",
     ["Total", String(sum(report.bySupplier, (s) => s.purchaseCount)), money(sum(report.bySupplier, (s) => s.totalCost))]);
 
-  const generated = new Date().toLocaleString("en-GB", { hour12: true });
+  const generated = clinicNow().toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true });
   const logoImg = hospitalLogo ? "<img src='" + hospitalLogo + "' alt='logo' />" : "";
 
   return [
@@ -207,9 +197,12 @@ function buildPrintHtml(start: string, end: string, report: Report, hospitalName
 }
 
 export default function MedicalStoreReportsPage() {
+  // The clinic's day (Pakistan, internet time). A preset period follows it, also past midnight on an open screen.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<Period>("daily");
-  const [start, setStart] = useState(toDateStr(new Date()));
-  const [end, setEnd] = useState(toDateStr(new Date()));
+  const [customStart, setStart] = useState(today);
+  const [customEnd, setEnd] = useState(today);
+  const { start, end } = period === "custom" ? { start: customStart, end: customEnd } : periodRange(period, today);
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -305,13 +298,15 @@ export default function MedicalStoreReportsPage() {
     }
   }
 
+  // On opening, and again for a preset period when the day changes (midnight, or the internet time showed
+  // that this PC's date was wrong). A custom range stays as chosen.
   useEffect(() => {
-    void load();
+    if (period !== "custom") void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [today]);
 
   function changePeriod(next: "daily" | "yesterday" | "weekly" | "monthly") {
-    const range = periodRange(next);
+    const range = periodRange(next, today);
     setPeriod(next);
     setStart(range.start);
     setEnd(range.end);

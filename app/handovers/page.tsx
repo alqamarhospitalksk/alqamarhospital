@@ -41,7 +41,7 @@ type PageData = { pendingCount: number; pendingCash: number; handovers: Handover
 
 const stamp = (value: string) => {
   const at = new Date(value);
-  return `${at.toLocaleDateString("en-GB")} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
+  return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
 
 export default function HandoversPage() {

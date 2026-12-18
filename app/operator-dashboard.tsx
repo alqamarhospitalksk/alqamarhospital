@@ -96,7 +96,7 @@ const periodOptions: { value: PeriodKey; label: string }[] = [
 const periodNames: Record<PeriodKey, string> = { shift: "This shift", today: "Today", yesterday: "Yesterday", week: "This week", custom: "Custom dates" };
 
 const hourLabel = (hour: number) => `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? "am" : "pm"}`;
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour: "numeric", minute: "2-digit" });
 
 function greeting(date: Date) {
   const hour = date.getHours();
@@ -154,7 +154,7 @@ export default function OperatorDashboard() {
   }
 
   const now = data ? new Date(data.generatedAt) : new Date();
-  const dateText = now.toLocaleDateString("en-PK", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const dateText = now.toLocaleDateString("en-PK", { timeZone: "Asia/Karachi", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   // Show the working day from 8 am (or the first earlier activity) up to now (or the last later activity).
   const hourly = data?.hourly ?? [];
@@ -197,7 +197,7 @@ export default function OperatorDashboard() {
           <Text fontSize="xs" color={ink.muted} minW="0" flex="1 1 260px">
             {data
               ? period === "shift"
-                ? `Your own figures since your last close, ${new Date(data.period.from).toLocaleDateString("en-GB")} ${timeOf(data.period.from)}. They start again from 0 after "Close my day".`
+                ? `Your own figures since your last close, ${new Date(data.period.from).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${timeOf(data.period.from)}. They start again from 0 after "Close my day".`
                 : `Your own figures for ${periodNames[period].toLowerCase()}. Cash in hand and the live counts are always right now.`
               : ""}
           </Text>

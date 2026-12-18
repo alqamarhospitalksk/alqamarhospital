@@ -1,5 +1,8 @@
 "use client";
 import { DateInput, DateTimeInput } from "../date-input";
+import { useClinicToday } from "../clinic-clock";
+import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
+import { formatToday } from "../../lib/format-date";
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -79,27 +82,6 @@ type HospitalSettings = { name: string; logoDataUrl?: string | null };
 
 type Period = "today" | "yesterday" | "weekly" | "monthly" | "custom";
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function periodRange(period: "today" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "today") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
-}
 
 export default function OtPage() {
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -108,15 +90,18 @@ export default function OtPage() {
   const [allCases, setAllCases] = useState<OtCase[]>([]);
   const [casesPage, setCasesPage] = useState(1);
   const [casesPageSize, setCasesPageSize] = useState(10);
+  // The clinic's day (Pakistan, internet time); it moves on by itself at midnight on a screen left open.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<Period>("today");
-  const [rangeStart, setRangeStart] = useState(toDateStr(new Date()));
-  const [rangeEnd, setRangeEnd] = useState(toDateStr(new Date()));
+  const [customStart, setCustomStart] = useState(today);
+  const [customEnd, setCustomEnd] = useState(today);
+  const { start: rangeStart, end: rangeEnd } = period === "custom" ? { start: customStart, end: customEnd } : clinicPeriodRange(period, today);
 
-  function changePeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
-    const range = periodRange(next);
+  function changePeriod(next: PresetPeriod) {
+    const range = clinicPeriodRange(next, today);
     setPeriod(next);
-    setRangeStart(range.start);
-    setRangeEnd(range.end);
+    setCustomStart(range.start);
+    setCustomEnd(range.end);
     setCasesPage(1);
   }
 
@@ -410,7 +395,7 @@ export default function OtPage() {
 
   const filteredCases = allCases.filter((c) => {
     if (!c.admissionDate) return true;
-    const dateStr = toDateStr(new Date(c.admissionDate));
+    const dateStr = clinicDateOf(c.admissionDate);
     return dateStr >= rangeStart && dateStr <= rangeEnd;
   });
   const casesPageCount = Math.max(1, Math.ceil(filteredCases.length / casesPageSize));
@@ -925,7 +910,7 @@ export default function OtPage() {
                       size="sm"
 value={rangeStart}
                       onChange={(event) => {
-                        setRangeStart(event.target.value);
+                        setCustomStart(event.target.value);
                         setCasesPage(1);
                       }}
                       w="150px"
@@ -935,7 +920,7 @@ value={rangeStart}
                       size="sm"
 value={rangeEnd}
                       onChange={(event) => {
-                        setRangeEnd(event.target.value);
+                        setCustomEnd(event.target.value);
                         setCasesPage(1);
                       }}
                       w="150px"
@@ -1292,7 +1277,7 @@ value={rangeEnd}
                   </HStack>
                   <Box textAlign="right">
                     <Text fontSize="xs" fontWeight="800" color="#123d3b">Case #: {dischargeBillCase.caseNumber}</Text>
-                    <Text fontSize="10px" color="#77908b">Date: {new Date().toLocaleDateString("en-GB")}</Text>
+                    <Text fontSize="10px" color="#77908b">Date: {formatToday()}</Text>
                   </Box>
                 </Flex>
 
@@ -1412,7 +1397,7 @@ value={rangeEnd}
                             .sort((x, y) => new Date(x.createdAt ?? 0).getTime() - new Date(y.createdAt ?? 0).getTime())
                             .map((p, idx) => (
                               <Flex key={idx} justify="space-between" fontSize="xs" color="#3e5e58" py="0.5">
-                                <Text>{p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-GB") : ""} · {paymentMethodLabels[p.method] ?? p.method}</Text>
+                                <Text>{p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }) : ""} · {paymentMethodLabels[p.method] ?? p.method}</Text>
                                 <Text fontWeight="700">{Number(p.amount ?? 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })} PKR</Text>
                               </Flex>
                             ))}

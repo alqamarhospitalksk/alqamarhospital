@@ -6,6 +6,7 @@ import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, NativeSelect, T
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBaby, faCheck, faHospitalUser, faPlus, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { clinicToday } from "../../lib/clinic-date";
 import { RefreshButton } from "../refresh-button";
 import { DateInput } from "../date-input";
 import { TablePagination } from "../table-pagination";
@@ -34,10 +35,8 @@ const tabs = [
   { key: "CANCELLED", label: "Cancelled" },
 ];
 
-const todayIso = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+// The clinic's date (Pakistan, internet time), not the PC's own clock.
+const todayIso = () => clinicToday();
 const emptyNewborn = () => ({ name: "", fatherName: "", gender: "", dateOfBirth: todayIso(), mobile: "", address: "" });
 const emptyForm = {
   category: "MEDICAL",

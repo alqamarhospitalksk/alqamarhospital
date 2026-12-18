@@ -81,12 +81,12 @@ type PayoutTransaction = {
 
 const payoutCategories = ["DOCTOR_PAYOUT", "SALARY"];
 const roleLabels: Record<string, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store" };
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" });
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour: "numeric", minute: "2-digit" });
 const emptyPayout = {
   category: "DOCTOR_PAYOUT",
   amount: "",
   method: "CASH",
-  expenseDate: new Date().toISOString().slice(0, 10),
+  expenseDate: localDateString(),
   doctorId: "",
   employeeId: "",
   note: "",
@@ -100,17 +100,13 @@ const money = (val: number) => `PKR ${val.toLocaleString("en-PK", { maximumFract
 
 type SummaryPeriod = "daily" | "yesterday" | "weekly" | "monthly" | "custom";
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
 export default function PayoutsPage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [doctorSummaries, setDoctorSummaries] = useState<DoctorSummary[]>([]);
   const [summaryPeriod, setSummaryPeriod] = useState<SummaryPeriod>("daily");
-  const [customStart, setCustomStart] = useState(() => toDateStr(new Date()));
-  const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
+  const [customStart, setCustomStart] = useState(() => localDateString());
+  const [customEnd, setCustomEnd] = useState(() => localDateString());
   const [loadingSummaries, setLoadingSummaries] = useState(false);
   const [transactions, setTransactions] = useState<PayoutTransaction[]>([]);
   const [ledgerPage, setLedgerPage] = useState(1);
@@ -157,7 +153,7 @@ export default function PayoutsPage() {
       ...emptyPayout,
       category,
       amount: presetAmount,
-      expenseDate: new Date().toISOString().slice(0, 10),
+      expenseDate: localDateString(),
       doctorId: docId,
       employeeId: empId,
     });
@@ -200,7 +196,7 @@ export default function PayoutsPage() {
           by: "Management",
         });
       }
-      setPayoutForm({ ...emptyPayout, expenseDate: new Date().toISOString().slice(0, 10) });
+      setPayoutForm({ ...emptyPayout, expenseDate: localDateString() });
       setShowPayoutModal(false);
       await load();
     } catch {

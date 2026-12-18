@@ -29,6 +29,7 @@ import {
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { WALK_IN_NAME_MAX } from "../../lib/walk-in";
+import { clinicNow } from "../../lib/clinic-date";
 
 type Patient = {
   id: number;
@@ -206,7 +207,7 @@ export default function EmergencyPage() {
       value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
 
     const clinicName = hospitalSettings?.name || "Al Qamar General Hospital";
-    const date = new Date().toLocaleDateString("en-GB");
+    const date = clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" });
     const age = computeAge(visit.patient.dateOfBirth);
     // A walk-in has no patient record, so there is no MR number, father name, age or gender to print.
     const isWalkIn = !visit.patient.mrNumber;
@@ -736,7 +737,7 @@ export default function EmergencyPage() {
                           Visit #: {visit.visitNumber}
                         </Text>
                         <Text fontSize="10px" color="#77908b">
-                          Date: {new Date().toLocaleDateString("en-GB")}
+                          Date: {clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })}
                         </Text>
                       </Box>
                     </Grid>
@@ -772,7 +773,7 @@ export default function EmergencyPage() {
                           </>
                         )}
                         <Text>
-                          Date: <Box as="span" fontWeight="800">{new Date().toLocaleDateString("en-GB")}</Box>
+                          Date: <Box as="span" fontWeight="800">{clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })}</Box>
                         </Text>
                       </HStack>
                     </Box>

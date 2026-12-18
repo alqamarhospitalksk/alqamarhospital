@@ -46,7 +46,7 @@ const emptyExpense = {
   category: "GENERAL",
   amount: "",
   method: "CASH",
-  expenseDate: new Date().toISOString().slice(0, 10),
+  expenseDate: localDateString(),
   note: "",
 };
 
@@ -122,7 +122,7 @@ export default function ExpensesPage() {
   }, []);
 
   function openExpenseModal() {
-    setExpenseForm({ ...emptyExpense, expenseDate: new Date().toISOString().slice(0, 10) });
+    setExpenseForm({ ...emptyExpense, expenseDate: localDateString() });
     setShowExpenseModal(true);
   }
 
@@ -147,7 +147,7 @@ export default function ExpensesPage() {
         return;
       }
       toast.success(`${expenseForm.category.replaceAll("_", " ")} expense recorded successfully.`);
-      setExpenseForm({ ...emptyExpense, expenseDate: new Date().toISOString().slice(0, 10) });
+      setExpenseForm({ ...emptyExpense, expenseDate: localDateString() });
       setShowExpenseModal(false);
       await load();
     } catch {

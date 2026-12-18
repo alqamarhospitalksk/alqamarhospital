@@ -2,12 +2,11 @@
 import { DateInput } from "./date-input";
 
 import { HStack, Text } from "@chakra-ui/react";
+import { clinicToday } from "../lib/clinic-date";
 
-// "YYYY-MM-DD" for a local date, shifted by `daysBack` days.
+// "YYYY-MM-DD" of the clinic's day (Pakistan, internet time), `daysBack` days ago; not the PC's own clock.
 export function localDateString(daysBack = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() - daysBack);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return clinicToday(daysBack);
 }
 
 // From / To pickers for the expense and payout ledgers, which show the last 90 days by default

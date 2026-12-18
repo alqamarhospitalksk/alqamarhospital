@@ -122,7 +122,7 @@ export default function InPatientsPage() {
                     </Table.Cell>
                     <Table.Cell><Text fontSize="sm" fontWeight="700">{b.patient.name}</Text><Text fontSize="xs" color="#77908b">{b.patient.mrNumber}</Text></Table.Cell>
                     <Table.Cell fontSize="sm">{b.roomLabel}<Text fontSize="xs" color="#77908b">{b.category}</Text></Table.Cell>
-                    <Table.Cell fontSize="xs">{new Date(b.admittedAt).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</Table.Cell>
+                    <Table.Cell fontSize="xs">{new Date(b.admittedAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", dateStyle: "short", timeStyle: "short" })}</Table.Cell>
                     <Table.Cell fontSize="sm">{pkr(b.medicines.issued)}<Text fontSize="10px" color="#77908b">{purposeLine(b.medicines.byPurpose)}</Text></Table.Cell>
                     <Table.Cell textAlign="right">
                       <Link href={issueLink(b)} _hover={{ textDecoration: "none" }}>

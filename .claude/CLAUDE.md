@@ -144,6 +144,7 @@ on 80mm thermal paper (`@page { size: 80mm auto }`). Escape user values with the
 - `@db.Date` columns (`visitDate`, `saleDate`, `expenseDate`, ...) compare in UTC. Wrap every boundary you query them with in `toDateColumnBoundary()` (`lib/date-range.ts`). `DateTime` columns don't need it.
 - Show dates with `formatDate()` (dd/mm/yyyy) from `lib/format-date.ts`.
 - "Today" means the clinic's day in Asia/Karachi.
+- In pages, never take "today" from the PC (`new Date()`, `getDate()`, `toISOString().slice(0, 10)`): PCs have wrong dates or zones. Use `useClinicToday()` (`app/clinic-clock.ts`, internet time from `/api/time` via `lib/internet-time.ts`; re-renders at midnight) and the helpers in `lib/clinic-date.ts` (`clinicPeriodRange`, `clinicDateOf` for a timestamp's Pakistan day, `clinicNow`, `clinicToday`). Format times with `timeZone: "Asia/Karachi"`. Server code keeps the server clock, which also stamps the records.
 
 Comment style: short "why" comments in plain English, written for the next maintainer.
 

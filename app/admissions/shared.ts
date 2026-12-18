@@ -41,7 +41,7 @@ export const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { max
 export function formatDateTime(value: string | null | undefined) {
   if (!value) return "";
   const date = new Date(value);
-  return `${date.toLocaleDateString("en-GB")} ${date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  return `${date.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${date.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit" })}`;
 }
 
 export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);

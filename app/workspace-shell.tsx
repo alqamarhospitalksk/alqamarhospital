@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePolling } from "./use-polling";
 import { useResultsRefreshInterval } from "./results-refresh-interval";
+import { startClinicClock } from "./clinic-clock";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -85,6 +86,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setMounted(true);
+    // Every "Today" filter goes by internet time in Pakistan, not this PC's clock (app/clinic-clock.ts).
+    startClinicClock();
   }, []);
 
   // Escape closes the small-screen menu, like any other overlay.

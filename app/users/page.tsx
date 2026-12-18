@@ -275,7 +275,7 @@ export default function UsersPage() {
                             {user.active ? "Active" : "Inactive"}
                           </Badge>
                           {user.blocked && (
-                            <Badge colorPalette="red" borderRadius="full" title={user.blockedAt ? `Blocked ${new Date(user.blockedAt).toLocaleString("en-GB", { hour12: true })}` : undefined}>
+                            <Badge colorPalette="red" borderRadius="full" title={user.blockedAt ? `Blocked ${new Date(user.blockedAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}` : undefined}>
                               Blocked
                             </Badge>
                           )}

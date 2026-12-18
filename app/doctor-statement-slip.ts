@@ -46,7 +46,7 @@ export function printDoctorStatement(clinicName: string, statement: DoctorStatem
     <div class="center title">${escapeHtml(title.toUpperCase())}</div>
     <div class="rule"></div>
     ${row("Doctor", statement.doctor.name)}
-    ${payment ? row("Paid", pkr(payment.amount), true) + row("Balance left", pkr(payment.balanceAfter)) + row("Date / time", `${formatDate(payment.at)} ${new Date(payment.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`) + row("Paid by", payment.by) : ""}
+    ${payment ? row("Paid", pkr(payment.amount), true) + row("Balance left", pkr(payment.balanceAfter)) + row("Date / time", `${formatDate(payment.at)} ${new Date(payment.at).toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`) + row("Paid by", payment.by) : ""}
     <div class="rule"></div>
     <div class="head">Statement · ${escapeHtml(period)}</div>
     ${lines || '<div class="sub">No earnings in this period.</div>'}

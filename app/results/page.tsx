@@ -1,7 +1,7 @@
 "use client";
 import { DateInput } from "../date-input";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useResultsPolling } from "../use-results-polling";
 import {
   Badge,
@@ -24,6 +24,9 @@ import { RefreshButton } from "../refresh-button";
 import { ResultsRefreshSelect } from "../results-refresh-interval";
 import { TablePagination } from "../table-pagination";
 import { qualitativeLabel } from "../../lib/lab-results";
+import { useClinicToday } from "../clinic-clock";
+import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
+import { formatTime, formatToday } from "../../lib/format-date";
 
 type ResultValue = {
   id: number;
@@ -71,36 +74,17 @@ type ResultReceipt = {
 
 type ResultsPeriod = "today" | "yesterday" | "weekly" | "monthly" | "custom";
 
-function toDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function periodRange(period: "today" | "yesterday" | "weekly" | "monthly") {
-  const now = new Date();
-  const end = toDateStr(now);
-  if (period === "today") return { start: end, end };
-  if (period === "yesterday") {
-    const yesterday = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    return { start: yesterday, end: yesterday };
-  }
-  if (period === "weekly") {
-    const day = now.getDay(); // 0 = Sunday
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
-    return { start: toDateStr(monday), end };
-  }
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  return { start: toDateStr(firstOfMonth), end };
-}
-
 export default function ResultsPage() {
   const [receipts, setReceipts] = useState<ResultReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchFilter, setSearchFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  // The clinic's day (Pakistan, internet time); it moves on by itself at midnight on a screen left open.
+  const today = useClinicToday();
   const [period, setPeriod] = useState<ResultsPeriod>("today");
-  const [customStart, setCustomStart] = useState(() => toDateStr(new Date()));
-  const [customEnd, setCustomEnd] = useState(() => toDateStr(new Date()));
+  const [customStart, setCustomStart] = useState(today);
+  const [customEnd, setCustomEnd] = useState(today);
+  const range = period === "custom" ? { start: customStart, end: customEnd } : clinicPeriodRange(period, today);
   const [viewReceipt, setViewReceipt] = useState<ResultReceipt | null>(null);
   const [printingId, setPrintingId] = useState<number | null>(null);
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
@@ -109,14 +93,16 @@ export default function ResultsPage() {
   // Walk-in record card: lab customers who came only for tests (no OPD visit, no admission).
   const [walkIns, setWalkIns] = useState<ResultReceipt[]>([]);
   const [walkInsLoading, setWalkInsLoading] = useState(true);
-  const [walkInFrom, setWalkInFrom] = useState(() => toDateStr(new Date()));
-  const [walkInTo, setWalkInTo] = useState(() => toDateStr(new Date()));
+  // null = today (follows the clock) until someone picks dates.
+  const [walkInChosen, setWalkInChosen] = useState<{ from: string; to: string } | null>(null);
+  const walkInFrom = walkInChosen?.from ?? today;
+  const walkInTo = walkInChosen?.to ?? today;
   const [walkInSearch, setWalkInSearch] = useState("");
   const [walkInPage, setWalkInPage] = useState(1);
   const [walkInPageSize, setWalkInPageSize] = useState(10);
 
-  function changePeriod(next: "today" | "yesterday" | "weekly" | "monthly") {
-    const range = periodRange(next);
+  function changePeriod(next: PresetPeriod) {
+    const range = clinicPeriodRange(next, today);
     setPeriod(next);
     setCustomStart(range.start);
     setCustomEnd(range.end);
@@ -175,13 +161,22 @@ export default function ResultsPage() {
     void load();
     void loadWalkIns();
     void loadHospitalSettings();
-    // Mount only: later walk-in loads come from changeWalkInRange and the poll.
+    // Mount only: later walk-in loads come from changeWalkInRange, the day changing (below) and the poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Walk-ins shown for "today" move to the new day by themselves: at midnight, or once the internet time
+  // shows this PC's date was wrong. Picked dates stay as chosen.
+  const walkInDayRef = useRef(today);
+  useEffect(() => {
+    if (walkInDayRef.current === today) return;
+    walkInDayRef.current = today;
+    if (!walkInChosen) void loadWalkIns(true, today, today);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [today]);
+
   function changeWalkInRange(from: string, to: string) {
-    setWalkInFrom(from);
-    setWalkInTo(to);
+    setWalkInChosen({ from, to });
     setWalkInPage(1);
     void loadWalkIns(false, from, to);
   }
@@ -198,8 +193,7 @@ export default function ResultsPage() {
     // The report opens in a blank pop-up, so a file under public/ needs the full address to load there.
     const logoSrc = hospitalSettings?.logoDataUrl || `${window.location.origin}/images/logo.jpg`;
     const contactLine = [hospitalSettings?.address, hospitalSettings?.phone ? `Phone: ${hospitalSettings.phone}` : ""].filter(Boolean).join("  |  ");
-    const now = new Date();
-    const stamp = `${now.toLocaleDateString("en-GB")} ${now.toLocaleTimeString("en-PK", { hour: "2-digit", minute: "2-digit" })}`;
+    const stamp = `${formatToday()} ${formatTime()}`;
 
     const sections = r.items
       .map((item) => {
@@ -328,8 +322,8 @@ export default function ResultsPage() {
     } else if (statusFilter !== "ALL" && r.resultStatus !== statusFilter) {
       return false;
     }
-    const receiptDateStr = toDateStr(new Date(r.createdAt));
-    if (receiptDateStr < customStart || receiptDateStr > customEnd) return false;
+    const receiptDateStr = clinicDateOf(r.createdAt);
+    if (receiptDateStr < range.start || receiptDateStr > range.end) return false;
     if (!searchFilter.trim()) return true;
     const q = searchFilter.toLowerCase();
     return (
@@ -545,7 +539,7 @@ value={customEnd}
                           {r.printedAt ? "Printed" : "Unprinted"}
                         </Badge>
                       </Table.Cell>
-                      <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { hour12: true })}</Table.Cell>
+                      <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>
                       <Table.Cell textAlign="right">
                         <HStack justify="flex-end" gap="2">
                           <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setViewReceipt(r)}>
@@ -699,7 +693,7 @@ value={customEnd}
                 ) : (
                   visibleWalkIns.map((r) => (
                     <Table.Row key={r.id} _hover={{ bg: "#f9fbfa" }}>
-                      <Table.Cell fontSize="xs" whiteSpace="nowrap">{new Date(r.createdAt).toLocaleString("en-GB", { hour12: true })}</Table.Cell>
+                      <Table.Cell fontSize="xs" whiteSpace="nowrap">{new Date(r.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>
                       <Table.Cell fontWeight="800" color="#126b68">{r.receiptNumber}</Table.Cell>
                       <Table.Cell>
                         <Badge bg="#dce96f" color="#123d3b" fontWeight="800" borderRadius="full" px="2">
@@ -853,7 +847,7 @@ value={customEnd}
                     )}
                     {item.resultUploadedAt && (
                       <Text fontSize="10px" color="#94a3b8" mt="1">
-                        Entered {new Date(item.resultUploadedAt).toLocaleString("en-GB", { hour12: true })}
+                        Entered {new Date(item.resultUploadedAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}
                         {item.resultUploadedBy ? ` by ${item.resultUploadedBy}` : ""}
                       </Text>
                     )}

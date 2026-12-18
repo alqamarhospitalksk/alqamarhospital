@@ -5,6 +5,7 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faMagnifyingGlass, faPen, faPlus, faPrescriptionBottleMedical, faTag, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { clinicToday } from "../../../lib/clinic-date";
 import { MEDICINE_CATEGORIES, baseUnitsFor } from "../../../lib/medical-store-packaging";
 import { formatDate } from "../../../lib/format-date";
 
@@ -51,9 +52,9 @@ function daysUntil(dateStr: string) {
   // Compare pure calendar dates in UTC on both sides — the expiry date is stored as
   // UTC midnight, so mixing it with a local-midnight "today" can round a day off
   // depending on the timezone (e.g. UTC+5 turned "9 days" into "10 days").
+  // "Today" is the clinic's date (Pakistan, internet time), not the PC's own clock.
   const target = new Date(dateStr);
-  const now = new Date();
-  const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayUTC = Date.parse(`${clinicToday()}T00:00:00Z`);
   const targetUTC = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate());
   return Math.max(0, Math.round((targetUTC - todayUTC) / (24 * 60 * 60 * 1000)));
 }
@@ -373,7 +374,7 @@ export default function MedicineCatalogPage() {
                               .join(" · ")}
                       </Table.Cell>
                       <Table.Cell>{item.totalQuantity} {item.unit.toLowerCase()}</Table.Cell>
-                      <Table.Cell fontSize="sm">{item.nearestExpiry ? new Date(item.nearestExpiry).toLocaleDateString("en-GB") : "—"}</Table.Cell>
+                      <Table.Cell fontSize="sm">{item.nearestExpiry ? new Date(item.nearestExpiry).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }) : "—"}</Table.Cell>
                       <Table.Cell fontSize="sm">
                         {(() => {
                           const unit = item.unit.toLowerCase();
