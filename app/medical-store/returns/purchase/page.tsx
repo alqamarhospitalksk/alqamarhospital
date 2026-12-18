@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Box, Button, Field, Flex, Heading, HStack, Input, NativeSelect, Table, Text, Textarea } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faRotateLeft } from "@fortawesome/free-solid-svg-icons";
+import { faMagnifyingGlass, faRotateLeft, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
 type Supplier = { id: number; name: string };
@@ -31,6 +31,7 @@ export default function PurchaseReturnPage() {
   const [supplierId, setSupplierId] = useState("");
   const [supplierSearch, setSupplierSearch] = useState("");
   const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [medicineSearch, setMedicineSearch] = useState("");
   const [reason, setReason] = useState("");
   const [refundMode, setRefundMode] = useState<"CASH" | "CREDIT">("CASH");
   const [saving, setSaving] = useState(false);
@@ -98,10 +99,23 @@ export default function PurchaseReturnPage() {
     .flatMap((p) => p.batches)
     .filter((b) => Number(b.quantityRemaining) > 0);
 
+  // A row that already has a return quantity stays visible while searching, so nothing
+  // hidden by the filter is sent with the return without the staff member seeing it.
+  const medicineQuery = medicineSearch.trim().toLowerCase();
+  const visibleBatches = medicineQuery
+    ? availableBatches.filter(
+        (b) =>
+          Number(quantities[b.id]) > 0 ||
+          b.medicineName.toLowerCase().includes(medicineQuery) ||
+          (b.batchNumber ?? "").toLowerCase().includes(medicineQuery),
+      )
+    : availableBatches;
+
   function selectSupplier(s: Supplier) {
     setSupplierId(String(s.id));
     setSupplierSearch(s.name);
     setQuantities({});
+    setMedicineSearch("");
     setShowSupplierDropdown(false);
   }
 
@@ -134,7 +148,7 @@ export default function PurchaseReturnPage() {
         return;
       }
       toast.success(`Return ${data.return.returnNumber} recorded — PKR ${data.return.totalAmount}.`);
-      setSupplierId(""); setSupplierSearch(""); setQuantities({}); setReason(""); setRefundMode("CASH");
+      setSupplierId(""); setSupplierSearch(""); setQuantities({}); setMedicineSearch(""); setReason(""); setRefundMode("CASH");
       await load();
     } catch {
       toast.error("Unable to reach the clinic server.");
@@ -225,6 +239,29 @@ export default function PurchaseReturnPage() {
 
           {supplierId && (
             <>
+              {availableBatches.length > 0 && (
+                <Flex mb="3" gap="3" align="center" justify="space-between" flexWrap="wrap">
+                  <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w={{ base: "full", md: "360px" }}>
+                    <FontAwesomeIcon icon={faMagnifyingGlass} color="#77908b" />
+                    <Input
+                      variant="flushed"
+                      placeholder="Search medicine or batch #"
+                      value={medicineSearch}
+                      onChange={(e) => setMedicineSearch(e.target.value)}
+                    />
+                    {medicineSearch && (
+                      <Button size="xs" variant="ghost" color="#77908b" aria-label="Clear search" onClick={() => setMedicineSearch("")}>
+                        <FontAwesomeIcon icon={faXmark} />
+                      </Button>
+                    )}
+                  </HStack>
+                  <Text fontSize="xs" color="#77908b">
+                    {medicineQuery
+                      ? `Showing ${visibleBatches.length} of ${availableBatches.length} batches`
+                      : `${availableBatches.length} batches with stock`}
+                  </Text>
+                </Flex>
+              )}
               <Box overflowX="auto" mb="5">
                 <Table.Root size="sm">
                   <Table.Header>
@@ -240,8 +277,10 @@ export default function PurchaseReturnPage() {
                   <Table.Body>
                     {availableBatches.length === 0 ? (
                       <Table.Row><Table.Cell colSpan={6}><Text py="6" textAlign="center" color="#77908b">No batches with remaining stock from this supplier.</Text></Table.Cell></Table.Row>
+                    ) : visibleBatches.length === 0 ? (
+                      <Table.Row><Table.Cell colSpan={6}><Text py="6" textAlign="center" color="#77908b">No medicine from this supplier matches &ldquo;{medicineSearch.trim()}&rdquo;.</Text></Table.Cell></Table.Row>
                     ) : (
-                      availableBatches.map((b) => (
+                      visibleBatches.map((b) => (
                         <Table.Row key={b.id}>
                           <Table.Cell fontWeight="700" fontSize="sm">{b.medicineName}</Table.Cell>
                           <Table.Cell fontSize="xs" color="#556e68">{b.batchNumber || "—"}</Table.Cell>
