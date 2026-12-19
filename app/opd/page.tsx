@@ -35,7 +35,8 @@ import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
 import { type DaySchedule, formatScheduleLines } from "../../lib/doctor-availability";
-import { formatTime } from "../../lib/format-date";
+import { formatDate, formatTime } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfDates, pdfFilter, pdfMoney, pdfNum } from "../table-pdf";
 import { clinicNow } from "../../lib/clinic-date";
 
 type Patient = {
@@ -908,17 +909,58 @@ export default function OpdPage() {
                 </Box>
               </HStack>
 
-              <Input
-                placeholder="Search history by patient, MR, OPD #, or doctor..."
-                value={searchFilter}
-                onChange={(event) => {
-                  setSearchFilter(event.target.value);
-                  setHistoryPage(1);
-                }}
-                maxW="340px"
-                size="sm"
-                borderRadius="8px"
-              />
+              <HStack gap="2" w={{ base: "full", sm: "auto" }}>
+                <Input
+                  placeholder="Search history by patient, MR, OPD #, or doctor..."
+                  value={searchFilter}
+                  onChange={(event) => {
+                    setSearchFilter(event.target.value);
+                    setHistoryPage(1);
+                  }}
+                  maxW="340px"
+                  size="sm"
+                  borderRadius="8px"
+                />
+                {/* The slips the table shows, with its dates, doctor and search. */}
+                <TablePdfButton
+                  build={() => {
+                    const active = filteredHistory.filter((v) => v.status !== "RETURNED");
+                    const sum = (pick: (v: Visit) => number) => active.reduce((total, v) => total + pick(v), 0);
+                    return {
+                      title: "OPD slips",
+                      landscape: true,
+                      filter: pdfFilter([
+                        pdfDates(historyFrom, historyTo),
+                        historyDoctorId && `Doctor: ${doctors.find((d) => String(d.id) === historyDoctorId)?.name ?? ""}`,
+                        searchFilter.trim() && `Search: "${searchFilter.trim()}"`,
+                      ]),
+                      summary: [
+                        { label: "Slips", value: `${active.length}${filteredHistory.length > active.length ? ` (+${filteredHistory.length - active.length} returned)` : ""}` },
+                        { label: "Fees charged", value: `PKR ${pdfMoney(sum((v) => Number(v.consultationFee)))}` },
+                        { label: "Discounts", value: `PKR ${pdfMoney(sum((v) => Number(v.discountAmount ?? 0)))}` },
+                      ],
+                      sections: [{
+                        columns: [pdfCol("Date / time"), pdfCol("OPD #"), pdfNum("Token"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("Doctor"), pdfNum("Fee"), pdfNum("Discount"), pdfNum("Charged"), pdfCol("Method"), pdfCol("Status"), pdfCol("By")],
+                        rows: filteredHistory.map((v) => [
+                          v.createdAt ? `${formatDate(v.createdAt)} ${formatTime(v.createdAt)}` : formatDate(v.visitDate ?? ""),
+                          v.opdNumber,
+                          String(v.dailyToken),
+                          v.patient.name,
+                          v.patient.mrNumber,
+                          v.doctor.name,
+                          pdfMoney(v.listFee ?? v.consultationFee),
+                          Number(v.discountAmount ?? 0) ? pdfMoney(v.discountAmount) : "",
+                          pdfMoney(v.consultationFee),
+                          (v.paymentMethod ?? "CASH").replaceAll("_", " "),
+                          v.status === "RETURNED" ? "Returned" : "",
+                          v.generatedBy ?? "",
+                        ]),
+                        totals: ["Total (excluding returned)", "", "", "", "", "", pdfMoney(sum((v) => Number(v.listFee ?? v.consultationFee))), pdfMoney(sum((v) => Number(v.discountAmount ?? 0))), pdfMoney(sum((v) => Number(v.consultationFee))), "", "", ""],
+                      }],
+                    };
+                  }}
+                />
+              </HStack>
             </Flex>
 
             {/* Dates and doctor: how many patients each doctor saw. Today unless the desk picks other dates. */}

@@ -1,14 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Badge, Box, Button, Field, Flex, Heading, HStack, Input, NativeSelect, Table, Text, Textarea } from "@chakra-ui/react";
+import { Badge, Box, Button, Field, Flex, Heading, HStack, Input, NativeSelect, SimpleGrid, Spinner, Table, Text, Textarea } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faRotateLeft } from "@fortawesome/free-solid-svg-icons";
+import { faMagnifyingGlass, faPills, faRotateLeft, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate, formatTime } from "../../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../../table-pdf";
 
 type SaleItem = { id: number; batchId: number; name: string; quantity: string; unitPrice: string; total: string; returnedQuantity?: string };
-type Sale = { id: number; saleNumber: string; customerName: string; total: string; status?: string; items: SaleItem[] };
+type Sale = {
+  id: number;
+  saleNumber: string;
+  customerName: string;
+  mrNumber: string | null;
+  createdAt: string;
+  total: string;
+  status?: string;
+  creditStatus?: string | null;
+  billNumber?: string | null;
+  items: SaleItem[];
+};
 type ReturnHistoryItem = {
   id: number;
   returnNumber: string;
@@ -23,70 +35,84 @@ type ReturnHistoryItem = {
 };
 
 export default function SaleReturnPage() {
-  const [sales, setSales] = useState<Sale[]>([]);
+  const [results, setResults] = useState<Sale[]>([]);
+  const [searching, setSearching] = useState(false);
   const [history, setHistory] = useState<ReturnHistoryItem[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
-  const [saleId, setSaleId] = useState("");
-  const [saleSearch, setSaleSearch] = useState("");
+  const [sale, setSale] = useState<Sale | null>(null);
+  // Slip number, customer name or MR number; and a medicine name to find the slips it was sold on.
+  const [saleQuery, setSaleQuery] = useState("");
+  const [medicineQuery, setMedicineQuery] = useState("");
+  const [searchVersion, setSearchVersion] = useState(0);
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [restock, setRestock] = useState(true);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+  // Only the newest search may fill the list: an older, slower reply must not overwrite it.
+  const searchSeq = useRef(0);
 
-  // Rendered via a portal so it can never be clipped by a scrolling ancestor, matching the
-  // medicine search used on the Sell/Purchase/Adjustments pages.
-  const [showSaleDropdown, setShowSaleDropdown] = useState(false);
-  const [dropdownRect, setDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
-  const saleInputRef = useRef<HTMLInputElement | null>(null);
-
-  function openSaleSearch() {
-    const el = saleInputRef.current;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      setDropdownRect({ top: rect.bottom, left: rect.left, width: rect.width });
-    }
-    setShowSaleDropdown(true);
-  }
-
-  useEffect(() => {
-    if (!showSaleDropdown) return;
-    const close = () => setShowSaleDropdown(false);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [showSaleDropdown]);
-
-  async function load() {
+  async function loadHistory() {
     try {
-      const [saleRes, returnRes] = await Promise.all([
-        fetch("/api/medical-store/sales"),
-        fetch("/api/medical-store/sale-returns"),
-      ]);
-      const saleData = await saleRes.json();
-      const returnData = await returnRes.json();
-      // A sale that was edited is cancelled and replaced by a new one: return the new one instead.
-      if (saleRes.ok) setSales((saleData.sales ?? []).filter((s: Sale) => s.status !== "CANCELLED"));
-      if (returnRes.ok) setHistory(returnData.returns ?? []);
+      const res = await fetch("/api/medical-store/sale-returns");
+      const data = await res.json();
+      if (res.ok) setHistory(data.returns ?? []);
     } catch {
       toast.error("Unable to reach the clinic server.");
     }
   }
 
   useEffect(() => {
-    void load();
+    void loadHistory();
   }, []);
 
-  const sale = sales.find((s) => String(s.id) === saleId);
+  // The server searches every sale, so slips older than the latest 50 can be found too. With both
+  // boxes empty it lists the latest sales.
+  useEffect(() => {
+    const seq = ++searchSeq.current;
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const params = new URLSearchParams();
+        if (saleQuery.trim()) params.set("q", saleQuery.trim());
+        if (medicineQuery.trim()) params.set("medicine", medicineQuery.trim());
+        const res = await fetch(`/api/medical-store/sales?${params.toString()}`);
+        const data = await res.json();
+        if (seq !== searchSeq.current) return;
+        if (!res.ok) {
+          toast.error(data.error ?? "Unable to search sales.");
+          return;
+        }
+        // A sale that was edited is cancelled and replaced by a new one: return the new one instead.
+        setResults((data.sales ?? []).filter((s: Sale) => s.status !== "CANCELLED"));
+      } catch {
+        if (seq === searchSeq.current) toast.error("Unable to reach the clinic server.");
+      } finally {
+        if (seq === searchSeq.current) setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [saleQuery, medicineQuery, searchVersion]);
 
   function selectSale(s: Sale) {
-    setSaleId(String(s.id));
-    setSaleSearch(`${s.saleNumber} — ${s.customerName}`);
+    setSale(s);
     setQuantities({});
-    setShowSaleDropdown(false);
+  }
+
+  function clearSale() {
+    setSale(null);
+    setQuantities({});
+    setReason("");
+    setRestock(true);
+  }
+
+  const medicineNeedle = medicineQuery.trim().toLowerCase();
+  // With a medicine search, show only the lines that matched (the server also matches generic names,
+  // so fall back to every line when none of the brand names contain the text).
+  function shownItems(s: Sale) {
+    if (!medicineNeedle) return s.items;
+    const matched = s.items.filter((i) => i.name.toLowerCase().includes(medicineNeedle));
+    return matched.length > 0 ? matched : s.items;
   }
 
   async function submit() {
@@ -122,8 +148,10 @@ export default function SaleReturnPage() {
           ? `Return ${data.return.returnNumber} recorded — PKR ${data.return.totalRefund} taken off the in-patient's unpaid medicine bill (no cash handed back).`
           : `Return ${data.return.returnNumber} recorded — refund PKR ${data.return.totalRefund}.`
       );
-      setSaleId(""); setSaleSearch(""); setQuantities({}); setReason(""); setRestock(true);
-      await load();
+      clearSale();
+      // Refresh the list so the slip shows what is still returnable.
+      setSearchVersion((v) => v + 1);
+      await loadHistory();
     } catch {
       toast.error("Unable to reach the clinic server.");
     } finally {
@@ -155,62 +183,118 @@ export default function SaleReturnPage() {
             <Heading size="sm">Return Sold Medicine</Heading>
           </HStack>
 
-          <Field.Root required mb="5" maxW="420px">
-            <Field.Label fontWeight="700">Sale</Field.Label>
-            <Box position="relative">
-              <Input
-                ref={saleInputRef}
-                placeholder="Search by sale # or customer name…"
-                value={saleSearch}
-                bg={saleId ? "#f0faf7" : "white"}
-                borderColor={saleId ? "#126b68" : undefined}
-                onChange={(e) => {
-                  setSaleSearch(e.target.value);
-                  setSaleId("");
-                  openSaleSearch();
-                }}
-                onFocus={openSaleSearch}
-                onBlur={() => setTimeout(() => setShowSaleDropdown(false), 150)}
-              />
-              {showSaleDropdown && dropdownRect && createPortal(
-                <Box
-                  position="fixed"
-                  top={`${dropdownRect.top}px`}
-                  left={`${dropdownRect.left}px`}
-                  width={`${dropdownRect.width}px`}
-                  mt="1"
-                  bg="white"
-                  border="1.5px solid #126b68"
-                  borderRadius="8px"
-                  boxShadow="0 8px 24px rgba(18,59,59,0.15)"
-                  zIndex="1000"
-                >
-                  {sales.filter((s) => `${s.saleNumber} ${s.customerName}`.toLowerCase().includes(saleSearch.trim().toLowerCase())).length === 0 ? (
-                    <Box px="3" py="2"><Text fontSize="xs" color="#77908b">No sales found.</Text></Box>
-                  ) : (
-                    sales
-                      .filter((s) => `${s.saleNumber} ${s.customerName}`.toLowerCase().includes(saleSearch.trim().toLowerCase()))
-                      .map((s) => (
-                        <Box
-                          key={s.id}
-                          px="3"
-                          py="2"
-                          cursor="pointer"
-                          _hover={{ bg: "#f0faf7" }}
-                          borderBottom="1px solid #f0f4f3"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => selectSale(s)}
-                        >
-                          <Text fontSize="sm" fontWeight="700" color="#123d3b">{s.saleNumber} — {s.customerName}</Text>
-                          <Text fontSize="xs" color="#77908b">PKR {s.total}</Text>
-                        </Box>
+          {!sale ? (
+            <>
+              <SimpleGrid columns={{ base: 1, md: 2 }} gap="4" mb="4" maxW="860px">
+                <Field.Root>
+                  <Field.Label fontWeight="700">Sale slip</Field.Label>
+                  <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w="full">
+                    <FontAwesomeIcon icon={faMagnifyingGlass} color="#77908b" />
+                    <Input
+                      variant="flushed"
+                      placeholder="Store slip #, customer name or MR number"
+                      value={saleQuery}
+                      onChange={(e) => setSaleQuery(e.target.value)}
+                    />
+                    {saleQuery && (
+                      <Button size="xs" variant="ghost" color="#77908b" aria-label="Clear slip search" onClick={() => setSaleQuery("")}>
+                        <FontAwesomeIcon icon={faXmark} />
+                      </Button>
+                    )}
+                  </HStack>
+                </Field.Root>
+                <Field.Root>
+                  <Field.Label fontWeight="700">Medicine</Field.Label>
+                  <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w="full">
+                    <FontAwesomeIcon icon={faPills} color="#77908b" />
+                    <Input
+                      variant="flushed"
+                      placeholder="Medicine name, to find the slips it was sold on"
+                      value={medicineQuery}
+                      onChange={(e) => setMedicineQuery(e.target.value)}
+                    />
+                    {medicineQuery && (
+                      <Button size="xs" variant="ghost" color="#77908b" aria-label="Clear medicine search" onClick={() => setMedicineQuery("")}>
+                        <FontAwesomeIcon icon={faXmark} />
+                      </Button>
+                    )}
+                  </HStack>
+                </Field.Root>
+              </SimpleGrid>
+
+              <HStack mb="2" gap="2">
+                <Text fontSize="xs" color="#77908b">
+                  {saleQuery.trim() || medicineQuery.trim()
+                    ? `${results.length} matching slip${results.length === 1 ? "" : "s"}${results.length >= 50 ? " (latest 50 shown, narrow the search to see older ones)" : ""}`
+                    : "Latest sales. Search above to find an older slip."}
+                </Text>
+                {searching && <Spinner size="xs" color="#126b68" />}
+              </HStack>
+
+              <Box overflowX="auto" maxH="420px" overflowY="auto" border="1px solid #edf2f0" borderRadius="10px">
+                <Table.Root size="sm" stickyHeader>
+                  <Table.Header>
+                    <Table.Row bg="#fafcfb">
+                      <Table.ColumnHeader>Slip #</Table.ColumnHeader>
+                      <Table.ColumnHeader>Date</Table.ColumnHeader>
+                      <Table.ColumnHeader>Customer</Table.ColumnHeader>
+                      <Table.ColumnHeader>MR #</Table.ColumnHeader>
+                      <Table.ColumnHeader>{medicineNeedle ? "Matching medicine" : "Medicines"}</Table.ColumnHeader>
+                      <Table.ColumnHeader>Total</Table.ColumnHeader>
+                      <Table.ColumnHeader />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {results.length === 0 ? (
+                      <Table.Row>
+                        <Table.Cell colSpan={7}>
+                          <Text py="6" textAlign="center" color="#77908b">{searching ? "Searching…" : "No sale slips found."}</Text>
+                        </Table.Cell>
+                      </Table.Row>
+                    ) : (
+                      results.map((s) => (
+                        <Table.Row key={s.id} cursor="pointer" _hover={{ bg: "#f0faf7" }} onClick={() => selectSale(s)}>
+                          <Table.Cell fontWeight="800" color="#126b68" whiteSpace="nowrap">{s.saleNumber}</Table.Cell>
+                          <Table.Cell fontSize="xs" whiteSpace="nowrap">{formatDate(s.createdAt)} {formatTime(s.createdAt)}</Table.Cell>
+                          <Table.Cell fontSize="sm">
+                            {s.customerName}
+                            {s.creditStatus && (
+                              <Text fontSize="10px" fontWeight="600" color="#607d76">
+                                {s.creditStatus === "UNSETTLED" ? "In-patient credit (unpaid)" : "In-patient credit (paid)"}{s.billNumber ? ` · ${s.billNumber}` : ""}
+                              </Text>
+                            )}
+                          </Table.Cell>
+                          <Table.Cell fontSize="xs" whiteSpace="nowrap">{s.mrNumber ?? "—"}</Table.Cell>
+                          <Table.Cell fontSize="xs" color="#556e68" maxW="320px">
+                            {shownItems(s).map((i) => `${i.name} x${i.quantity}`).join(", ")}
+                          </Table.Cell>
+                          <Table.Cell fontSize="sm" whiteSpace="nowrap">PKR {s.total}</Table.Cell>
+                          <Table.Cell>
+                            <Button size="xs" bg="#126b68" color="white" _hover={{ bg: "#0d5850" }} onClick={(e) => { e.stopPropagation(); selectSale(s); }}>
+                              Select
+                            </Button>
+                          </Table.Cell>
+                        </Table.Row>
                       ))
-                  )}
-                </Box>,
-                document.body
-              )}
-            </Box>
-          </Field.Root>
+                    )}
+                  </Table.Body>
+                </Table.Root>
+              </Box>
+            </>
+          ) : (
+            <Flex mb="5" gap="3" align="center" justify="space-between" flexWrap="wrap" bg="#f0faf7" border="1px solid #126b68" borderRadius="10px" px="4" py="3">
+              <Box>
+                <Text fontWeight="800" color="#123d3b">{sale.saleNumber} — {sale.customerName}</Text>
+                <Text fontSize="xs" color="#607d76">
+                  {formatDate(sale.createdAt)} {formatTime(sale.createdAt)}
+                  {sale.mrNumber ? ` · MR ${sale.mrNumber}` : ""} · PKR {sale.total}
+                </Text>
+              </Box>
+              <Button size="sm" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={clearSale}>
+                Choose another slip
+              </Button>
+            </Flex>
+          )}
 
           {sale && (
             <>
@@ -280,9 +364,39 @@ export default function SaleReturnPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Returns</Heading>
-          </Box>
+            <TablePdfButton
+              build={() => {
+                const total = history.reduce((sum, r) => sum + Number(r.totalRefund), 0);
+                return {
+                  title: "Store sale returns",
+                  landscape: true,
+                  filter: "Latest returns on the Sale Returns page",
+                  summary: [
+                    { label: "Returns", value: String(history.length) },
+                    { label: "Cash refunded", value: `PKR ${pdfMoney(history.filter((r) => r.refundMode !== "CREDIT").reduce((sum, r) => sum + Number(r.totalRefund), 0))}` },
+                    { label: "Taken off in-patient bills", value: `PKR ${pdfMoney(history.filter((r) => r.refundMode === "CREDIT").reduce((sum, r) => sum + Number(r.totalRefund), 0))}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Date / time"), pdfCol("Return #"), pdfCol("Sale #"), pdfCol("Items"), pdfNum("Refund"), pdfCol("Refund mode"), pdfCol("Stock"), pdfCol("Reason"), pdfCol("By")],
+                    rows: history.map((r) => [
+                      `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
+                      r.returnNumber,
+                      r.saleNumber,
+                      r.items.map((i) => `${i.medicineName} x${i.quantity}`).join(", "),
+                      pdfMoney(r.totalRefund),
+                      r.refundMode === "CREDIT" ? "In-patient bill" : "Cash",
+                      r.restock ? "Restocked" : "Quarantined",
+                      r.reason,
+                      r.createdBy,
+                    ]),
+                    totals: ["Total", "", "", "", pdfMoney(total), "", "", "", ""],
+                  }],
+                };
+              }}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>

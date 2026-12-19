@@ -1,6 +1,7 @@
 "use client";
 import { DateInput } from "../date-input";
 import { formatDate } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfDates, pdfMoney, pdfNum } from "../table-pdf";
 
 import { FormEvent, useEffect, useState } from "react";
 import {
@@ -469,6 +470,40 @@ value={customEnd}
                   setLedgerTo(to);
                   setLedgerPage(1);
                   if (from && to && from <= to) void load(summaryPeriod, customStart, customEnd, from, to);
+                }}
+              />
+              {/* The payouts the ledger shows for its dates. */}
+              <TablePdfButton
+                build={() => {
+                  const sumOf = (kind: string) => transactions.filter((t) => t.category === kind).reduce((sum, t) => sum + Number(t.amount), 0);
+                  const total = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
+                  return {
+                    title: "Payout ledger",
+                    landscape: true,
+                    filter: pdfDates(ledgerFrom, ledgerTo),
+                    summary: [
+                      { label: "Payouts", value: String(transactions.length) },
+                      { label: "Doctors", value: `PKR ${pdfMoney(sumOf("DOCTOR_PAYOUT"))}` },
+                      { label: "Salaries", value: `PKR ${pdfMoney(sumOf("SALARY"))}` },
+                      { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date"), pdfCol("Kind"), pdfCol("Paid to"), pdfCol("Method"), pdfCol("Details"), pdfCol("By"), pdfNum("Amount")],
+                      rows: transactions.map((t) => [
+                        `${formatDate(t.expenseDate.slice(0, 10))} ${timeOf(t.createdAt)}`,
+                        t.category === "SALARY" ? "Salary" : "Doctor",
+                        t.doctor ?? t.employee ?? "",
+                        t.method.replaceAll("_", " "),
+                        [
+                          t.baseAmount != null ? `base ${pdfMoney(t.baseAmount)}${Number(t.incentiveAmount ?? 0) ? ` + ${pdfMoney(t.incentiveAmount)}` : ""}${Number(t.deductionAmount ?? 0) ? ` - ${pdfMoney(t.deductionAmount)}` : ""}` : "",
+                          t.note ?? "",
+                        ].filter(Boolean).join(" · "),
+                        t.createdBy ? `${t.createdBy.name} (${roleLabels[t.createdBy.role] ?? t.createdBy.role})` : "",
+                        pdfMoney(t.amount),
+                      ]),
+                      totals: ["Total", "", "", "", "", "", pdfMoney(total)],
+                    }],
+                  };
                 }}
               />
             </HStack>

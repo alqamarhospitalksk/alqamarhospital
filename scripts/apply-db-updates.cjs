@@ -581,6 +581,42 @@ const updates = [
       await conn.query("ALTER TABLE `users` ADD COLUMN `login_blocked_at` DATETIME(3) NULL");
     },
   },
+  // Same statements as prisma/migrations/20261220120000_approval_requests/migration.sql.
+  // Changes that wait for management's approval (the Approvals page; first: store record corrections). A new table only.
+  // ENGINE=InnoDB is named because some MySQL installs default to MyISAM, which ignores transactions and foreign keys,
+  // and approving a change must be all-or-nothing.
+  {
+    name: "approval requests",
+    needed: async (conn) => !(await tableExists(conn, "approval_requests")),
+    run: async (conn) => {
+      await conn.query(`CREATE TABLE \`approval_requests\` (
+        \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+        \`section\` VARCHAR(20) NOT NULL,
+        \`kind\` VARCHAR(40) NOT NULL,
+        \`entity_type\` VARCHAR(40) NOT NULL,
+        \`entity_id\` INTEGER NOT NULL,
+        \`entity_label\` VARCHAR(80) NOT NULL,
+        \`status\` VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+        \`reason\` VARCHAR(500) NOT NULL,
+        \`before_json\` TEXT NOT NULL,
+        \`changes_json\` TEXT NOT NULL,
+        \`requested_by_id\` INTEGER NOT NULL,
+        \`requested_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        \`reviewed_by_id\` INTEGER NULL,
+        \`reviewed_at\` DATETIME(3) NULL,
+        \`review_note\` VARCHAR(500) NULL,
+        INDEX \`approval_requests_section_status_idx\`(\`section\`, \`status\`),
+        INDEX \`approval_requests_entity_type_entity_id_idx\`(\`entity_type\`, \`entity_id\`),
+        INDEX \`approval_requests_requested_by_id_idx\`(\`requested_by_id\`),
+        INDEX \`approval_requests_reviewed_by_id_idx\`(\`reviewed_by_id\`),
+        PRIMARY KEY (\`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await addLinks(conn, [
+        ["approval_requests", "approval_requests_requested_by_id_fkey", "FOREIGN KEY (`requested_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["approval_requests", "approval_requests_reviewed_by_id_fkey", "FOREIGN KEY (`reviewed_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
+      ]);
+    },
+  },
 ];
 
 async function connect(ssl) {

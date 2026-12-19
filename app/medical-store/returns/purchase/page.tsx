@@ -6,6 +6,9 @@ import { Box, Button, Field, Flex, Heading, HStack, Input, NativeSelect, Table, 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faMagnifyingGlass, faRotateLeft, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate, formatTime } from "../../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../../table-pdf";
+import { EditRequestButton, StoreEditRequestDialog, StoreEditRequestsCard, useStoreEditRequests } from "../../store-edit-request";
 
 type Supplier = { id: number; name: string };
 type Batch = { id: number; medicineName: string; batchNumber: string | null; quantityReceived: string; quantityRemaining: string; purchasePrice: string; expiryDate: string };
@@ -35,6 +38,9 @@ export default function PurchaseReturnPage() {
   const [reason, setReason] = useState("");
   const [refundMode, setRefundMode] = useState<"CASH" | "CREDIT">("CASH");
   const [saving, setSaving] = useState(false);
+  // A return entered wrongly is corrected through management's approval, not changed here.
+  const editRequests = useStoreEditRequests("PURCHASE_RETURN_EDIT");
+  const [editingId, setEditingId] = useState<number | null>(null);
 
   // Rendered via a portal so it can never be clipped by a scrolling ancestor, matching the
   // medicine search used on the Sell/Purchase/Adjustments pages.
@@ -332,9 +338,38 @@ export default function PurchaseReturnPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Returns</Heading>
-          </Box>
+            <TablePdfButton
+              build={() => {
+                const total = history.reduce((sum, r) => sum + Number(r.totalAmount), 0);
+                return {
+                  title: "Purchase returns",
+                  landscape: true,
+                  filter: "Latest returns on the Purchase Returns page",
+                  summary: [
+                    { label: "Returns", value: String(history.length) },
+                    { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                    { label: "Cash refunds", value: `PKR ${pdfMoney(history.filter((r) => r.refundMode !== "CREDIT").reduce((sum, r) => sum + Number(r.totalAmount), 0))}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Date / time"), pdfCol("Return #"), pdfCol("Supplier"), pdfCol("Items"), pdfNum("Total"), pdfCol("Refund"), pdfCol("Reason"), pdfCol("By")],
+                    rows: history.map((r) => [
+                      `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
+                      r.returnNumber,
+                      r.supplier,
+                      r.items.map((i) => `${i.medicineName}${i.batchNumber ? ` [${i.batchNumber}]` : ""} x${i.quantity}`).join(", "),
+                      pdfMoney(r.totalAmount),
+                      r.refundMode === "CREDIT" ? "Deducted from balance" : "Cash refund",
+                      r.reason,
+                      r.createdBy,
+                    ]),
+                    totals: ["Total", "", "", "", pdfMoney(total), "", "", ""],
+                  }],
+                };
+              }}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -345,11 +380,12 @@ export default function PurchaseReturnPage() {
                   <Table.ColumnHeader>Total</Table.ColumnHeader>
                   <Table.ColumnHeader>Reason</Table.ColumnHeader>
                   <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader />
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {history.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">No purchase returns recorded yet.</Text></Table.Cell></Table.Row>
+                  <Table.Row><Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b">No purchase returns recorded yet.</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((r) => (
                     <Table.Row key={r.id} _hover={{ bg: "#f9fbfa" }}>
@@ -362,6 +398,7 @@ export default function PurchaseReturnPage() {
                       </Table.Cell>
                       <Table.Cell fontSize="xs" color="#556e68" maxW="200px">{r.reason}</Table.Cell>
                       <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>
+                      <Table.Cell><EditRequestButton pending={editRequests.pendingFor(r.id)} onClick={() => setEditingId(r.id)} /></Table.Cell>
                     </Table.Row>
                   ))
                 )}
@@ -417,6 +454,11 @@ export default function PurchaseReturnPage() {
             </HStack>
           </Flex>
         </Box>
+
+        <StoreEditRequestsCard requests={editRequests.requests} myId={editRequests.myId} onChanged={() => void editRequests.reload()} />
+        {editingId !== null && (
+          <StoreEditRequestDialog kind="PURCHASE_RETURN_EDIT" entityId={editingId} onClose={() => setEditingId(null)} onSent={() => void editRequests.reload()} />
+        )}
       </Box>
     </Box>
   );

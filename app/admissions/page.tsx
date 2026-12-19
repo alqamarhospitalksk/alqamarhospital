@@ -10,6 +10,7 @@ import { clinicToday } from "../../lib/clinic-date";
 import { RefreshButton } from "../refresh-button";
 import { DateInput } from "../date-input";
 import { TablePagination } from "../table-pagination";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../table-pdf";
 import { bedLabel, bedsFor, formatDateTime, pkr, statusColors, statusLabels, type Bill, type Lookups } from "./shared";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
@@ -248,6 +249,46 @@ export default function AdmissionsPage() {
         </HStack>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" boxShadow="0 2px 12px rgba(14,36,32,0.04)" overflow="hidden">
+          <Flex px="4" py="3" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3">
+            <Text fontSize="sm" fontWeight="700" color="#123d3b">{tabs.find((t) => t.key === tab)?.label ?? ""} admissions ({admissions.length})</Text>
+            {/* The admissions of the tab the table shows. */}
+            <TablePdfButton
+              build={() => {
+                const sum = (pick: (a: AdmissionRow) => number) => admissions.reduce((total, a) => total + pick(a), 0);
+                return {
+                  title: `Admissions: ${tabs.find((t) => t.key === tab)?.label ?? tab}`,
+                  landscape: true,
+                  filter: `${tabs.find((t) => t.key === tab)?.label ?? tab} (${admissions.length})`,
+                  summary: [
+                    { label: "Admissions", value: String(admissions.length) },
+                    { label: "Hospital bills", value: `PKR ${pdfMoney(sum((a) => a.bill.hospitalTotal))}` },
+                    { label: "Paid", value: `PKR ${pdfMoney(sum((a) => a.bill.hospitalPaid))}` },
+                    { label: "Balance", value: `PKR ${pdfMoney(sum((a) => a.bill.hospitalBalance))}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Admission #"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("Type"), pdfCol("Room / bed"), pdfCol("Doctor"), pdfCol("Admitted"), pdfCol("Discharged"), pdfNum("Days"), pdfNum("Hospital bill"), pdfNum("Paid"), pdfNum("Balance"), pdfNum("Store medicine"), pdfCol("Status")],
+                    rows: admissions.map((a) => [
+                      a.admissionNumber,
+                      a.patient.name,
+                      a.patient.mrNumber,
+                      a.categoryLabel,
+                      a.roomLabel,
+                      a.doctor.name,
+                      formatDateTime(a.admittedAt),
+                      formatDateTime(a.dischargedAt),
+                      String(a.bill.days),
+                      pdfMoney(a.bill.hospitalTotal),
+                      pdfMoney(a.bill.hospitalPaid),
+                      a.bill.hospitalBalance < -0.005 ? `Advance ${pdfMoney(-a.bill.hospitalBalance)}` : pdfMoney(a.bill.hospitalBalance),
+                      pdfMoney(a.bill.storeTotal) + (a.bill.storeOwed > 0.005 ? ` (${pdfMoney(a.bill.storeOwed)} unpaid)` : ""),
+                      statusLabels[a.status] ?? a.status,
+                    ]),
+                    totals: ["Total", "", "", "", "", "", "", "", "", pdfMoney(sum((a) => a.bill.hospitalTotal)), pdfMoney(sum((a) => a.bill.hospitalPaid)), pdfMoney(sum((a) => a.bill.hospitalBalance)), pdfMoney(sum((a) => a.bill.storeTotal)), ""],
+                  }],
+                };
+              }}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>

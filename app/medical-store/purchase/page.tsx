@@ -7,7 +7,10 @@ import { Box, Button, Flex, Heading, HStack, Input, NativeSelect, Table, Text } 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBoxesStacked, faPlus, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate, formatTime } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
 import { useConfirm } from "../../confirm-dialog";
+import { EditRequestButton, StoreEditRequestDialog, StoreEditRequestsCard, useStoreEditRequests } from "../store-edit-request";
 
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
 type Medicine = { id: number; name: string; unit: string; salePrice: string; packagingLevels: PackagingLevel[]; lastPurchaseCostPerPack: number | null; lastPurchaseUnitsPerPack: number | null };
@@ -90,6 +93,9 @@ export default function PurchasePage() {
   const [supplierId, setSupplierId] = useState("");
   const [lines, setLines] = useState<PurchaseLine[]>([{ ...emptyLine }]);
   const [saving, setSaving] = useState(false);
+  // A purchase entered wrongly is corrected through management's approval, not changed here.
+  const editRequests = useStoreEditRequests("PURCHASE_EDIT");
+  const [editingId, setEditingId] = useState<number | null>(null);
 
   // Rendered via a portal (see openMedicineSearch below) rather than positioned relative to
   // its own input — the input sits inside a horizontally-scrolling table (`overflowX="auto"`),
@@ -457,9 +463,37 @@ export default function PurchasePage() {
 
         {confirmDialog}
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Purchases</Heading>
-          </Box>
+            <TablePdfButton
+              build={() => {
+                const total = history.reduce((sum, p) => sum + Number(p.totalCost), 0);
+                return {
+                  title: "Purchases (stock in)",
+                  landscape: true,
+                  filter: "Latest purchases on the Purchase page",
+                  summary: [
+                    { label: "Purchases", value: String(history.length) },
+                    { label: "Total cost", value: `PKR ${pdfMoney(total)}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Date / time"), pdfCol("Purchase #"), pdfCol("Supplier"), pdfCol("Medicines (quantity received, sale price)"), pdfNum("Total cost"), pdfCol("By")],
+                    rows: history.map((p) => [
+                      `${formatDate(p.createdAt)} ${formatTime(p.createdAt)}`,
+                      p.purchaseNumber,
+                      p.supplier,
+                      p.batches
+                        .map((b) => `${b.medicineName}${b.batchNumber ? ` [${b.batchNumber}]` : ""}: ${b.packsReceived ? `${b.packsReceived} ${lower(b.receivedLevelName ?? "unit")} = ` : ""}${b.quantityReceived} ${lower(b.unit)} @ PKR ${b.salePrice}/${lower(b.unit)}`)
+                        .join("; "),
+                      pdfMoney(p.totalCost),
+                      p.createdBy,
+                    ]),
+                    totals: ["Total", "", "", "", pdfMoney(total), ""],
+                  }],
+                };
+              }}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -469,11 +503,12 @@ export default function PurchasePage() {
                   <Table.ColumnHeader>Items</Table.ColumnHeader>
                   <Table.ColumnHeader>Total Cost</Table.ColumnHeader>
                   <Table.ColumnHeader>Date</Table.ColumnHeader>
+                  <Table.ColumnHeader />
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {history.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={5}><Text py="8" textAlign="center" color="#77908b">No purchases recorded yet.</Text></Table.Cell></Table.Row>
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">No purchases recorded yet.</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((p) => (
                     <Table.Row key={p.id} _hover={{ bg: "#f9fbfa" }}>
@@ -486,6 +521,7 @@ export default function PurchasePage() {
                       </Table.Cell>
                       <Table.Cell fontWeight="800" color="#123d3b">PKR {p.totalCost}</Table.Cell>
                       <Table.Cell fontSize="sm">{new Date(p.createdAt).toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })}</Table.Cell>
+                      <Table.Cell><EditRequestButton pending={editRequests.pendingFor(p.id)} onClick={() => setEditingId(p.id)} /></Table.Cell>
                     </Table.Row>
                   ))
                 )}
@@ -541,6 +577,11 @@ export default function PurchasePage() {
             </HStack>
           </Flex>
         </Box>
+
+        <StoreEditRequestsCard requests={editRequests.requests} myId={editRequests.myId} onChanged={() => void editRequests.reload()} />
+        {editingId !== null && (
+          <StoreEditRequestDialog kind="PURCHASE_EDIT" entityId={editingId} onClose={() => setEditingId(null)} onSent={() => void editRequests.reload()} />
+        )}
       </Box>
     </Box>
   );

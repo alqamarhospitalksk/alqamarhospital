@@ -10,6 +10,7 @@ import { useConfirm } from "../../confirm-dialog";
 import { usePolling } from "../../use-polling";
 import { printSlip } from "../../cash-slip";
 import { formatDate } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../../dashboard-ui";
 
 // The store counter's end of duty, the same as the front desk's: the cash in this login's drawer since their last
@@ -241,7 +242,40 @@ export default function StoreDayClosingPage() {
           </Panel>
         </Grid>
 
-        <Panel title="My handovers" icon={faClockRotateLeft} bodyPadding={false}>
+        <Panel
+          title="My handovers"
+          icon={faClockRotateLeft}
+          bodyPadding={false}
+          action={
+            <TablePdfButton
+              build={() => {
+                const rows = data?.closings ?? [];
+                return {
+                  title: "Store day closings",
+                  filter: "My handovers",
+                  summary: [
+                    { label: "Closings", value: String(rows.length) },
+                    { label: "Handed over", value: `PKR ${pdfMoney(rows.reduce((sum, r) => sum + r.handedOver, 0))}` },
+                    { label: "Waiting for management", value: String(rows.filter((r) => r.status !== "RECEIVED").length) },
+                  ],
+                  sections: [{
+                    columns: [pdfNum("#"), pdfCol("Closed at"), pdfNum("Expected"), pdfNum("Handed over"), pdfNum("Kept"), pdfNum("Difference"), pdfCol("Status")],
+                    rows: rows.map((r) => [
+                      String(r.id),
+                      stamp(r.closedAt),
+                      pdfMoney(r.expectedCash),
+                      pdfMoney(r.handedOver),
+                      r.keptCash ? pdfMoney(r.keptCash) : "",
+                      pdfMoney(r.difference),
+                      r.status === "RECEIVED" ? `Received${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : "Waiting for management",
+                    ]),
+                    totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
+                  }],
+                };
+              }}
+            />
+          }
+        >
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>

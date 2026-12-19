@@ -8,6 +8,9 @@ import { doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { statementBeforePayout } from "../../../lib/doctor-statement";
 import { customExpenseCategories } from "../../../lib/expense-categories";
+import { adminWallet, isWalletExpense } from "../../../lib/admin-wallet";
+import { WalletShortError, assertWalletCovers } from "../../../lib/inventory-wallet";
+import { toPaisa } from "../../../lib/fixed-assets";
 
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"] as const;
 const categories = ["DOCTOR_PAYOUT", "SALARY", "LABORATORY", "ECO", "ECG", "X-RAY", "ULTRASOUND", "OT", "GENERAL"] as const;
@@ -152,7 +155,11 @@ export async function GET(request: Request) {
     }
   };
 
+  // The Expenses page shows what the admin wallet holds, since its expenses are paid from it.
+  const walletBalance = ledger === "expenses" ? (await adminWallet()).balance : null;
+
   return NextResponse.json({
+    walletBalance,
     employees: employees.map((employee) => serializeEmployee(employee, lastSalaryPayoutByEmployee.get(employee.id) ?? null)),
     doctors: rawDoctors.map((d) => ({ id: d.id, name: d.name })),
     doctorSummaries: doctorPayoutSummaries,
@@ -261,13 +268,26 @@ export async function POST(request: Request) {
 
     // A doctor's slip lists what is being paid for (earnings since the previous payout); read it before this payout is saved.
     const statement = category === "DOCTOR_PAYOUT" && doctorId !== null ? await statementBeforePayout(doctorId) : null;
-    const expense = await db.expense.create({
-      data: {
-        category, amount, method: method as "CASH", note, doctorId, employeeId,
-        baseAmount, incentiveAmount, incentiveNote, deductionAmount, deductionNote,
-        expenseDate: expenseDate ? new Date(expenseDate) : new Date(), createdById: user.id,
-      },
-    });
+    // Management pays its expenses out of the admin wallet, so the wallet must hold the amount; it is checked in
+    // the same transaction that saves the expense. Doctor and salary payouts are not taken from the wallet.
+    const fromWallet = isWalletExpense(category);
+    let expense;
+    try {
+      expense = await db.$transaction(async (tx) => {
+        if (fromWallet) await assertWalletCovers(tx, toPaisa(amount));
+        return tx.expense.create({
+          data: {
+            category, amount, method: method as "CASH", note, doctorId, employeeId,
+            baseAmount, incentiveAmount, incentiveNote, deductionAmount, deductionNote,
+            expenseDate: expenseDate ? new Date(expenseDate) : new Date(), createdById: user.id,
+            fromAdminWallet: fromWallet,
+          },
+        });
+      });
+    } catch (error) {
+      if (error instanceof WalletShortError) return NextResponse.json({ error: `${error.message} Receive the cash handed over first (Cash received), then add the expense.` }, { status: 400 });
+      throw error;
+    }
     await db.auditLog.create({ data: { action: "CREATE", entity: "Expense", entityId: String(expense.id), userId: user.id, afterJson: JSON.stringify({ category, amount, doctorId, employeeId, baseAmount, incentiveAmount, deductionAmount }) } });
     return NextResponse.json({
       expense: {

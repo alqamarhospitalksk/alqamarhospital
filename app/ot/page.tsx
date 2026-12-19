@@ -2,7 +2,8 @@
 import { DateInput, DateTimeInput } from "../date-input";
 import { useClinicToday } from "../clinic-clock";
 import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
-import { formatToday } from "../../lib/format-date";
+import { formatDate, formatToday } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfDates, pdfMoney, pdfNum } from "../table-pdf";
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -902,6 +903,43 @@ export default function OtPage() {
                   >
                     Custom
                   </Button>
+                  {/* The OT records the table shows for the chosen days. */}
+                  <TablePdfButton
+                    build={() => {
+                      const total = filteredCases.reduce((sum, c) => sum + Number(c.total), 0);
+                      const due = filteredCases.reduce((sum, c) => sum + (c.admission ? 0 : Math.max(0, c.balance ?? 0)), 0);
+                      return {
+                        title: "OT patient records",
+                        landscape: true,
+                        filter: pdfDates(rangeStart, rangeEnd),
+                        summary: [
+                          { label: "Cases", value: String(filteredCases.length) },
+                          { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                          { label: "Balance due", value: `PKR ${pdfMoney(due)}` },
+                        ],
+                        sections: [{
+                          columns: [pdfCol("Case #"), pdfCol("Date"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("Doctor"), pdfCol("Bed"), pdfCol("Status"), pdfCol("Payment"), pdfNum("Paid"), pdfNum("Total")],
+                          rows: filteredCases.map((c) => [
+                            c.caseNumber,
+                            formatDate(c.admissionDate ?? ""),
+                            c.patient.name,
+                            c.patient.mrNumber,
+                            c.doctor.name,
+                            c.roomBed.name,
+                            c.status.replaceAll("_", " "),
+                            c.admission
+                              ? `Billed with ${c.admission.admissionNumber}`
+                              : c.paymentMethod && !(c.balance && c.balance > 0)
+                                ? `Paid (${paymentMethodLabels[c.paymentMethod] ?? c.paymentMethod})`
+                                : `${c.paid && c.paid > 0 ? "Part paid" : "Balance due"}${c.balance ? `: ${pdfMoney(c.balance)} due` : ""}`,
+                            c.admission ? "" : pdfMoney(c.paid ?? 0),
+                            pdfMoney(c.total),
+                          ]),
+                          totals: ["Total", "", "", "", "", "", "", "", "", pdfMoney(total)],
+                        }],
+                      };
+                    }}
+                  />
                 </HStack>
 
                 {period === "custom" && (

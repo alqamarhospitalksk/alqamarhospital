@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
@@ -17,12 +18,32 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
-  const patientIdParam = new URL(request.url).searchParams.get("patientId");
+  const params = new URL(request.url).searchParams;
+  const patientIdParam = params.get("patientId");
   const patientId = patientIdParam ? Number(patientIdParam) : null;
   if (patientIdParam && !Number.isInteger(patientId)) return NextResponse.json({ error: "Invalid patient." }, { status: 400 });
+  // Sale Returns search: q matches the slip number, customer/patient name or MR number; medicine
+  // matches a medicine (brand or generic name) sold on the slip. Both search every sale, not only
+  // the latest 50, so an older slip can still be found. MySQL's collation makes these case-insensitive.
+  const q = (params.get("q") ?? "").trim().slice(0, 100);
+  const medicine = (params.get("medicine") ?? "").trim().slice(0, 100);
+
+  const where: Prisma.MedicineSaleWhereInput = {};
+  if (patientId) where.patientId = patientId;
+  if (q) {
+    where.OR = [
+      { saleNumber: { contains: q } },
+      { customerName: { contains: q } },
+      { patient: { is: { name: { contains: q } } } },
+      { patient: { is: { mrNumber: { contains: q } } } },
+    ];
+  }
+  if (medicine) {
+    where.items = { some: { medicineItem: { OR: [{ name: { contains: medicine } }, { genericName: { contains: medicine } }] } } };
+  }
 
   const sales = await db.medicineSale.findMany({
-    where: patientId ? { patientId } : undefined,
+    where,
     orderBy: { id: "desc" },
     take: patientId ? 10 : 50,
     include: { patient: true, items: { include: { medicineItem: true } }, payments: { take: 1 }, admission: { select: { admissionNumber: true } }, otCase: { select: { caseNumber: true } }, editedFrom: { select: { saleNumber: true } }, replacedBy: { select: { saleNumber: true }, take: 1 }, createdBy: { select: { name: true, username: true } } },

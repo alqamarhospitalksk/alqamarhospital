@@ -99,6 +99,8 @@ model User {
   receivedHandovers        OperatorDayClosing[]      @relation("OperatorClosingReceivedBy")
   admissions               Admission[]
   admissionCharges         AdmissionCharge[]
+  approvalRequests         ApprovalRequest[]         @relation("ApprovalRequestedBy")
+  approvalReviews          ApprovalRequest[]         @relation("ApprovalReviewedBy")
 
   @@map("users")
 }
@@ -1121,4 +1123,35 @@ model OwnerPayout {
 
   @@index([createdAt])
   @@map("owner_payouts")
+}
+
+// A change that waits for management's approval before it is made (the Approvals page). section groups the
+// requests into the page's tabs (STORE: corrections to store purchases, purchase returns and supplier payments;
+// more sections later). beforeJson is the record as it was when the request was made and changesJson the values
+// asked for; both are kept after review, so management can always see what was changed, by whom and why.
+// status: PENDING -> APPROVED (the change is made) | REJECTED | CANCELLED (withdrawn by whoever asked).
+model ApprovalRequest {
+  id            Int       @id @default(autoincrement())
+  section       String    @db.VarChar(20)
+  kind          String    @db.VarChar(40)
+  entityType    String    @map("entity_type") @db.VarChar(40)
+  entityId      Int       @map("entity_id")
+  entityLabel   String    @map("entity_label") @db.VarChar(80)
+  status        String    @default("PENDING") @db.VarChar(12)
+  reason        String    @db.VarChar(500)
+  beforeJson    String    @map("before_json") @db.Text
+  changesJson   String    @map("changes_json") @db.Text
+  requestedById Int       @map("requested_by_id")
+  requestedAt   DateTime  @default(now()) @map("requested_at")
+  reviewedById  Int?      @map("reviewed_by_id")
+  reviewedAt    DateTime? @map("reviewed_at")
+  reviewNote    String?   @map("review_note") @db.VarChar(500)
+  requestedBy   User      @relation("ApprovalRequestedBy", fields: [requestedById], references: [id])
+  reviewedBy    User?     @relation("ApprovalReviewedBy", fields: [reviewedById], references: [id])
+
+  @@index([section, status])
+  @@index([entityType, entityId])
+  @@index([requestedById])
+  @@index([reviewedById])
+  @@map("approval_requests")
 }

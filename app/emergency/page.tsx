@@ -30,6 +30,8 @@ import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { WALK_IN_NAME_MAX } from "../../lib/walk-in";
 import { clinicNow } from "../../lib/clinic-date";
+import { formatDate } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../table-pdf";
 
 type Patient = {
   id: number;
@@ -45,6 +47,7 @@ type HospitalSettings = { name: string; address: string | null; phone: string | 
 type Visit = {
   visitNumber: string;
   dailyToken: number;
+  visitDate?: string;
   reason: string;
   amount: string;
   paymentMethod: string;
@@ -502,17 +505,47 @@ export default function EmergencyPage() {
                 </Box>
               </HStack>
 
-              <Input
-                placeholder="Search history by patient, MR, visit #, or reason..."
-                value={searchFilter}
-                onChange={(event) => {
-                  setSearchFilter(event.target.value);
-                  setHistoryPage(1);
-                }}
-                maxW="340px"
-                size="sm"
-                borderRadius="8px"
-              />
+              <HStack gap="2" w={{ base: "full", sm: "auto" }}>
+                <Input
+                  placeholder="Search history by patient, MR, visit #, or reason..."
+                  value={searchFilter}
+                  onChange={(event) => {
+                    setSearchFilter(event.target.value);
+                    setHistoryPage(1);
+                  }}
+                  maxW="340px"
+                  size="sm"
+                  borderRadius="8px"
+                />
+                {/* The visits the table shows, with its search. */}
+                <TablePdfButton
+                  build={() => {
+                    const total = filteredHistory.reduce((sum, v) => sum + Number(v.amount), 0);
+                    return {
+                      title: "Minor emergency visits",
+                      filter: pdfFilter(["Latest visits on the Emergency page", searchFilter.trim() && `Search: "${searchFilter.trim()}"`]),
+                      summary: [
+                        { label: "Visits", value: String(filteredHistory.length) },
+                        { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                      ],
+                      sections: [{
+                        columns: [pdfCol("Date"), pdfCol("Visit #"), pdfNum("Token"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("Reason"), pdfNum("Amount"), pdfCol("Method")],
+                        rows: filteredHistory.map((v) => [
+                          formatDate(v.visitDate ?? ""),
+                          v.visitNumber,
+                          String(v.dailyToken),
+                          v.patient.name,
+                          v.patient.mrNumber,
+                          v.reason,
+                          pdfMoney(v.amount),
+                          v.paymentMethod.replaceAll("_", " "),
+                        ]),
+                        totals: ["Total", "", "", "", "", "", pdfMoney(total), ""],
+                      }],
+                    };
+                  }}
+                />
+              </HStack>
             </Flex>
           </Box>
 

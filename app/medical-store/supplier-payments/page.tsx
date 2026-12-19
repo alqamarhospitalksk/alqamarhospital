@@ -5,9 +5,12 @@ import { useEffect, useState } from "react";
 import { Box, Button, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { faCoins, faHandHoldingDollar, faTruckMedical } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
 import { clinicToday } from "../../../lib/clinic-date";
 import { StatCard } from "../../stat-card";
 import { TablePagination } from "../../table-pagination";
+import { EditRequestButton, StoreEditRequestDialog, StoreEditRequestsCard, useStoreEditRequests } from "../store-edit-request";
 
 type SupplierBalance = { id: number; name: string; active: boolean; purchased: number; paid: number; creditReturns: number; balance: number };
 type Payment = { id: number; supplierName: string; amount: string; method: string; paidOn: string; note: string | null; createdBy: string; createdAt: string };
@@ -26,6 +29,9 @@ export default function SupplierPaymentsPage() {
   const [paidOn, setPaidOn] = useState(today);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  // A payment entered wrongly is corrected through management's approval, not changed here.
+  const editRequests = useStoreEditRequests("SUPPLIER_PAYMENT_EDIT");
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [balancePage, setBalancePage] = useState(1);
   const [balancePageSize, setBalancePageSize] = useState(10);
   const [paymentPage, setPaymentPage] = useState(1);
@@ -150,9 +156,21 @@ export default function SupplierPaymentsPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Supplier Balances</Heading>
-          </Box>
+            <TablePdfButton
+              build={() => ({
+                title: "Supplier balances",
+                filter: `As of ${formatDate(today())}`,
+                summary: [{ label: "You owe", value: `PKR ${pdfMoney(suppliers.reduce((sum, s) => sum + s.balance, 0))}` }],
+                sections: [{
+                  columns: [pdfCol("Supplier"), pdfNum("Bought"), pdfNum("Paid"), pdfNum("Returns deducted"), pdfNum("You owe")],
+                  rows: suppliers.map((s) => [s.name + (s.active ? "" : " (inactive)"), pdfMoney(s.purchased), pdfMoney(s.paid), pdfMoney(s.creditReturns), s.balance < 0 ? `${pdfMoney(-s.balance)} (advance)` : pdfMoney(s.balance)]),
+                  totals: ["Total", pdfMoney(suppliers.reduce((sum, s) => sum + s.purchased, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.paid, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.creditReturns, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.balance, 0))],
+                }],
+              })}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -189,9 +207,27 @@ export default function SupplierPaymentsPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Payments</Heading>
-          </Box>
+            <TablePdfButton
+              build={() => {
+                const total = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+                return {
+                  title: "Supplier payments",
+                  filter: "Latest payments on the Supplier Payments page",
+                  summary: [
+                    { label: "Payments", value: String(payments.length) },
+                    { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Date paid"), pdfCol("Supplier"), pdfCol("Method"), pdfCol("Note"), pdfCol("By"), pdfNum("Amount")],
+                    rows: payments.map((p) => [formatDate(p.paidOn.slice(0, 10)), p.supplierName, p.method.replaceAll("_", " "), p.note ?? "", p.createdBy, pdfMoney(p.amount)]),
+                    totals: ["Total", "", "", "", "", pdfMoney(total)],
+                  }],
+                };
+              }}
+            />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -202,12 +238,13 @@ export default function SupplierPaymentsPage() {
                   <Table.ColumnHeader>Note</Table.ColumnHeader>
                   <Table.ColumnHeader>By</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Amount</Table.ColumnHeader>
+                  <Table.ColumnHeader />
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {payments.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No payments recorded yet."}</Text></Table.Cell>
+                    <Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No payments recorded yet."}</Text></Table.Cell>
                   </Table.Row>
                 ) : (
                   visiblePayments.map((p) => (
@@ -218,6 +255,7 @@ export default function SupplierPaymentsPage() {
                       <Table.Cell fontSize="xs" color="#556e68">{p.note ?? "—"}</Table.Cell>
                       <Table.Cell fontSize="xs">{p.createdBy}</Table.Cell>
                       <Table.Cell textAlign="right" fontWeight="800" color="#123d3b">{money(Number(p.amount))}</Table.Cell>
+                      <Table.Cell textAlign="right"><EditRequestButton pending={editRequests.pendingFor(p.id)} onClick={() => setEditingId(p.id)} /></Table.Cell>
                     </Table.Row>
                   ))
                 )}
@@ -226,6 +264,11 @@ export default function SupplierPaymentsPage() {
           </Box>
           <TablePagination total={payments.length} page={paymentPage} pageSize={paymentPageSize} onPageChange={setPaymentPage} onPageSizeChange={setPaymentPageSize} />
         </Box>
+
+        <StoreEditRequestsCard requests={editRequests.requests} myId={editRequests.myId} onChanged={() => void editRequests.reload()} />
+        {editingId !== null && (
+          <StoreEditRequestDialog kind="SUPPLIER_PAYMENT_EDIT" entityId={editingId} onClose={() => setEditingId(null)} onSent={() => void editRequests.reload()} />
+        )}
       </Box>
     </Box>
   );

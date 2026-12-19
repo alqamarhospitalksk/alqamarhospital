@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Flex, Grid, Heading, HStack, Table, Text } from "@chakra-ui/react";
 import { faCoins, faHourglassHalf, faSkullCrossbones } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate } from "../../../lib/format-date";
+import { clinicNow } from "../../../lib/clinic-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
 import { StatCard } from "../../stat-card";
 import { TablePagination } from "../../table-pagination";
 
@@ -157,6 +160,30 @@ export default function ExpiryTrackerPage() {
               {f.label}
             </Button>
           ))}
+          {/* The batches the table shows for the chosen filter. */}
+          <TablePdfButton
+            build={() => ({
+              title: "Expiry tracker",
+              filter: `${filters.find((f) => f.value === filter)?.label ?? ""} · as of ${formatDate(clinicNow())}`,
+              summary: [
+                { label: "Batches", value: String(shown.length) },
+                { label: "Value at cost", value: `PKR ${pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0))}` },
+              ],
+              sections: [{
+                columns: [pdfCol("Medicine"), pdfCol("Batch"), pdfCol("Expiry"), pdfCol("Status"), pdfNum("Quantity"), pdfNum("Value (cost)"), pdfCol("Supplier")],
+                rows: shown.map((b) => [
+                  b.medicineName,
+                  b.batchNumber ?? "",
+                  formatDate(b.expiryDate.slice(0, 10)),
+                  b.daysLeft < 0 ? `Expired ${-b.daysLeft} day${b.daysLeft === -1 ? "" : "s"} ago` : b.daysLeft === 0 ? "Expires today" : `${b.daysLeft} day${b.daysLeft === 1 ? "" : "s"} left`,
+                  `${b.quantity} ${b.unit.toLowerCase()}`,
+                  pdfMoney(b.costValue),
+                  b.supplierName,
+                ]),
+                totals: ["Total", "", "", "", "", pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0)), ""],
+              }],
+            })}
+          />
         </HStack>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">

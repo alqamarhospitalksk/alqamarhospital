@@ -8,6 +8,7 @@ import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { usePolling } from "../use-polling";
 import { Segmented, DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, ink, money, series, status } from "../dashboard-ui";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../table-pdf";
 
 // Management's side of the counters' day close (front desk and medical store): confirm that the cash handed over
 // was received. Only then does it go into the admin wallet (lib/admin-wallet.ts). Nothing here is income or
@@ -118,15 +119,54 @@ export default function HandoversPage() {
           iconColor={series.teal}
           bodyPadding={false}
           action={
-            <Segmented
-              options={[{ value: "PENDING", label: "Pending" }, { value: "ALL", label: "All" }]}
-              value={filter}
-              onChange={(next) => {
-                setFilter(next);
-                void reload(next);
-              }}
-              size="xs"
-            />
+            <HStack gap="2" flexWrap="wrap">
+              <Segmented
+                options={[{ value: "PENDING", label: "Pending" }, { value: "ALL", label: "All" }]}
+                value={filter}
+                onChange={(next) => {
+                  setFilter(next);
+                  void reload(next);
+                }}
+                size="xs"
+              />
+              {/* The handovers the table shows (pending, or all). */}
+              <TablePdfButton
+                build={() => {
+                  const rows = data?.handovers ?? [];
+                  const handed = rows.reduce((sum, r) => sum + r.handedOver, 0);
+                  const received = rows.filter((r) => r.status === "RECEIVED").reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
+                  return {
+                    title: "Cash received (handovers)",
+                    landscape: true,
+                    filter: filter === "PENDING" ? "Waiting to be received" : "All handovers",
+                    summary: [
+                      { label: "Handovers", value: String(rows.length) },
+                      { label: "Handed over", value: `PKR ${pdfMoney(handed)}` },
+                      { label: "Received", value: `PKR ${pdfMoney(received)}` },
+                    ],
+                    sections: [{
+                      columns: [pdfNum("#"), pdfCol("Closed at"), pdfCol("By"), pdfCol("Counter"), pdfNum("Expected"), pdfNum("Counted"), pdfNum("Difference"), pdfNum("Kept"), pdfNum("Handed over"), pdfCol("Status"), pdfCol("Received by"), pdfNum("Received"), pdfCol("Note")],
+                      rows: rows.map((r) => [
+                        String(r.id),
+                        stamp(r.closedAt),
+                        r.operator,
+                        r.counter === "STORE" ? "Store" : "Front desk",
+                        pdfMoney(r.expectedCash),
+                        pdfMoney(r.countedCash),
+                        r.difference ? pdfMoney(r.difference) : "",
+                        r.keptCash ? pdfMoney(r.keptCash) : "",
+                        pdfMoney(r.handedOver),
+                        r.status === "RECEIVED" ? "Received" : "Pending",
+                        r.receivedBy ? `${r.receivedBy}${r.receivedAt ? `, ${stamp(r.receivedAt)}` : ""}` : "",
+                        r.receivedAmount != null ? pdfMoney(r.receivedAmount) : "",
+                        [r.note, r.receivedNote].filter(Boolean).join(" / "),
+                      ]),
+                      totals: ["", "Total", "", "", "", "", pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), "", pdfMoney(handed), "", "", pdfMoney(received), ""],
+                    }],
+                  };
+                }}
+              />
+            </HStack>
           }
         >
           <Box overflowX="auto">

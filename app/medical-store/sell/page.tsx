@@ -7,6 +7,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faChevronDown, faPen, faPlus, faPrint, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { clinicDateOf, clinicNow, clinicToday } from "../../../lib/clinic-date";
+import { formatDate, formatTime } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -993,6 +995,42 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                 <option value="MONTH">Monthly</option>
               </NativeSelect.Field>
             </NativeSelect.Root>
+            {/* The sales the table shows, for its period (and edited ones only when shown). */}
+            <TablePdfButton
+              build={() => {
+                const live = filteredHistory.filter((s) => s.status !== "CANCELLED");
+                const total = live.reduce((sum, s) => sum + Number(s.total), 0);
+                const discount = live.reduce((sum, s) => sum + Number(s.discount), 0);
+                const payment = (s: SaleHistoryItem) => (s.creditStatus === "UNSETTLED" ? "Credit (unpaid)" : s.creditStatus === "SETTLED" ? "Credit (paid)" : s.paymentMethod.replaceAll("_", " "));
+                return {
+                  title: "Store bills",
+                  landscape: true,
+                  filter: pdfFilter([{ ALL: "All time", TODAY: "Today", WEEK: "This week", MONTH: "This month" }[historyRange], showEditedSales && "including edited (cancelled) sales"]),
+                  summary: [
+                    { label: "Bills", value: String(live.length) },
+                    { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                    { label: "Discounts", value: `PKR ${pdfMoney(discount)}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Date / time"), pdfCol("Sale #"), pdfNum("Token"), pdfCol("Customer"), pdfCol("MR #"), pdfCol("Medicines"), pdfNum("Discount"), pdfNum("Total"), pdfCol("Payment"), pdfCol("Status"), pdfCol("By")],
+                    rows: filteredHistory.map((s) => [
+                      `${formatDate(s.createdAt)} ${formatTime(s.createdAt)}`,
+                      s.saleNumber,
+                      String(s.dailyToken),
+                      s.customerName,
+                      s.mrNumber ?? "",
+                      s.items.map((i) => `${i.name} x${i.quantity}`).join(", "),
+                      Number(s.discount) ? pdfMoney(s.discount) : "",
+                      pdfMoney(s.total),
+                      payment(s) + (s.billNumber ? ` · ${s.billNumber}` : ""),
+                      s.status === "CANCELLED" ? `Edited${s.replacedBy ? `, replaced by ${s.replacedBy}` : ""}` : s.editedFrom ? `Replaces ${s.editedFrom}` : "",
+                      s.generatedBy ?? "",
+                    ]),
+                    totals: ["Total (excluding edited)", "", "", "", "", "", pdfMoney(discount), pdfMoney(total), "", "", ""],
+                  }],
+                };
+              }}
+            />
             </HStack>
           </Flex>
           <Box overflowX="auto">

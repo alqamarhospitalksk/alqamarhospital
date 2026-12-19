@@ -1,5 +1,6 @@
 "use client";
 import { formatDate, formatTime } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../table-pdf";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -766,17 +767,55 @@ export default function DiagnosticsPage() {
                 </Box>
               </HStack>
 
-              <Input
-                placeholder="Search history by receipt #, OPD #, patient, or doctor..."
-                value={searchFilter}
-                onChange={(event) => {
-                  setSearchFilter(event.target.value);
-                  setHistoryPage(1);
-                }}
-                maxW="360px"
-                size="sm"
-                borderRadius="8px"
-              />
+              <HStack gap="2" w={{ base: "full", sm: "auto" }}>
+                <Input
+                  placeholder="Search history by receipt #, OPD #, patient, or doctor..."
+                  value={searchFilter}
+                  onChange={(event) => {
+                    setSearchFilter(event.target.value);
+                    setHistoryPage(1);
+                  }}
+                  maxW="360px"
+                  size="sm"
+                  borderRadius="8px"
+                />
+                {/* The receipts the table shows, with its search. */}
+                <TablePdfButton
+                  build={() => {
+                    const counted = filteredHistory.filter((r) => r.status !== "CANCELLED" && r.status !== "REFUNDED");
+                    const total = counted.reduce((sum, r) => sum + Number(r.total), 0);
+                    const discount = counted.reduce((sum, r) => sum + Number(r.discount ?? 0), 0);
+                    return {
+                      title: "Test slips",
+                      landscape: true,
+                      filter: pdfFilter(["Latest receipts on the Tests page", searchFilter.trim() && `Search: "${searchFilter.trim()}"`]),
+                      summary: [
+                        { label: "Receipts", value: `${counted.length}${filteredHistory.length > counted.length ? ` (+${filteredHistory.length - counted.length} cancelled/refunded)` : ""}` },
+                        { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                        { label: "Discounts", value: `PKR ${pdfMoney(discount)}` },
+                      ],
+                      sections: [{
+                        columns: [pdfCol("Date / time"), pdfCol("Receipt #"), pdfCol("Module"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("OPD #"), pdfCol("Tests"), pdfCol("Referred by"), pdfNum("Discount"), pdfNum("Total"), pdfCol("Method"), pdfCol("Status")],
+                        rows: filteredHistory.map((r) => [
+                          r.createdAt ? `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}` : "",
+                          r.receiptNumber,
+                          `${r.module} #${r.moduleToken}`,
+                          r.patient.name,
+                          r.patient.mrNumber,
+                          r.opdNumber ?? "Walk-in",
+                          r.items.map((i) => i.name).join(", "),
+                          r.doctor.name,
+                          Number(r.discount ?? 0) ? pdfMoney(r.discount) : "",
+                          pdfMoney(r.total),
+                          r.paymentMethod.replaceAll("_", " "),
+                          r.status === "PAID" ? "" : r.status.replaceAll("_", " "),
+                        ]),
+                        totals: ["Total (excluding cancelled/refunded)", "", "", "", "", "", "", "", pdfMoney(discount), pdfMoney(total), "", ""],
+                      }],
+                    };
+                  }}
+                />
+              </HStack>
             </Flex>
           </Box>
 

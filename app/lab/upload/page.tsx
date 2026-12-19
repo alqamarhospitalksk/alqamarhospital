@@ -11,6 +11,8 @@ import { RefreshButton } from "../../refresh-button";
 import { ResultsRefreshSelect } from "../../results-refresh-interval";
 import { useClinicToday } from "../../clinic-clock";
 import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../../lib/clinic-date";
+import { formatDate, formatTime } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfDates, pdfFilter } from "../../table-pdf";
 
 type ResultItem = { id: number; name: string; done: boolean };
 type ResultReceipt = {
@@ -264,6 +266,31 @@ export default function LabUploadPage() {
                   maxW="260px"
                   size="sm"
                   borderRadius="8px"
+                />
+                {/* The receipts the table shows, with its days, status and search. */}
+                <TablePdfButton
+                  build={() => ({
+                    title: "Laboratory receipts",
+                    landscape: true,
+                    filter: pdfFilter([pdfDates(rangeStart, rangeEnd), statusFilter !== "ALL" && `Status: ${statusFilter === "DONE" ? "Done" : "Pending"}`, searchFilter.trim() && `Search: "${searchFilter.trim()}"`]),
+                    summary: [
+                      { label: "Receipts", value: String(filtered.length) },
+                      { label: "Results pending", value: String(filtered.filter((r) => r.resultStatus !== "DONE").length) },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date / time"), pdfCol("Receipt #"), pdfCol("Module"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("Doctor"), pdfCol("Tests"), pdfCol("Result")],
+                      rows: filtered.map((r) => [
+                        `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
+                        r.receiptNumber,
+                        `${r.module} #${r.moduleToken}`,
+                        r.patient.name,
+                        r.patient.mrNumber,
+                        r.doctor.name,
+                        r.items.map((i) => i.name).join(", "),
+                        r.resultStatus === "DONE" ? "Done" : `${r.items.filter((i) => i.done).length} of ${r.items.length} done`,
+                      ]),
+                    }],
+                  })}
                 />
               </HStack>
             </Flex>

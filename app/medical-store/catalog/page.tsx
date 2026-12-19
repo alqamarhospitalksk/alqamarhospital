@@ -5,7 +5,8 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faMagnifyingGlass, faPen, faPlus, faPrescriptionBottleMedical, faTag, faTrash, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
-import { clinicToday } from "../../../lib/clinic-date";
+import { TablePdfButton, pdfCol, pdfFilter, pdfNum } from "../../table-pdf";
+import { clinicNow, clinicToday } from "../../../lib/clinic-date";
 import { MEDICINE_CATEGORIES, baseUnitsFor } from "../../../lib/medical-store-packaging";
 import { formatDate } from "../../../lib/format-date";
 
@@ -334,6 +335,36 @@ export default function MedicineCatalogPage() {
                 }}
               />
             </HStack>
+            {/* The medicines the table shows, with its search: stock on hand. */}
+            <TablePdfButton
+              build={() => ({
+                title: "Medicine catalog and stock",
+                landscape: true,
+                filter: pdfFilter([`As of ${formatDate(clinicNow())}`, needle && `Search: "${search.trim()}"`]),
+                summary: [
+                  { label: "Medicines", value: String(filteredItems.length) },
+                  { label: "Out of stock", value: String(filteredItems.filter((i) => i.totalQuantity <= 0).length) },
+                  { label: "Low stock", value: String(filteredItems.filter((i) => i.lowStock).length) },
+                ],
+                sections: [{
+                  columns: [pdfCol("Medicine"), pdfCol("Generic"), pdfCol("Category"), pdfCol("Packaging"), pdfNum("Stock"), pdfCol("Nearest expiry"), pdfCol("Sale price"), pdfCol("Status")],
+                  rows: filteredItems.map((item) => {
+                    const unit = item.unit.toLowerCase();
+                    const prices = [...new Set(item.stockBatches.map((b) => b.unitPrice))];
+                    return [
+                      item.name,
+                      item.genericName ?? "",
+                      item.category,
+                      item.packagingLevels.slice().sort((a, b) => a.level - b.level).map((l) => `1 ${l.name} = ${l.cumulativeUnits} ${unit}`).join(" · "),
+                      `${item.totalQuantity} ${unit}`,
+                      item.nearestExpiry ? formatDate(item.nearestExpiry.slice(0, 10)) : "",
+                      prices.length ? prices.map((p) => `PKR ${p}/${unit}`).join(", then ") : Number(item.salePrice) > 0 ? `Last: PKR ${item.salePrice}/${unit}` : "",
+                      [!item.active && "Inactive", item.expired && "Expired", !item.expired && item.expiringSoon && "Expiring soon", item.neverStocked ? "Never purchased" : item.lowStock && "Low stock"].filter(Boolean).join(", "),
+                    ];
+                  }),
+                }],
+              })}
+            />
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">

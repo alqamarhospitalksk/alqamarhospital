@@ -54,8 +54,15 @@ export async function getCurrentUser() {
   });
 
   if (!session || session.expiresAt <= new Date() || !session.user.active) {
-    if (session) await db.session.delete({ where: { id: session.id } });
-    cookieStore.delete(SESSION_COOKIE);
+    // deleteMany: parallel requests with the same stale cookie must not fail on "record not found".
+    if (session) await db.session.deleteMany({ where: { id: session.id } });
+    // Server Components (e.g. app/page.tsx) may read cookies but not change them; Next throws there.
+    // The stale cookie is then left alone: the caller redirects to /login and the next login replaces it.
+    try {
+      cookieStore.delete(SESSION_COOKIE);
+    } catch {
+      // Not in a Route Handler or Server Action.
+    }
     return null;
   }
 

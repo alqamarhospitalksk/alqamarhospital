@@ -5,6 +5,8 @@ import { Badge, Box, Button, Flex, Heading, HStack, Table, Text } from "@chakra-
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPrint } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { formatDate } from "../../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
 import { TablePagination } from "../../table-pagination";
 import { clinicNow } from "../../../lib/clinic-date";
 
@@ -99,6 +101,33 @@ export default function ReorderListPage() {
           >
             {showNeverStocked ? "Hide never-purchased medicines" : "Also show never-purchased medicines"}
           </Button>
+          {/* The medicines the table shows (never-purchased ones only when shown). */}
+          <TablePdfButton
+            build={() => {
+              const estimated = shown.reduce((sum, i) => sum + (i.estimatedCost ?? 0), 0);
+              return {
+                title: "Reorder list",
+                filter: `As of ${formatDate(clinicNow())}${showNeverStocked ? " · including never-purchased medicines" : ""}`,
+                summary: [
+                  { label: "Medicines", value: String(shown.length) },
+                  { label: "Estimated cost", value: `PKR ${pdfMoney(estimated)}` },
+                ],
+                sections: [{
+                  columns: [pdfCol("Medicine"), pdfNum("In stock"), pdfNum("Low stock level"), pdfNum("Suggested order"), pdfCol("Last supplier"), pdfNum("Last cost / unit"), pdfNum("Estimated cost")],
+                  rows: shown.map((i) => [
+                    i.name + (i.neverStocked ? " (never purchased)" : ""),
+                    `${i.currentStock} ${i.unit.toLowerCase()}`,
+                    String(i.reorderLevel),
+                    i.suggestedQuantity != null ? String(i.suggestedQuantity) : "",
+                    i.lastSupplierName ?? "",
+                    i.lastUnitCost != null ? pdfMoney(i.lastUnitCost) : "",
+                    i.estimatedCost != null ? pdfMoney(i.estimatedCost) : "",
+                  ]),
+                  totals: ["Total", "", "", "", "", "", pdfMoney(estimated)],
+                }],
+              };
+            }}
+          />
         </HStack>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">

@@ -23,11 +23,13 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowLeft, faCoins, faPen, faTags, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { LedgerDateFilter, localDateString } from "../ledger-date-filter";
+import { TablePdfButton, pdfCol, pdfDates, pdfMoney, pdfNum } from "../table-pdf";
 
 type ExpenseTransaction = {
   id: number;
   category: string;
   amount: string;
+  fromAdminWallet?: boolean;
   method: string;
   expenseDate: string;
   note: string | null;
@@ -60,6 +62,8 @@ export default function ExpensesPage() {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [categorySaving, setCategorySaving] = useState(false);
   const [transactions, setTransactions] = useState<ExpenseTransaction[]>([]);
+  // Expenses are paid from the admin wallet; shown where an expense is recorded.
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [expenseForm, setExpenseForm] = useState(emptyExpense);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -79,6 +83,7 @@ export default function ExpensesPage() {
       return;
     }
     const custom = await loadCustomCategories();
+    setWalletBalance(typeof data.walletBalance === "number" ? data.walletBalance : null);
     setTransactions((data.expenses ?? []).filter((e: ExpenseTransaction) => expenseCategories.includes(e.category) || e.category === "INVENTORY_SALE" || custom.includes(e.category)));
   }
 
@@ -257,6 +262,38 @@ export default function ExpensesPage() {
                   if (from && to && from <= to) void load(from, to);
                 }}
               />
+              {/* The expenses the ledger shows for its dates. */}
+              <TablePdfButton
+                build={() => {
+                  const total = transactions.reduce((sum, e) => sum + Number(e.amount), 0);
+                  const byCategory = new Map<string, number>();
+                  for (const e of transactions) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + Number(e.amount));
+                  return {
+                    title: "Expense ledger",
+                    landscape: true,
+                    filter: pdfDates(ledgerFrom, ledgerTo),
+                    summary: [
+                      { label: "Entries", value: String(transactions.length) },
+                      { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                      { label: "From admin wallet", value: `PKR ${pdfMoney(transactions.filter((e) => e.fromAdminWallet).reduce((sum, e) => sum + Number(e.amount), 0))}` },
+                      { label: "By category", value: [...byCategory.entries()].map(([k, v]) => `${k.replaceAll("_", " ")} ${pdfMoney(v)}`).join(" · ") },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date"), pdfCol("Category"), pdfCol("Linked to"), pdfCol("Method"), pdfCol("Note"), pdfCol("Paid from"), pdfNum("Amount")],
+                      rows: transactions.map((e) => [
+                        formatDate(e.expenseDate.slice(0, 10)),
+                        e.category.replaceAll("_", " "),
+                        e.doctor ?? e.employee ?? "",
+                        e.method.replaceAll("_", " "),
+                        e.note ?? "",
+                        e.fromAdminWallet ? "Admin wallet" : "",
+                        pdfMoney(e.amount),
+                      ]),
+                      totals: ["Total", "", "", "", "", "", pdfMoney(total)],
+                    }],
+                  };
+                }}
+              />
             </HStack>
           </Box>
 
@@ -288,6 +325,7 @@ export default function ExpensesPage() {
                         <Badge colorPalette="purple" borderRadius="full">
                           {expense.category.replaceAll("_", " ")}
                         </Badge>
+                        {expense.fromAdminWallet && <Text fontSize="10px" color="#607d76" mt="1">From admin wallet</Text>}
                       </Table.Cell>
                       <Table.Cell fontSize="sm" color="#556e68">
                         {expense.note ?? "No note"}
@@ -403,7 +441,7 @@ export default function ExpensesPage() {
                 <Box>
                   <Heading size="sm">Record Clinic Expense</Heading>
                   <Text fontSize="xs" color="#a8c5bd">
-                    Transaction will be recorded in the clinic expense ledger.
+                    Paid from the admin wallet{walletBalance !== null ? ` (now PKR ${walletBalance.toLocaleString("en-PK", { maximumFractionDigits: 2 })})` : ""} and recorded in the expense ledger.
                   </Text>
                 </Box>
               </HStack>

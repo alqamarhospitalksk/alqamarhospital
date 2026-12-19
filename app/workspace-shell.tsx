@@ -7,7 +7,7 @@ import { startClinicClock } from "./clinic-clock";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBars, faBed, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClipboardCheck, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClipboardCheck, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -17,6 +17,7 @@ type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE";
 // title in the sidebar; a role sees only its own links and only the groups that hold them.
 const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles: Role[]; group: string }[] = [
   { label: "Dashboard", icon: faGaugeHigh, href: "/", roles: ["MANAGEMENT", "OPERATOR"], group: "Overview" },
+  { label: "Approvals", icon: faListCheck, href: "/approvals", roles: ["MANAGEMENT"], group: "Overview" },
   // Front desk
   { label: "Patients", icon: faPeopleGroup, href: "/patients", roles: ["OPERATOR"], group: "Front desk" },
   { label: "OPD desk", icon: faNotesMedical, href: "/opd", roles: ["OPERATOR"], group: "Front desk" },
@@ -180,6 +181,16 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   // One request at a time, none while the tab is hidden, and only while an operator is signed in
   // (never on the login page, where `user` from an earlier session may not be cleared yet).
   usePolling(pollRecentResults, resultsRefreshMs, { enabled: isOperator && pathname !== "/login" });
+
+  // Management sees how many changes are waiting for approval next to the Approvals link.
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  async function pollApprovals() {
+    try {
+      const res = await fetch("/api/approvals?status=PENDING&take=1");
+      if (res.ok) setPendingApprovals((await res.json()).pending ?? 0);
+    } catch { /* ignore */ }
+  }
+  usePolling(pollApprovals, 60000, { enabled: user?.role === "MANAGEMENT" && pathname !== "/login" });
 
   // A tab left open across an update keeps running the old screens until it is reloaded. Ask the server
   // which build it runs; when it is newer, show a Reload bar, and reload by itself at the next page change
@@ -380,6 +391,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                       <Text as="span" lineClamp={1} textAlign="left">
                         {item.label}
                       </Text>
+                      {item.href === "/approvals" && pendingApprovals > 0 && (
+                        <Box as="span" ml="auto" minW="20px" h="20px" px="1.5" borderRadius="full" bg="#f0a63a" color="#1d2b29" fontSize="11px" fontWeight="800" display="inline-flex" alignItems="center" justifyContent="center">
+                          {pendingApprovals}
+                        </Box>
+                      )}
                     </Button>
                   );
                 })}

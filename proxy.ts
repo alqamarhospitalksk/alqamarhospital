@@ -24,5 +24,6 @@ export const config = {
     "/reports/:path*",
     "/rooms/:path*",
     "/users/:path*",
+    "/approvals/:path*",
   ],
 };

@@ -4,6 +4,7 @@ import { roleError } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
 import { EDITABLE_EXPENSE_CATEGORIES, EXPENSE_METHODS } from "../../../../../lib/expense-edit";
 import { customExpenseCategories } from "../../../../../lib/expense-categories";
+import { WalletShortError, assertWalletCovers } from "../../../../../lib/inventory-wallet";
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
@@ -62,16 +63,26 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   // into the audit log, so the ledger shows it was checked.
   const unchanged = JSON.stringify(before) === JSON.stringify(after);
 
-  const updated = await db.$transaction(async (tx) => {
-    const row = await tx.expense.update({
-      where: { id: expenseId },
-      data: { category, amount: newAmount, method: method as "CASH", expenseDate: newDate, note: newNote },
+  // An expense paid from the admin wallet moves the wallet with it: a higher amount must still be covered by
+  // the wallet; a lower one puts the difference back by itself (the wallet adds up these expenses).
+  let updated;
+  try {
+    updated = await db.$transaction(async (tx) => {
+      const extraPaisa = Math.round(newAmount * 100) - Math.round(Number(existing.amount) * 100);
+      if (existing.fromAdminWallet && extraPaisa > 0) await assertWalletCovers(tx, extraPaisa);
+      const row = await tx.expense.update({
+        where: { id: expenseId },
+        data: { category, amount: newAmount, method: method as "CASH", expenseDate: newDate, note: newNote },
+      });
+      await tx.auditLog.create({
+        data: { action: "UPDATE", entity: "Expense", entityId: String(expenseId), userId: user.id, reason, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) },
+      });
+      return row;
     });
-    await tx.auditLog.create({
-      data: { action: "UPDATE", entity: "Expense", entityId: String(expenseId), userId: user.id, reason, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) },
-    });
-    return row;
-  });
+  } catch (error) {
+    if (error instanceof WalletShortError) return NextResponse.json({ error: `The new amount is higher, and the difference has to come from the admin wallet. ${error.message.replace("This costs", "The difference is")}` }, { status: 400 });
+    throw error;
+  }
 
   return NextResponse.json({ unchanged, expense: { ...updated, amount: updated.amount.toString(), expenseDate: updated.expenseDate.toISOString() } });
 }

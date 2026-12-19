@@ -26,7 +26,8 @@ import { TablePagination } from "../table-pagination";
 import { qualitativeLabel } from "../../lib/lab-results";
 import { useClinicToday } from "../clinic-clock";
 import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
-import { formatTime, formatToday } from "../../lib/format-date";
+import { formatDate, formatTime, formatToday } from "../../lib/format-date";
+import { TablePdfButton, pdfCol, pdfDates, pdfFilter, pdfMoney, pdfNum, type ListReport } from "../table-pdf";
 
 type ResultValue = {
   id: number;
@@ -354,6 +355,38 @@ export default function ResultsPage() {
   const walkInCollected = filteredWalkIns.reduce((sum, r) => sum + Number(r.total), 0);
   const walkInPending = filteredWalkIns.filter((r) => r.resultStatus !== "DONE").length;
 
+  // A results table as a PDF: the rows it holds on screen, with its filters.
+  function resultsPdf(title: string, list: ResultReceipt[], filter: string): ListReport {
+    const total = list.reduce((sum, r) => sum + Number(r.total), 0);
+    return {
+      title,
+      landscape: true,
+      filter,
+      summary: [
+        { label: "Receipts", value: String(list.length) },
+        { label: "Results pending", value: String(list.filter((r) => r.resultStatus !== "DONE").length) },
+        { label: "Total", value: `PKR ${pdfMoney(total)}` },
+      ],
+      sections: [{
+        columns: [pdfCol("Date / time"), pdfCol("Receipt #"), pdfCol("Module"), pdfCol("Patient"), pdfCol("MR #"), pdfCol("From"), pdfCol("Tests"), pdfCol("Result"), pdfCol("Printed"), pdfNum("Amount")],
+        rows: list.map((r) => [
+          `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
+          r.receiptNumber,
+          `${r.module} #${r.moduleToken}`,
+          r.patient.name,
+          r.patient.mrNumber,
+          r.admissionNumber ? `Admission ${r.admissionNumber}` : r.opdNumber ? `OPD ${r.opdNumber}` : "Walk-in",
+          r.items.map((i) => i.name).join(", "),
+          r.resultStatus === "DONE" ? "Done" : `${r.items.filter((i) => i.done).length} of ${r.items.length} done`,
+          r.printedAt ? `${formatDate(r.printedAt)}${r.printedBy ? ` by ${r.printedBy}` : ""}` : "",
+          pdfMoney(r.total),
+        ]),
+        totals: ["Total", "", "", "", "", "", "", "", "", pdfMoney(total)],
+      }],
+    };
+  }
+  const statusFilterLabel: Record<string, string> = { PENDING: "Pending", DONE: "Done", PRINTED: "Printed", UNPRINTED: "Unprinted" };
+
   return (
     <Box minH="100vh" bg="#eef2f0" color="#0e2420">
       <Flex as="header" className="page-header" position="sticky" top="0" zIndex="40" minH={{ base: "60px", md: "72px" }} py="3" gap="3" flexWrap="wrap" align="center" justify="space-between" px={{ base: "16px", md: "24px", xl: "32px" }} bg="rgba(255,255,255,0.92)" borderBottom="1px solid rgba(14,36,32,0.08)" boxShadow="0 1px 2px rgba(14,36,32,0.04)" style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
@@ -413,6 +446,15 @@ export default function ResultsPage() {
                   maxW="320px"
                   size="sm"
                   borderRadius="8px"
+                />
+                <TablePdfButton
+                  build={() =>
+                    resultsPdf(
+                      "Laboratory receipt history",
+                      filtered,
+                      pdfFilter([pdfDates(range.start, range.end), statusFilter !== "ALL" && `Status: ${statusFilterLabel[statusFilter] ?? statusFilter}`, searchFilter.trim() && `Search: "${searchFilter.trim()}"`]),
+                    )
+                  }
                 />
               </HStack>
             </Flex>
@@ -657,6 +699,9 @@ value={customEnd}
                   maxW="260px"
                   size="sm"
                   borderRadius="8px"
+                />
+                <TablePdfButton
+                  build={() => resultsPdf("Walk-in lab customers", filteredWalkIns, pdfFilter([pdfDates(walkInFrom, walkInTo), walkInSearch.trim() && `Search: "${walkInSearch.trim()}"`]))}
                 />
               </HStack>
             </Flex>
