@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { drawerOpening } from "./operator-drawer";
+import { STORE_KINDS, counterCashEvents, sumOf } from "./counter-cash";
 
 // The medical store's cash drawer, per store login, the same way as the front desk's (lib/operator-drawer.ts):
 // counted from the login's previous closing, starting with the cash they kept as change at that closing.
@@ -34,32 +35,19 @@ export type StoreDrawerSummary = {
 
 export async function storeDrawerSummary(userId: number, until: Date = new Date()): Promise<StoreDrawerSummary> {
   const { since, openingCash } = await drawerOpening(userId, until);
-  const inPeriod = { gt: since, lte: until };
 
-  const [taken, edits, saleReturns, supplierPayments, purchaseReturns] = await Promise.all([
-    db.payment.groupBy({
-      by: ["method", "status"],
-      // CANCELLED here is only ever a sale replaced by "Edit sale": its cash was taken all the same.
-      where: { createdById: userId, medicineSaleId: { not: null }, status: { in: ["PAID", "CANCELLED"] }, method: { not: "FREE" }, createdAt: inPeriod },
-      _sum: { amount: true },
-    }),
-    db.medicineSale.findMany({
-      where: { createdById: userId, editedFromSaleId: { not: null }, createdAt: inPeriod },
-      select: { editedFrom: { select: { payments: { where: { method: "CASH" }, select: { amount: true } } } } },
-    }),
-    // A CREDIT return only lowers what an in-patient owes; no cash leaves the drawer.
-    db.medicineSaleReturn.aggregate({ where: { createdById: userId, refundMode: "CASH", createdAt: inPeriod }, _sum: { totalRefund: true } }),
-    db.supplierPayment.aggregate({ where: { createdById: userId, method: "CASH", createdAt: inPeriod }, _sum: { amount: true } }),
-    // Stock returned to a supplier who paid it back in cash.
-    db.medicinePurchaseReturn.aggregate({ where: { createdById: userId, refundMode: "CASH", createdAt: inPeriod }, _sum: { totalAmount: true } }),
+  // The cash comes from the shared counter events (lib/counter-cash.ts), the same ones the admin wallet uses for
+  // management's own store work.
+  const [events, nonCash] = await Promise.all([
+    counterCashEvents({ userIds: [userId], since, until, kinds: STORE_KINDS }),
+    db.payment.aggregate({ where: { createdById: userId, medicineSaleId: { not: null }, status: "PAID", method: { notIn: ["CASH", "FREE"] }, createdAt: { gt: since, lte: until } }, _sum: { amount: true } }),
   ]);
 
-  const cashCollected = round2(taken.filter((row) => row.method === "CASH").reduce((sum, row) => sum + amount(row._sum.amount), 0));
-  const nonCashCollected = round2(taken.filter((row) => row.method !== "CASH" && row.status === "PAID").reduce((sum, row) => sum + amount(row._sum.amount), 0));
-  const editedOut = edits.reduce((sum, sale) => sum + (sale.editedFrom?.payments ?? []).reduce((inner, payment) => inner + amount(payment.amount), 0), 0);
-  const cashRefunds = round2(amount(saleReturns._sum.totalRefund) + editedOut);
-  const supplierPaid = round2(amount(supplierPayments._sum.amount));
-  const supplierCashBack = round2(amount(purchaseReturns._sum.totalAmount));
+  const cashCollected = round2(sumOf(events, ["STORE_TAKEN"]));
+  const nonCashCollected = round2(amount(nonCash._sum.amount));
+  const cashRefunds = round2(-sumOf(events, ["STORE_RETURN", "STORE_EDIT"]));
+  const supplierPaid = round2(-sumOf(events, ["SUPPLIER_PAID"]));
+  const supplierCashBack = round2(sumOf(events, ["SUPPLIER_BACK"]));
   const supplierCashPaid = round2(supplierPaid - supplierCashBack);
 
   return {

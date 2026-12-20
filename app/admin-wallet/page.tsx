@@ -15,7 +15,7 @@ import { clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
 
 // Every credit and debit of the admin wallet (lib/admin-wallet.ts) for a period, with the balance after each one.
 
-type Kind = "HANDOVER" | "OWNER_PAYOUT" | "EXPENSE" | "DOCTOR_PAYOUT" | "SALARY" | "INVENTORY" | "INVENTORY_SALE" | "CORRECTION";
+type Kind = "HANDOVER" | "COUNTER_CASH" | "COUNTER_REFUND" | "SUPPLIER_PAYMENT" | "SUPPLIER_REFUND" | "OWNER_PAYOUT" | "EXPENSE" | "DOCTOR_PAYOUT" | "SALARY" | "INVENTORY" | "INVENTORY_SALE" | "CORRECTION";
 type Row = { id: string; at: string; kind: Kind; description: string; credit: number; debit: number; balance: number; by: string | null };
 type Ledger = { from: string; to: string; opening: number; totalCredit: number; totalDebit: number; closing: number; currentBalance: number; rows: Row[] };
 type Period = PresetPeriod | "custom";
@@ -29,6 +29,10 @@ const periodOptions: { value: Period; label: string }[] = [
 ];
 const kindLabels: Record<Kind, string> = {
   HANDOVER: "Cash received",
+  COUNTER_CASH: "Taken at counter",
+  COUNTER_REFUND: "Handed back at counter",
+  SUPPLIER_PAYMENT: "Paid to supplier",
+  SUPPLIER_REFUND: "Supplier cash back",
   OWNER_PAYOUT: "Paid to owner",
   EXPENSE: "Expense",
   DOCTOR_PAYOUT: "Doctor payout",
@@ -89,7 +93,7 @@ export default function AdminWalletPage() {
       <DashboardHeader
         eyebrow="Finance"
         title="Admin wallet"
-        subtitle="Cash management holds: what came in (cash handed over and received, inventory sold, expenses corrected down) and what went out (expenses, doctor and salary payouts, inventory, owner payouts)."
+        subtitle="The money management holds. In: cash handed over by the counters and received, cash management takes at a counter, inventory sold, expenses corrected down. Out: expenses, doctor and salary payouts, supplier payments, inventory, owner payouts, money handed back."
         actions={<RefreshButton onRefresh={() => reload()} />}
       />
       <DashboardBody>
