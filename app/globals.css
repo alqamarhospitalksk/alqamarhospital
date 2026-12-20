@@ -110,8 +110,17 @@ div:has(> table) {
   }
 }
 
+/* Shown only on paper, e.g. a typed-in discount whose input box is hidden when printing. */
+.print-only {
+  display: none;
+}
+
 /* Print CSS setup */
 @media print {
+  .print-only {
+    display: inline !important;
+  }
+
   html,
   body {
     -webkit-print-color-adjust: exact !important;

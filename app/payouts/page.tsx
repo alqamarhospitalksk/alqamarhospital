@@ -117,6 +117,8 @@ export default function PayoutsPage() {
 
   const [payoutForm, setPayoutForm] = useState(emptyPayout);
   const [showPayoutModal, setShowPayoutModal] = useState(false);
+  // Bumped after a doctor/salary payout (paid from the admin wallet) to reload the wallet card.
+  const [walletKey, setWalletKey] = useState(0);
 
   const [saving, setSaving] = useState(false);
 
@@ -199,6 +201,7 @@ export default function PayoutsPage() {
       }
       setPayoutForm({ ...emptyPayout, expenseDate: localDateString() });
       setShowPayoutModal(false);
+      setWalletKey((key) => key + 1);
       await load();
     } catch {
       toast.error("Unable to reach the clinic server.");
@@ -255,7 +258,8 @@ export default function PayoutsPage() {
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
 
         {/* Admin wallet and paying the owner */}
-        <OwnerPayoutSection />
+        {/* Remounted after a payout, which is paid from the wallet, so its balance is fresh. */}
+        <OwnerPayoutSection key={walletKey} />
 
         {/* Doctor Split Fee Overview Table */}
         {doctorSummaries.length > 0 && (

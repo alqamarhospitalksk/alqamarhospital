@@ -617,6 +617,33 @@ const updates = [
       ]);
     },
   },
+  // Same statements as prisma/migrations/20261221120000_bill_discounts/migration.sql.
+  // Per-line discounts on admission and OT invoices. A new table only.
+  {
+    name: "bill discounts",
+    needed: async (conn) => !(await tableExists(conn, "bill_discounts")),
+    run: async (conn) => {
+      await conn.query(`CREATE TABLE \`bill_discounts\` (
+        \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+        \`admission_id\` INTEGER NULL,
+        \`ot_case_id\` INTEGER NULL,
+        \`line_key\` VARCHAR(40) NOT NULL,
+        \`label\` VARCHAR(200) NOT NULL,
+        \`amount\` DECIMAL(12, 2) NOT NULL,
+        \`created_by_id\` INTEGER NOT NULL,
+        \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        INDEX \`bill_discounts_admission_id_idx\`(\`admission_id\`),
+        INDEX \`bill_discounts_ot_case_id_idx\`(\`ot_case_id\`),
+        INDEX \`bill_discounts_created_by_id_idx\`(\`created_by_id\`),
+        PRIMARY KEY (\`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await addLinks(conn, [
+        ["bill_discounts", "bill_discounts_admission_id_fkey", "FOREIGN KEY (`admission_id`) REFERENCES `admissions`(`id`) ON DELETE CASCADE ON UPDATE CASCADE"],
+        ["bill_discounts", "bill_discounts_ot_case_id_fkey", "FOREIGN KEY (`ot_case_id`) REFERENCES `ot_cases`(`id`) ON DELETE CASCADE ON UPDATE CASCADE"],
+        ["bill_discounts", "bill_discounts_created_by_id_fkey", "FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+      ]);
+    },
+  },
 ];
 
 async function connect(ssl) {

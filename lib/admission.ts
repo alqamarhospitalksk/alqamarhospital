@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { toDateColumnBoundary } from "./date-range";
 import { serializeResultItem } from "./lab-catalog";
+import { OPERATION_DISCOUNT_KEY, checkDiscounts, otBill, refreshOtTotal, type BillLine, type DiscountInput } from "./bill-discount";
 
 // In-patient admissions: the rules shared by the operator's Admissions pages, the medical store's
 // In-patients page and the reports.
@@ -149,7 +150,7 @@ export const admissionBillInclude = {
   days: { orderBy: { chargeDate: "asc" }, include: { doctor: { select: { name: true } } } },
   charges: { orderBy: { createdAt: "asc" } },
   payments: { orderBy: { createdAt: "asc" } },
-  otCases: { orderBy: { createdAt: "asc" }, include: { doctor: { select: { name: true } }, payments: true, lineItems: true } },
+  otCases: { orderBy: { createdAt: "asc" }, include: { doctor: { select: { name: true } }, payments: true, lineItems: true, discounts: true } },
   medicineSales: {
     orderBy: { createdAt: "asc" },
     include: { items: { include: { medicineItem: { select: { name: true } } } }, returns: { select: { totalRefund: true, refundMode: true } } },
@@ -158,6 +159,7 @@ export const admissionBillInclude = {
     orderBy: { createdAt: "asc" },
     include: { items: { orderBy: { id: "asc" }, include: { resultValues: { orderBy: { sortOrder: "asc" } } } } },
   },
+  discounts: true,
 } satisfies Prisma.AdmissionInclude;
 
 // Cancelled or refunded test receipts are not on the bill.
@@ -168,9 +170,38 @@ export type AdmissionWithBill = Prisma.AdmissionGetPayload<{ include: typeof adm
 const paid = (payments: { amount: Prisma.Decimal; status: string }[]) =>
   payments.filter((p) => p.status === "PAID").reduce((sum, p) => sum + Number(p.amount), 0);
 
+const testModuleLabels: Record<string, string> = { LABORATORY: "Laboratory", "X-RAY": "X-Ray", ULTRASOUND: "Ultrasound", ECG: "ECG", ECO: "ECO" };
+const operationLineKey = (otCaseId: number) => `${OPERATION_DISCOUNT_KEY}:${otCaseId}`;
+
+// The hospital bill's lines (the invoice statement), each with the discount given on it. A linked
+// operation's discount lives on its OT case (so its own total and the OT income stay right); every
+// other line's lives on the admission. A discount never exceeds its line, even after the line shrank
+// (a doctor day unticked, a rate corrected).
+function admissionLines(admission: AdmissionWithBill): BillLine[] {
+  const days = admission.days.length;
+  const visited = admission.days.filter((d) => d.doctorVisited).length;
+  const stored = new Map<string, number>();
+  for (const d of admission.discounts) stored.set(d.lineKey, round2((stored.get(d.lineKey) ?? 0) + Number(d.amount)));
+  const own = (key: string, label: string, amount: number): BillLine => ({ key, label, amount: round2(amount), discount: Math.min(stored.get(key) ?? 0, round2(amount)) });
+  return [
+    own("ROOM", `Room (${days} day${days === 1 ? "" : "s"})`, admission.days.reduce((sum, d) => sum + Number(d.roomRate), 0)),
+    own("DOCTOR", `Doctor visits (${visited} of ${days} days)`, admission.days.filter((d) => d.doctorVisited).reduce((sum, d) => sum + Number(d.doctorFee), 0)),
+    own("TECHNICIAN", "Technician", admission.days.reduce((sum, d) => sum + Number(d.technicianFee), 0)),
+    ...admission.charges.map((c) => own(`CHARGE:${c.id}`, c.description, Number(c.amount))),
+    ...admission.otCases.filter((c) => c.status !== "CANCELLED").map((c) => {
+      const discount = otBill(c).discount;
+      return { key: operationLineKey(c.id), label: `Operation ${c.caseNumber}${c.procedureName ? ` — ${c.procedureName}` : ""}`, amount: round2(Number(c.total) + discount), discount };
+    }),
+    ...admission.diagnosticReceipts
+      .filter((r) => BILLED_TEST_STATUSES.includes(r.status))
+      .map((r) => own(`TEST:${r.id}`, `${testModuleLabels[r.module] ?? r.module} ${r.receiptNumber}: ${r.items.map((i) => i.nameAtSale).join(", ")}`, Number(r.total))),
+  ];
+}
+
 // The bill has two independent parts, kept apart so both sets of books stay right:
 //  - hospital: room, doctor visits (days the doctor came), technician, extra charges and linked
-//    operations, paid through the operator (Payment.admissionId / the operation's own payments);
+//    operations, paid through the operator (Payment.admissionId / the operation's own payments),
+//    less the discounts given on its lines;
 //  - medical store: medicine issued on credit, which becomes store income only when the store
 //    marks it paid. Medicine returned before that only lowers what is owed.
 export function admissionBill(admission: AdmissionWithBill) {
@@ -179,10 +210,15 @@ export function admissionBill(admission: AdmissionWithBill) {
   const technicianTotal = admission.days.reduce((sum, d) => sum + Number(d.technicianFee), 0);
   const extrasTotal = admission.charges.reduce((sum, c) => sum + Number(c.amount), 0);
   const operations = admission.otCases.filter((c) => c.status !== "CANCELLED");
+  // An operation's total is already after its discount.
   const operationsTotal = operations.reduce((sum, c) => sum + Number(c.total), 0);
   // Lab and other diagnostic tests ordered during the stay (no payment at the counter; billed here).
   const testsTotal = admission.diagnosticReceipts.filter((r) => BILLED_TEST_STATUSES.includes(r.status)).reduce((sum, r) => sum + Number(r.total), 0);
-  const hospitalTotal = round2(roomTotal + doctorTotal + technicianTotal + extrasTotal + operationsTotal + testsTotal);
+  const lines = admissionLines(admission);
+  const discountTotal = round2(lines.reduce((sum, l) => sum + l.discount, 0));
+  const grossTotal = round2(lines.reduce((sum, l) => sum + l.amount, 0));
+  const ownDiscount = round2(lines.filter((l) => !l.key.startsWith(`${OPERATION_DISCOUNT_KEY}:`)).reduce((sum, l) => sum + l.discount, 0));
+  const hospitalTotal = round2(roomTotal + doctorTotal + technicianTotal + extrasTotal + operationsTotal + testsTotal - ownDiscount);
   // Admission payments include a negative row when an excess advance was handed back.
   const hospitalPaid = round2(paid(admission.payments) + operations.reduce((sum, c) => sum + paid(c.payments), 0));
 
@@ -198,6 +234,10 @@ export function admissionBill(admission: AdmissionWithBill) {
     extrasTotal: round2(extrasTotal),
     operationsTotal: round2(operationsTotal),
     testsTotal: round2(testsTotal),
+    lines,
+    // The hospital bill before discounts, and all discounts on it (the operations' included).
+    grossTotal,
+    discountTotal,
     hospitalTotal,
     hospitalPaid,
     // Negative = the patient paid more than the bill (an advance), to be handed back before discharge.
@@ -318,6 +358,8 @@ export function serializeAdmission(admission: AdmissionWithBill) {
       procedureAt: c.procedureAt,
       doctorName: c.doctor.name,
       total: money(c.total),
+      // Given on this admission's invoice; `total` is already after it.
+      discount: otBill(c).discount,
       breakdown: {
         theaterFee: money(c.theaterFee),
         doctorFee: money(c.doctorFee),
@@ -362,6 +404,9 @@ export function serializeAdmission(admission: AdmissionWithBill) {
       extrasTotal: bill.extrasTotal,
       operationsTotal: bill.operationsTotal,
       testsTotal: bill.testsTotal,
+      lines: bill.lines,
+      grossTotal: bill.grossTotal,
+      discountTotal: bill.discountTotal,
       hospitalTotal: bill.hospitalTotal,
       hospitalPaid: bill.hospitalPaid,
       hospitalBalance: bill.hospitalBalance,
@@ -370,4 +415,24 @@ export function serializeAdmission(admission: AdmissionWithBill) {
       storeByPurpose: bill.storeByPurpose,
     },
   };
+}
+
+// Saves the discounts typed against the hospital bill's lines (all of them: a line left out gets no
+// discount). An operation's discount goes on its OT case, whose total is then recomputed. Returns
+// what was given, for the audit log.
+export async function saveAdmissionDiscounts(client: Prisma.TransactionClient, admissionId: number, inputs: DiscountInput[], userId: number) {
+  const full = await client.admission.findUniqueOrThrow({ where: { id: admissionId }, include: admissionBillInclude });
+  const lines = admissionBill(full).lines;
+  const rows = checkDiscounts(inputs, lines);
+  const operationPrefix = `${OPERATION_DISCOUNT_KEY}:`;
+  await client.billDiscount.deleteMany({ where: { admissionId } });
+  const own = rows.filter((r) => !r.lineKey.startsWith(operationPrefix));
+  if (own.length) await client.billDiscount.createMany({ data: own.map((r) => ({ ...r, admissionId, createdById: userId })) });
+  for (const operation of full.otCases.filter((c) => c.status !== "CANCELLED")) {
+    const row = rows.find((r) => r.lineKey === operationLineKey(operation.id));
+    await client.billDiscount.deleteMany({ where: { otCaseId: operation.id, lineKey: OPERATION_DISCOUNT_KEY } });
+    if (row) await client.billDiscount.create({ data: { otCaseId: operation.id, lineKey: OPERATION_DISCOUNT_KEY, label: row.label, amount: row.amount, createdById: userId } });
+    await refreshOtTotal(client, operation.id);
+  }
+  return { discounts: rows.map((r) => ({ line: r.label, amount: r.amount })), discountTotal: round2(rows.reduce((sum, r) => sum + r.amount, 0)) };
 }

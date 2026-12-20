@@ -8,7 +8,7 @@ import { doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { statementBeforePayout } from "../../../lib/doctor-statement";
 import { customExpenseCategories } from "../../../lib/expense-categories";
-import { adminWallet, isWalletExpense } from "../../../lib/admin-wallet";
+import { adminWallet } from "../../../lib/admin-wallet";
 import { WalletShortError, assertWalletCovers } from "../../../lib/inventory-wallet";
 import { toPaisa } from "../../../lib/fixed-assets";
 
@@ -268,24 +268,26 @@ export async function POST(request: Request) {
 
     // A doctor's slip lists what is being paid for (earnings since the previous payout); read it before this payout is saved.
     const statement = category === "DOCTOR_PAYOUT" && doctorId !== null ? await statementBeforePayout(doctorId) : null;
-    // Management pays its expenses out of the admin wallet, so the wallet must hold the amount; it is checked in
-    // the same transaction that saves the expense. Doctor and salary payouts are not taken from the wallet.
-    const fromWallet = isWalletExpense(category);
+    // Management pays everything it records here out of the admin wallet (expenses, and doctor and salary payouts),
+    // so the wallet must hold the amount; it is checked in the same transaction that saves the expense.
     let expense;
     try {
       expense = await db.$transaction(async (tx) => {
-        if (fromWallet) await assertWalletCovers(tx, toPaisa(amount));
+        await assertWalletCovers(tx, toPaisa(amount));
         return tx.expense.create({
           data: {
             category, amount, method: method as "CASH", note, doctorId, employeeId,
             baseAmount, incentiveAmount, incentiveNote, deductionAmount, deductionNote,
             expenseDate: expenseDate ? new Date(expenseDate) : new Date(), createdById: user.id,
-            fromAdminWallet: fromWallet,
+            fromAdminWallet: true,
           },
         });
       });
     } catch (error) {
-      if (error instanceof WalletShortError) return NextResponse.json({ error: `${error.message} Receive the cash handed over first (Cash received), then add the expense.` }, { status: 400 });
+      if (error instanceof WalletShortError) {
+        const what = category === "DOCTOR_PAYOUT" || category === "SALARY" ? "record the payout" : "add the expense";
+        return NextResponse.json({ error: `${error.message} Receive the cash handed over first (Cash received), then ${what}.` }, { status: 400 });
+      }
       throw error;
     }
     await db.auditLog.create({ data: { action: "CREATE", entity: "Expense", entityId: String(expense.id), userId: user.id, afterJson: JSON.stringify({ category, amount, doctorId, employeeId, baseAmount, incentiveAmount, deductionAmount }) } });

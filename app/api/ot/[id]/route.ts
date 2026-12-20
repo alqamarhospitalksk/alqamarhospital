@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { creditNet, creditOwed, operationPaidByAdmission } from "../../../../lib/admission";
+import { checkDiscounts, otBill, parseDiscounts, refreshOtTotal } from "../../../../lib/bill-discount";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const paymentMethods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
@@ -14,19 +15,7 @@ const itemPaymentMethods = [...paymentMethods, "DUE"];
 const paidSoFar = (payments: { amount: unknown; status?: string }[]) =>
   payments.filter((p) => p.status === undefined || p.status === "PAID").reduce((sum, p) => sum + Number(p.amount), 0);
 const round2 = (value: number) => Math.round(value * 100) / 100;
-
-function caseTotal(otCase: { doctorFee: unknown; theaterFee: unknown; anesthesiaFee: unknown; roomFee: unknown; hospitalFee: unknown; otMedicineFee: unknown; homeMedicineFee: unknown }, lineItemsTotal: number) {
-  return (
-    Number(otCase.doctorFee) +
-    Number(otCase.theaterFee) +
-    Number(otCase.anesthesiaFee) +
-    Number(otCase.roomFee) +
-    Number(otCase.hospitalFee) +
-    Number(otCase.otMedicineFee) +
-    Number(otCase.homeMedicineFee) +
-    lineItemsTotal
-  );
-}
+const OPEN_STATUSES = ["BOOKED", "IN_PROGRESS", "READY_FOR_DISCHARGE"];
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -44,6 +33,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       doctor: true,
       roomBed: true,
       lineItems: { orderBy: { createdAt: "asc" } },
+      discounts: true,
       payments: { orderBy: { createdAt: "desc" } },
       admission: { select: { admissionNumber: true, status: true, dischargedAt: true } },
       medicineSales: { orderBy: { createdAt: "asc" }, include: { returns: { select: { totalRefund: true, refundMode: true } }, items: { include: { medicineItem: { select: { name: true } } } } } },
@@ -80,6 +70,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     otCase: {
       ...caseFields,
       roomBed: { name: otCase.roomLabel ?? otCase.roomBed?.name ?? "—" },
+      // The invoice's lines with their discounts; `total` is the bill after them.
+      bill: otBill(otCase),
       storeMedicines,
       storeTotal: round2(storeMedicines.reduce((sum, m) => sum + m.amount, 0)),
       storeOwed: round2(medicineSales.reduce((sum, s) => sum + creditOwed(s), 0)),
@@ -95,16 +87,31 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const caseId = Number((await context.params).id);
   const body = await request.json().catch(() => null);
   const action = text(body?.action).toUpperCase();
-  if (!Number.isInteger(caseId) || !["CONSUME", "READY_FOR_DISCHARGE", "DISCHARGE", "RECORD_PAYMENT"].includes(action)) return NextResponse.json({ error: "Invalid OT action." }, { status: 400 });
+  if (!Number.isInteger(caseId) || !["CONSUME", "READY_FOR_DISCHARGE", "DISCHARGE", "RECORD_PAYMENT", "SET_DISCOUNTS"].includes(action)) return NextResponse.json({ error: "Invalid OT action." }, { status: 400 });
 
   try {
     const result = await db.$transaction(async (transaction) => {
-      const otCase = await transaction.otCase.findUnique({ where: { id: caseId }, include: { patient: true, doctor: true, roomBed: true, lineItems: true, payments: true, admission: { select: { admissionNumber: true } } } });
+      const otCase = await transaction.otCase.findUnique({ where: { id: caseId }, include: { patient: true, doctor: true, roomBed: true, lineItems: true, discounts: true, payments: true, admission: { select: { admissionNumber: true } } } });
       if (!otCase) throw new Error("OT case not found.");
       // An operation added from an admission is paid and discharged on that admission's bill only,
       // so its money is never collected twice or in two places.
       if (otCase.admission && ["RECORD_PAYMENT", "READY_FOR_DISCHARGE", "DISCHARGE"].includes(action)) {
         throw new Error(`This operation is billed with admission ${otCase.admission.admissionNumber}. Take payments and discharge from the Admissions page.`);
+      }
+      if (otCase.admission && action === "SET_DISCOUNTS") {
+        throw new Error(`This operation is billed with admission ${otCase.admission.admissionNumber}. Give the discount on the admission's invoice.`);
+      }
+
+      if (action === "SET_DISCOUNTS") {
+        if (!OPEN_STATUSES.includes(otCase.status)) throw new Error("This case is closed; its bill can no longer be discounted.");
+        // Every line is sent; a line left out gets no discount.
+        const rows = checkDiscounts(parseDiscounts(body?.discounts), otBill(otCase).lines);
+        await transaction.billDiscount.deleteMany({ where: { otCaseId: caseId } });
+        if (rows.length) await transaction.billDiscount.createMany({ data: rows.map((r) => ({ ...r, otCaseId: caseId, createdById: user.id })) });
+        // A discount only lowers the bill; it never records money. If the family has now paid more than the
+        // bill, the excess is handed back at discharge.
+        const { otCase: updatedCase, bill } = await refreshOtTotal(transaction, caseId);
+        return { kind: action, case: updatedCase, discounts: rows.map((r) => ({ line: r.label, amount: r.amount })), discountTotal: bill.discount };
       }
       if (otCase.admission && action === "CONSUME" && text(body?.paymentMethod).toUpperCase() !== "DUE") {
         throw new Error(`This operation is billed with admission ${otCase.admission.admissionNumber}. Add the item as Due — it is collected on the admission bill.`);
@@ -160,9 +167,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             },
           });
         }
-        const lineItemsTotal = otCase.lineItems.reduce((sum, item) => sum + Number(item.total), 0) + Number(lineItem.total);
-        const total = caseTotal(otCase, lineItemsTotal);
-        const updatedCase = await transaction.otCase.update({ where: { id: caseId }, data: { status: "IN_PROGRESS", total } });
+        const { otCase: updatedCase } = await refreshOtTotal(transaction, caseId, { status: "IN_PROGRESS" });
         return { kind: action, case: updatedCase, item: lineItem };
       }
 
@@ -176,26 +181,53 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       const dischargeDate = new Date();
       // Room charge is a manually-entered amount from admission, not a per-day rate — no recalculation here.
       // Payment itself was already collected and recorded at admission; discharge only finalizes the case.
-      const lineItemsTotal = otCase.lineItems.reduce((sum, item) => sum + Number(item.total), 0);
-      const total = caseTotal(otCase, lineItemsTotal);
-      // A patient cannot leave with money still owed: the balance must be collected first.
-      const outstanding = round2(Number(total) - paidSoFar(otCase.payments));
-      if (outstanding > 0.005) throw new Error(`PKR ${outstanding} is still due. Collect the payment before discharging this patient.`);
+      const total = otBill(otCase).total;
       // Medicine the store issued to this patient must be paid at the store first (the store marks it paid).
       const credit = await transaction.medicineSale.findMany({ where: { otCaseId: caseId, creditStatus: "UNSETTLED" }, include: { returns: { select: { totalRefund: true, refundMode: true } } } });
       const storeOwed = round2(credit.reduce((sum, s) => sum + creditOwed(s), 0));
       if (storeOwed > 0.005) throw new Error(`The medical store has not yet been paid PKR ${storeOwed} for this patient's medicine. Pay the store; once it marks it paid, the patient can be discharged.`);
+      // The bill is settled here: the final bill dialog collects what is still due (or hands back what was paid
+      // over the bill, e.g. after a discount) with the method chosen, in the same step as the discharge.
+      const outstanding = round2(Number(total) - paidSoFar(otCase.payments));
+      let settled: { amount: number; method: string } | null = null;
+      if (Math.abs(outstanding) > 0.005) {
+        const settleMethod = text(body?.settleMethod).toUpperCase();
+        if (!paymentMethods.includes(settleMethod)) {
+          throw new Error(outstanding > 0 ? `PKR ${outstanding} is still due. Collect it before discharging this patient.` : `The patient paid PKR ${-outstanding} more than the bill. Choose how it is handed back.`);
+        }
+        await transaction.payment.create({
+          data: {
+            amount: outstanding,
+            method: settleMethod as "CASH",
+            status: "PAID",
+            note: outstanding > 0 ? `OT final payment — ${otCase.caseNumber}` : `OT excess handed back at discharge — ${otCase.caseNumber}`,
+            otCaseId: caseId,
+            createdById: user.id,
+          },
+        });
+        settled = { amount: outstanding, method: settleMethod };
+      }
       // Credit sales whose medicine was all returned owe nothing; close them too.
       if (credit.length) await transaction.medicineSale.updateMany({ where: { id: { in: credit.map((s) => s.id) } }, data: { creditStatus: "SETTLED", settledAt: dischargeDate } });
       const updatedCase = await transaction.otCase.update({ where: { id: caseId }, data: { status: "DISCHARGED", dischargeDate, total }, include: { patient: true, doctor: true, roomBed: true, lineItems: true } });
-      return { kind: action, case: updatedCase };
+      return { kind: action, case: updatedCase, settled };
     });
 
     const paymentMethod = "payment" in result ? result.payment?.method : undefined;
     const amountPaid = "amountPaid" in result ? result.amountPaid : undefined;
     const balanceAfter = "balanceAfter" in result ? result.balanceAfter : undefined;
-    await db.auditLog.create({ data: { action: result.kind === "DISCHARGE" ? "UPDATE" : "CREATE", entity: "OtCase", entityId: String(caseId), userId: user.id, afterJson: JSON.stringify({ action: result.kind, caseNumber: result.case.caseNumber, paymentMethod, amountPaid }) } });
-    return NextResponse.json({ result: { action: result.kind, caseNumber: result.case.caseNumber, status: result.case.status, total: result.case.total.toString(), paymentMethod, amountPaid, balanceAfter } });
+    const discountAudit = "discounts" in result ? { discounts: result.discounts, discountTotal: result.discountTotal } : "settled" in result ? { settled: result.settled } : {};
+    await db.auditLog.create({
+      data: {
+        action: result.kind === "SET_DISCOUNTS" ? "DISCOUNT" : result.kind === "DISCHARGE" ? "UPDATE" : "CREATE",
+        entity: "OtCase",
+        entityId: String(caseId),
+        userId: user.id,
+        reason: result.kind === "SET_DISCOUNTS" ? text(body?.reason) || null : null,
+        afterJson: JSON.stringify({ action: result.kind, caseNumber: result.case.caseNumber, paymentMethod, amountPaid, ...discountAudit }),
+      },
+    });
+    return NextResponse.json({ result: { action: result.kind, caseNumber: result.case.caseNumber, status: result.case.status, total: result.case.total.toString(), paymentMethod, amountPaid, balanceAfter, ...discountAudit } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to update OT case." }, { status: 409 });
   }

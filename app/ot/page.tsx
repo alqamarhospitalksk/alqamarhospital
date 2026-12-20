@@ -29,6 +29,7 @@ import {
   faCheck,
   faClipboardList,
   faFlask,
+  faMoneyBillWave,
   faPlus,
   faPrint,
   faXmark,
@@ -65,13 +66,22 @@ type OtCase = {
   // From /api/ot/all: what has been paid so far and what is still outstanding.
   paid?: number;
   balance?: number;
+  // Paid more than the bill (e.g. a discount after paying): handed back at discharge.
+  excess?: number;
   // Set when the operation was added from an admission: paid and discharged on that admission.
   admission?: { id: number; admissionNumber: string } | null;
   // Medicine the medical store issued to this patient (paid at the store, not part of `total`).
   storeTotal?: number;
   storeOwed?: number;
   storeMedicines?: { saleNumber: string; purpose: string; items: string; amount: number; paid: boolean }[];
+  // From /api/ot/[id]: the invoice's lines with their discounts (`total` is the bill after them).
+  bill?: OtBill;
 };
+type OtBillLine = { key: string; label: string; amount: number; discount: number };
+type OtBill = { lines: OtBillLine[]; gross: number; operationDiscount: number; discount: number; total: number };
+
+const fmtPkr = (value: number) => value.toLocaleString("en-PK", { maximumFractionDigits: 2 });
+const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const paymentMethodLabels: Record<string, string> = {
   CASH: "Cash",
@@ -118,7 +128,8 @@ export default function OtPage() {
   const [roomFee, setRoomFee] = useState("");
   const [hospitalFee, setHospitalFee] = useState("");
   const [recommendations, setRecommendations] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("");
+  // Advance taken at booking (optional, as on an admission) and how it was paid.
+  const [paymentMethod, setPaymentMethod] = useState("CASH");
   // Amount handed over at admission; empty = the whole bill. Less than the bill = an advance.
   const [paidNow, setPaidNow] = useState("");
 
@@ -126,6 +137,12 @@ export default function OtPage() {
   const [showDischargeBillModal, setShowDischargeBillModal] = useState(false);
   const [dischargeBillCase, setDischargeBillCase] = useState<OtCase | null>(null);
   const [invoiceMode, setInvoiceMode] = useState<"admission" | "discharge">("admission");
+  // Discount typed against each invoice line (by line key), and how an excess is handed back.
+  const [discountDraft, setDiscountDraft] = useState<Record<string, string>>({});
+  const [savingDiscount, setSavingDiscount] = useState(false);
+  // Discharge & Bill: the final bill of the case being discharged, and how the rest is paid / handed back.
+  const [settleCase, setSettleCase] = useState<OtCase | null>(null);
+  const [settleMethod, setSettleMethod] = useState("CASH");
   const [showAdmitModal, setShowAdmitModal] = useState(false);
   const [medicineCase, setMedicineCase] = useState<OtCase | null>(null);
   const [recordPaymentCase, setRecordPaymentCase] = useState<OtCase | null>(null);
@@ -136,7 +153,8 @@ export default function OtPage() {
   const [itemDescription, setItemDescription] = useState("");
   const [itemCategory, setItemCategory] = useState("OTHER");
   const [itemUnitPrice, setItemUnitPrice] = useState("");
-  const [itemPaymentMethod, setItemPaymentMethod] = useState("CASH");
+  // Items go on the bill as Due by default; the family pays with Collect payment or at discharge.
+  const [itemPaymentMethod, setItemPaymentMethod] = useState("DUE");
   const [quantity, setQuantity] = useState("1");
   const [saving, setSaving] = useState(false);
 
@@ -183,6 +201,31 @@ export default function OtPage() {
     } catch { /* ignore */ }
   }
 
+  // Discharge & Bill: shows the final bill first, so what is still due is collected (or an excess handed back)
+  // with the discharge.
+  async function openSettle(caseId: number) {
+    try {
+      const response = await fetch(`/api/ot/${caseId}`);
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to load the bill.");
+        return;
+      }
+      setSettleMethod("CASH");
+      setSettleCase(data.otCase);
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    }
+  }
+
+  // Shows the invoice, with each line's saved discount in its box.
+  function openInvoice(otCase: OtCase, mode: "admission" | "discharge") {
+    setDischargeBillCase(otCase);
+    setDiscountDraft(Object.fromEntries((otCase.bill?.lines ?? []).map((line) => [line.key, line.discount > 0 ? String(line.discount) : ""])));
+    setInvoiceMode(mode);
+    setShowDischargeBillModal(true);
+  }
+
   async function viewInvoice(caseId: number, status: string) {
     try {
       // Just a view — nothing is marked as "given" here. That only happens when the
@@ -194,11 +237,9 @@ export default function OtPage() {
         toast.error(data.error ?? "Unable to load the OT invoice.");
         return;
       }
-      setDischargeBillCase(data.otCase);
       // Always the complete invoice — every charge, extra medicine included — never just the
       // newest items. Discharged cases show the final discharge bill.
-      setInvoiceMode(status === "DISCHARGED" ? "discharge" : "admission");
-      setShowDischargeBillModal(true);
+      openInvoice(data.otCase, status === "DISCHARGED" ? "discharge" : "admission");
     } catch {
       toast.error("Unable to load the OT invoice.");
     }
@@ -284,7 +325,7 @@ export default function OtPage() {
           hospitalFee: Number(hospitalFee || 0),
           recommendations,
           paymentMethod,
-          paidNow: paymentMethod !== "DUE" && paidNow !== "" ? Number(paidNow) : undefined,
+          paidNow: paidNow !== "" ? Number(paidNow) : undefined,
         }),
       });
       const data = await response.json();
@@ -296,7 +337,7 @@ export default function OtPage() {
       setPatientId(""); setDoctorId(""); setDoctorSearch(""); setShowDoctorDropdown(false); setDoctorFee(""); setRoomLabel("");
       setProcedureName(""); setDiagnosis(""); setProcedureAt(""); setTheaterFee("");
       setAnesthesiaFee(""); setRoomFee(""); setHospitalFee("");
-      setPaymentMethod("");
+      setPaymentMethod("CASH");
       setPaidNow("");
       setRecommendations("");
       setPatientSearch(""); setSelectedPatient(null); setPatientResults([]);
@@ -307,9 +348,7 @@ export default function OtPage() {
       const invoiceRes = await fetch(`/api/ot/${data.case.id}`);
       if (invoiceRes.ok) {
         const invoiceData = await invoiceRes.json();
-        setDischargeBillCase(invoiceData.otCase);
-        setInvoiceMode("admission");
-        setShowDischargeBillModal(true);
+        openInvoice(invoiceData.otCase, "admission");
       }
 
       await load();
@@ -333,6 +372,8 @@ export default function OtPage() {
             ? { action, description: itemDescription, category: itemCategory, unitPrice: Number(itemUnitPrice), quantity: Number(quantity), paymentMethod: itemPaymentMethod }
             : action === "RECORD_PAYMENT"
             ? { action, paymentMethod: extraPaymentMethod, amount: extraAmount }
+            : action === "DISCHARGE"
+            ? { action, settleMethod: extraPaymentMethod }
             : { action }
         ),
       });
@@ -343,12 +384,11 @@ export default function OtPage() {
       }
 
       if (action === "DISCHARGE") {
+        setSettleCase(null);
         const fullCaseRes = await fetch(`/api/ot/${caseId}`);
         if (fullCaseRes.ok) {
           const fullData = await fullCaseRes.json();
-          setDischargeBillCase(fullData.otCase);
-          setInvoiceMode("discharge");
-          setShowDischargeBillModal(true);
+          openInvoice(fullData.otCase, "discharge");
         }
         void loadAllCases();
       }
@@ -356,6 +396,11 @@ export default function OtPage() {
       if (action === "RECORD_PAYMENT") {
         setRecordPaymentCase(null);
         void loadAllCases();
+        // Collected from the open invoice: show it with the new payment.
+        if (showDischargeBillModal && dischargeBillCase && String(dischargeBillCase.id) === String(caseId)) {
+          const invoiceRes = await fetch(`/api/ot/${caseId}`);
+          if (invoiceRes.ok) openInvoice((await invoiceRes.json()).otCase, invoiceMode);
+        }
       }
 
       toast.success(
@@ -363,13 +408,19 @@ export default function OtPage() {
           ? `${data.result.caseNumber}: PKR ${data.result.amountPaid ?? data.result.total} received via ${paymentMethodLabels[data.result.paymentMethod] ?? data.result.paymentMethod} · ${data.result.balanceAfter > 0 ? `PKR ${data.result.balanceAfter} still due` : "fully paid"}`
           : `${data.result.caseNumber}: ${data.result.status.replaceAll("_", " ")}${
               data.result.total ? ` · PKR ${data.result.total}` : ""
+            }${
+              data.result.settled
+                ? data.result.settled.amount > 0
+                  ? ` · PKR ${fmtPkr(data.result.settled.amount)} received`
+                  : ` · PKR ${fmtPkr(-data.result.settled.amount)} handed back`
+                : ""
             }`
       );
       if (action === "CONSUME") {
         setItemDescription("");
         setItemCategory("OTHER");
         setItemUnitPrice("");
-        setItemPaymentMethod("CASH");
+        setItemPaymentMethod("DUE");
         setQuantity("1");
         setMedicineCase(null);
         void loadAllCases();
@@ -377,9 +428,7 @@ export default function OtPage() {
         const invoiceRes = await fetch(`/api/ot/${caseId}`);
         if (invoiceRes.ok) {
           const invoiceData = await invoiceRes.json();
-          setDischargeBillCase(invoiceData.otCase);
-          setInvoiceMode("admission");
-          setShowDischargeBillModal(true);
+          openInvoice(invoiceData.otCase, "admission");
         }
       }
       await load();
@@ -394,6 +443,35 @@ export default function OtPage() {
     window.print();
   }
 
+  // Saves the discount typed on each line. Every line is sent (an empty box = no discount).
+  async function saveDiscounts() {
+    if (!dischargeBillCase?.bill) return;
+    setSavingDiscount(true);
+    try {
+      const response = await fetch(`/api/ot/${dischargeBillCase.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SET_DISCOUNTS",
+          discounts: dischargeBillCase.bill.lines.map((line) => ({ lineKey: line.key, amount: Number(discountDraft[line.key] || 0) })),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error ?? "Unable to save the discount.");
+        return;
+      }
+      toast.success(`${data.result.caseNumber}: ${Number(data.result.discountTotal) > 0 ? `discount PKR ${fmtPkr(Number(data.result.discountTotal))} saved` : "no discount"} · bill PKR ${fmtPkr(Number(data.result.total))}`);
+      const invoiceRes = await fetch(`/api/ot/${dischargeBillCase.id}`);
+      if (invoiceRes.ok) openInvoice((await invoiceRes.json()).otCase, invoiceMode);
+      void loadAllCases();
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setSavingDiscount(false);
+    }
+  }
+
   const filteredCases = allCases.filter((c) => {
     if (!c.admissionDate) return true;
     const dateStr = clinicDateOf(c.admissionDate);
@@ -406,15 +484,31 @@ export default function OtPage() {
 
   // Admission form: the bill being entered, and what is being handed over now.
   const admitTotal = [doctorFee, theaterFee, anesthesiaFee, roomFee, hospitalFee].reduce((sum, value) => sum + Number(value || 0), 0);
-  const paidNowNumber = paidNow === "" ? admitTotal : Number(paidNow);
-  const paidNowInvalid = paymentMethod !== "" && paymentMethod !== "DUE" && paidNow !== "" && (!Number.isFinite(paidNowNumber) || paidNowNumber <= 0 || paidNowNumber > admitTotal + 0.005);
+  const paidNowNumber = paidNow === "" ? 0 : Number(paidNow);
+  const paidNowInvalid = paidNow !== "" && (!Number.isFinite(paidNowNumber) || paidNowNumber < 0 || paidNowNumber > admitTotal + 0.005);
   // Record Payment dialog: how much is being paid now vs. what is due.
   const dueNow = recordPaymentCase ? Number(recordPaymentCase.balance ?? recordPaymentCase.total) : 0;
   const recordAmountNumber = Number(recordPaymentAmount);
   const recordAmountInvalid = !Number.isFinite(recordAmountNumber) || recordAmountNumber <= 0 || recordAmountNumber > dueNow + 0.005;
   // Paid so far vs. the bill — items added after admission can leave a balance.
   const billPaid = (dischargeBillCase?.payments ?? []).filter((p) => !p.status || p.status === "PAID").reduce((sum, p) => sum + Number(p.amount ?? 0), 0);
-  const billBalance = dischargeBillCase ? Math.max(0, Math.round((Number(dischargeBillCase.total) - billPaid) * 100) / 100) : 0;
+  // Invoice discounts: editable on an open case that is not billed through an admission.
+  const billLines = dischargeBillCase?.bill?.lines ?? [];
+  const canDiscount = Boolean(dischargeBillCase?.bill && !dischargeBillCase.admission && !["DISCHARGED", "CANCELLED"].includes(dischargeBillCase.status));
+  const draftOf = (line: OtBillLine) => (canDiscount ? Number(discountDraft[line.key] || 0) : line.discount);
+  const lineInvalid = (line: OtBillLine) => {
+    const value = draftOf(line);
+    return !Number.isFinite(value) || value < 0 || value > line.amount + 0.005;
+  };
+  const discountInvalid = billLines.some(lineInvalid);
+  const discountChanged = canDiscount && billLines.some((line) => Math.abs(draftOf(line) - line.discount) > 0.005);
+  const billGross = dischargeBillCase?.bill?.gross ?? Number(dischargeBillCase?.total ?? 0);
+  const billDiscount = discountInvalid ? 0 : round2(billLines.reduce((sum, line) => sum + draftOf(line), 0) + (dischargeBillCase?.bill?.operationDiscount ?? 0));
+  // What the bill comes to with the discounts as typed (the saved total until something is changed).
+  const billTotal = dischargeBillCase?.bill ? round2(billGross - billDiscount) : Number(dischargeBillCase?.total ?? 0);
+  const billBalance = dischargeBillCase ? Math.max(0, round2(billTotal - billPaid)) : 0;
+  // Paid more than the discounted bill: the difference is handed back when the discount is saved.
+  const billExcess = dischargeBillCase ? Math.max(0, round2(billPaid - billTotal)) : 0;
 
   return (
     <Box minH="100vh" bg="#eef2f0" color="#0e2420">
@@ -707,46 +801,37 @@ export default function OtPage() {
               <Textarea placeholder="Diagnosis" value={diagnosis} onChange={(event) => setDiagnosis(event.target.value)} />
 
               <Box>
-                <Text fontSize="sm" fontWeight="700" mb="2">Payment Method</Text>
-                <NativeSelect.Root>
-                  <NativeSelect.Field value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-                    <option value="" disabled>Select payment method…</option>
-                    <option value="CASH">Cash</option>
-                    <option value="CARD">Card</option>
-                    <option value="BANK_TRANSFER">Bank transfer</option>
-                    <option value="ONLINE">Online</option>
-                    <option value="DUE">Due (Pay Later)</option>
-                  </NativeSelect.Field>
-                </NativeSelect.Root>
-                {paymentMethod === "DUE" && (
-                  <Text fontSize="10px" color="#b26732" mt="1">
-                    No payment will be recorded yet — you can record it later from the records table once collected.
-                  </Text>
-                )}
-                {paymentMethod !== "" && paymentMethod !== "DUE" && (
-                  <Box mt="3">
-                    <Text fontSize="sm" fontWeight="700" mb="2">Amount received now (PKR)</Text>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder={admitTotal > 0 ? `Full bill: ${admitTotal}` : "Full bill"}
-                      value={paidNow}
-                      onChange={(event) => setPaidNow(event.target.value)}
-                      borderColor={paidNowInvalid ? "#d9534f" : undefined}
-                    />
-                    <Text fontSize="xs" mt="2" color={paidNowInvalid ? "#c0392b" : "#607d76"}>
-                      {paidNowInvalid
-                        ? `Enter an amount between 1 and ${admitTotal}.`
-                        : paidNow !== "" && paidNowNumber < admitTotal
-                        ? `Bill PKR ${admitTotal} · receiving PKR ${paidNowNumber} now · PKR ${Math.round((admitTotal - paidNowNumber) * 100) / 100} stays due and can be paid later in parts.`
-                        : "Leave empty to receive the full bill now, or enter less if the family is paying part of it."}
-                    </Text>
-                  </Box>
-                )}
+                <Text fontSize="sm" fontWeight="700" mb="2">Advance received now (optional)</Text>
+                <HStack gap="3" align="flex-start">
+                  <Input
+                    flex="1"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0 — nothing paid yet"
+                    value={paidNow}
+                    onChange={(event) => setPaidNow(event.target.value)}
+                    borderColor={paidNowInvalid ? "#d9534f" : undefined}
+                  />
+                  <NativeSelect.Root width="170px" disabled={!(paidNowNumber > 0)}>
+                    <NativeSelect.Field value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
+                      <option value="CASH">Cash</option>
+                      <option value="CARD">Card</option>
+                      <option value="BANK_TRANSFER">Bank transfer</option>
+                      <option value="ONLINE">Online</option>
+                    </NativeSelect.Field>
+                  </NativeSelect.Root>
+                </HStack>
+                <Text fontSize="xs" mt="2" color={paidNowInvalid ? "#c0392b" : "#607d76"}>
+                  {paidNowInvalid
+                    ? `Enter an amount between 0 and ${admitTotal}.`
+                    : paidNowNumber > 0
+                    ? `Bill PKR ${admitTotal} · receiving PKR ${paidNowNumber} now · PKR ${Math.round((admitTotal - paidNowNumber) * 100) / 100} stays due.`
+                    : "Nothing is recorded as paid. Take payments later with Collect payment; whatever is left is collected at discharge."}
+                </Text>
               </Box>
 
-              <Button onClick={admit} loading={saving} disabled={!patientId || !doctorId || !roomLabel.trim() || !paymentMethod || paidNowInvalid} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+              <Button onClick={admit} loading={saving} disabled={!patientId || !doctorId || !roomLabel.trim() || paidNowInvalid} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                 <FontAwesomeIcon icon={faCheck} />
                 &nbsp; Admit and Book OT Case
               </Button>
@@ -835,7 +920,7 @@ export default function OtPage() {
                 </NativeSelect.Root>
                 <Text fontSize="xs" color="#607d76" mt="2">
                   Item total: <b>PKR {(Number(itemUnitPrice || 0) * Number(quantity || 0)).toLocaleString("en-PK", { maximumFractionDigits: 2 })}</b>
-                  {itemPaymentMethod === "DUE" ? " — added to the bill as a balance, collected later with Record Payment." : " — collected now and added to today's income."}
+                  {itemPaymentMethod === "DUE" ? " — added to the bill as a balance, collected with Collect payment or at discharge." : " — collected now and added to today's income."}
                 </Text>
               </Box>
             </VStack>
@@ -1012,6 +1097,10 @@ value={rangeEnd}
                           <Link href={`/admissions/${item.admission.id}`} _hover={{ textDecoration: "none" }}>
                             <Badge colorPalette="blue" borderRadius="full" cursor="pointer">Billed with {item.admission.admissionNumber}</Badge>
                           </Link>
+                        ) : Number(item.excess ?? 0) > 0.005 ? (
+                          <Badge colorPalette="yellow" borderRadius="full">
+                            To hand back · PKR {Number(item.excess).toLocaleString("en-PK", { maximumFractionDigits: 2 })} at discharge
+                          </Badge>
                         ) : item.paymentMethod && !(item.balance && item.balance > 0) ? (
                           <Badge colorPalette="green" borderRadius="full">
                             Paid · {paymentMethodLabels[item.paymentMethod] ?? item.paymentMethod}
@@ -1035,7 +1124,7 @@ value={rangeEnd}
                                 setRecordPaymentAmount(String(item.balance ?? item.total));
                               }}
                             >
-                              Record Payment
+                              Collect payment
                             </Button>
                           </VStack>
                         )}
@@ -1077,19 +1166,16 @@ value={rangeEnd}
                                 color="white"
                                 _hover={{ bg: "#0d5850" }}
                                 loading={saving && selectedCase === String(item.id)}
-                                // Locked until the patient has paid everything that is due, and the
-                                // medical store has marked its medicine for this patient paid.
-                                disabled={Number(item.balance ?? 0) > 0.005 || Number(item.storeOwed ?? 0) > 0.005}
+                                // The final bill collects what is still due; only unpaid store medicine blocks it.
+                                disabled={Number(item.storeOwed ?? 0) > 0.005}
                                 title={
-                                  Number(item.balance ?? 0) > 0.005
-                                    ? `PKR ${item.balance} is still due. Record the payment first.`
-                                    : Number(item.storeOwed ?? 0) > 0.005
-                                      ? `PKR ${item.storeOwed} is owed to the medical store for medicine. Pay the store; once it marks it paid, discharge is unlocked.`
-                                      : undefined
+                                  Number(item.storeOwed ?? 0) > 0.005
+                                    ? `PKR ${item.storeOwed} is owed to the medical store for medicine. Pay the store; once it marks it paid, discharge is unlocked.`
+                                    : undefined
                                 }
                                 onClick={() => {
                                   setSelectedCase(String(item.id));
-                                  void caseAction("DISCHARGE", String(item.id));
+                                  void openSettle(item.id);
                                 }}
                               >
                                 <FontAwesomeIcon icon={faPrint} />
@@ -1176,13 +1262,13 @@ value={rangeEnd}
           </Flex>
         </Box>
 
-      {/* Record Payment — for cases admitted as "Due" once the patient actually pays */}
+      {/* Collect payment — any part of the balance, as many times as the family pays (also from the invoice). */}
       {recordPaymentCase && (
-        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="110" align="center" justify="center" p="4">
           <Box bg="white" borderRadius="16px" w="full" maxW="440px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
             <Flex justify="space-between" align="center" px="24px" py="16px" bg="#123d3b" color="white">
               <Box>
-                <Heading size="sm" color="white">Record Payment</Heading>
+                <Heading size="sm" color="white">Collect payment</Heading>
                 <Text fontSize="xs" color="#a8c5bd">Case #: {recordPaymentCase.caseNumber}</Text>
               </Box>
               <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setRecordPaymentCase(null)}>
@@ -1246,6 +1332,80 @@ value={rangeEnd}
           </Box>
         </Flex>
       )}
+
+      {/* Discharge & Bill: the final bill, with what is still due collected (or an excess handed back) as the patient leaves. */}
+      {settleCase && (() => {
+        const lines = settleCase.bill?.lines ?? [];
+        const gross = settleCase.bill?.gross ?? Number(settleCase.total);
+        const discount = settleCase.bill?.discount ?? 0;
+        const total = Number(settleCase.total);
+        const paid = round2((settleCase.payments ?? []).filter((p) => !p.status || p.status === "PAID").reduce((sum, p) => sum + Number(p.amount ?? 0), 0));
+        const remaining = round2(total - paid);
+        const storeOwed = Number(settleCase.storeOwed ?? 0);
+        return (
+          <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="100" align="center" justify="center" p="4">
+            <Box bg="white" borderRadius="16px" w="full" maxW="520px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+              <Flex justify="space-between" align="center" px="24px" py="16px" bg="#123d3b" color="white">
+                <Box>
+                  <Heading size="sm" color="white">Final bill &amp; discharge</Heading>
+                  <Text fontSize="xs" color="#a8c5bd">{settleCase.caseNumber} · {settleCase.patient.name}</Text>
+                </Box>
+                <Button variant="ghost" color="white" _hover={{ bg: "#255d58" }} p="2" minW="auto" onClick={() => setSettleCase(null)}>
+                  <FontAwesomeIcon icon={faXmark} size="lg" />
+                </Button>
+              </Flex>
+              <Box p="24px">
+                <VStack align="stretch" gap="1" fontSize="sm">
+                  {lines.filter((l) => l.amount > 0).map((l) => (
+                    <Flex key={l.key} justify="space-between" color="#3e5e58">
+                      <Text>{l.label}</Text>
+                      <Text>{fmtPkr(l.amount)}{l.discount > 0 ? ` (−${fmtPkr(l.discount)})` : ""}</Text>
+                    </Flex>
+                  ))}
+                  <Flex justify="space-between" borderTop="1px solid #e1e9e6" pt="2" mt="1"><Text>Bill</Text><Text fontWeight="700">PKR {fmtPkr(gross)}</Text></Flex>
+                  {discount > 0 && <Flex justify="space-between" color="#a34258"><Text fontWeight="700">Total discount</Text><Text fontWeight="700">−PKR {fmtPkr(discount)}</Text></Flex>}
+                  <Flex justify="space-between"><Text fontWeight="800">Total bill</Text><Text fontWeight="800">PKR {fmtPkr(total)}</Text></Flex>
+                  <Flex justify="space-between"><Text>Paid so far</Text><Text fontWeight="700">PKR {fmtPkr(paid)}</Text></Flex>
+                  <Flex justify="space-between" borderTop="1px solid #e1e9e6" pt="2" mt="1" color={remaining > 0.005 ? "#a34258" : remaining < -0.005 ? "#b26732" : "#22633e"}>
+                    <Text fontSize="md" fontWeight="900">{remaining > 0.005 ? "To receive from patient" : remaining < -0.005 ? "To hand back to patient" : "Fully paid"}</Text>
+                    <Text fontSize="lg" fontWeight="900">PKR {fmtPkr(Math.abs(remaining))}</Text>
+                  </Flex>
+                </VStack>
+                {Math.abs(remaining) > 0.005 && (
+                  <Box mt="4">
+                    <Text fontSize="sm" fontWeight="700" mb="2">{remaining > 0 ? "Received by" : "Handed back by"}</Text>
+                    <NativeSelect.Root>
+                      <NativeSelect.Field value={settleMethod} onChange={(event) => setSettleMethod(event.target.value)}>
+                        <option value="CASH">Cash</option>
+                        <option value="CARD">Card</option>
+                        <option value="BANK_TRANSFER">Bank transfer</option>
+                        <option value="ONLINE">Online</option>
+                      </NativeSelect.Field>
+                    </NativeSelect.Root>
+                  </Box>
+                )}
+                {storeOwed > 0.005 && (
+                  <Text fontSize="xs" mt="3" color="#a34258">The medical store is still owed PKR {fmtPkr(storeOwed)} for medicine. The store must mark it paid before discharge.</Text>
+                )}
+              </Box>
+              <Flex justify="flex-end" gap="3" px="24px" py="16px" bg="#f7faf9" borderTop="1px solid #e1e9e6">
+                <Button variant="outline" borderColor="#c8dad5" onClick={() => setSettleCase(null)}>Cancel</Button>
+                <Button
+                  bg="#11695e"
+                  color="white"
+                  _hover={{ bg: "#0d5850" }}
+                  loading={saving}
+                  disabled={storeOwed > 0.005}
+                  onClick={() => void caseAction("DISCHARGE", String(settleCase.id), Math.abs(remaining) > 0.005 ? settleMethod : undefined)}
+                >
+                  <FontAwesomeIcon icon={faPrint} />
+                  &nbsp; {remaining > 0.005 ? `Receive PKR ${fmtPkr(remaining)} & discharge` : remaining < -0.005 ? `Hand back PKR ${fmtPkr(-remaining)} & discharge` : "Discharge & print bill"}
+                </Button>
+              </Flex>
+            </Box>
+          </Flex>
+        );
+      })()}
 
       {showDischargeBillModal && dischargeBillCase && (
         <Flex
@@ -1334,64 +1494,86 @@ value={rangeEnd}
 
                 {(
                   <>
-                    <Text fontSize="xs" textTransform="uppercase" fontWeight="800" color="#123d3b" mb="2">
-                      Bill Breakdown
-                    </Text>
-                    <Table.Root size="sm" mb="4">
-                      <Table.Body>
-                        <Table.Row>
-                          <Table.Cell>OT Charge</Table.Cell>
-                          <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.theaterFee ?? "0.00"} PKR</Table.Cell>
-                        </Table.Row>
-                        <Table.Row>
-                          <Table.Cell>Doctor Fee</Table.Cell>
-                          <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.doctorFee ?? "0.00"} PKR</Table.Cell>
-                        </Table.Row>
-                        <Table.Row>
-                          <Table.Cell>Anesthesia Fee</Table.Cell>
-                          <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.anesthesiaFee ?? "0.00"} PKR</Table.Cell>
-                        </Table.Row>
-                        <Table.Row>
-                          <Table.Cell>Room Charge ({dischargeBillCase.roomBed.name})</Table.Cell>
-                          <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.roomFee ?? "0.00"} PKR</Table.Cell>
-                        </Table.Row>
-                        {/* Older cases had medicine typed in by hand; new ones get it from the store (below). */}
-                        {Number(dischargeBillCase.homeMedicineFee ?? 0) > 0 && (
-                          <Table.Row>
-                            <Table.Cell>Home Medicine{dischargeBillCase.homeMedicineNote ? ` (${dischargeBillCase.homeMedicineNote})` : ""}</Table.Cell>
-                            <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.homeMedicineFee} PKR</Table.Cell>
-                          </Table.Row>
-                        )}
-                        {Number(dischargeBillCase.otMedicineFee ?? 0) > 0 && (
-                          <Table.Row>
-                            <Table.Cell>OT Medicine{dischargeBillCase.otMedicineNote ? ` (${dischargeBillCase.otMedicineNote})` : ""}</Table.Cell>
-                            <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.otMedicineFee} PKR</Table.Cell>
-                          </Table.Row>
-                        )}
-                        <Table.Row>
-                          <Table.Cell>Hospital Fee</Table.Cell>
-                          <Table.Cell textAlign="right" fontWeight="700">{dischargeBillCase.hospitalFee ?? "0.00"} PKR</Table.Cell>
-                        </Table.Row>
-                      </Table.Body>
-                    </Table.Root>
-
-                    {dischargeBillCase.lineItems && dischargeBillCase.lineItems.length > 0 && (
-                      <>
-                        <Text fontSize="xs" textTransform="uppercase" fontWeight="800" color="#123d3b" mb="2">
-                          Add Consumables &amp; Medicines
-                        </Text>
+                    {(() => {
+                      // One table per part of the bill: fees, then items added later. Each line has a
+                      // discount box (hidden on paper, where the figure prints instead) and its net amount.
+                      const feeLines = billLines.filter((line) => !line.key.startsWith("ITEM:"));
+                      const itemLines = billLines.filter((line) => line.key.startsWith("ITEM:"));
+                      const lineLabel = (line: OtBillLine) => (line.key === "ROOM" ? `${line.label} (${dischargeBillCase.roomBed.name})` : line.label);
+                      const lineTable = (lines: OtBillLine[]) => (
                         <Table.Root size="sm" mb="4">
+                          <Table.Header>
+                            <Table.Row bg="#f8faf9">
+                              <Table.ColumnHeader fontSize="10px">Description</Table.ColumnHeader>
+                              <Table.ColumnHeader fontSize="10px" textAlign="right">Amount</Table.ColumnHeader>
+                              <Table.ColumnHeader fontSize="10px" textAlign="right">Discount</Table.ColumnHeader>
+                              <Table.ColumnHeader fontSize="10px" textAlign="right">Net</Table.ColumnHeader>
+                            </Table.Row>
+                          </Table.Header>
                           <Table.Body>
-                            {dischargeBillCase.lineItems.map((item, idx) => (
-                              <Table.Row key={idx}>
-                                <Table.Cell>{item.description} ({item.quantity} qty)</Table.Cell>
-                                <Table.Cell textAlign="right" fontWeight="700">{item.total} PKR</Table.Cell>
-                              </Table.Row>
-                            ))}
+                            {lines.map((line) => {
+                              const discount = draftOf(line);
+                              const invalid = lineInvalid(line);
+                              return (
+                                <Table.Row key={line.key}>
+                                  <Table.Cell>{lineLabel(line)}</Table.Cell>
+                                  <Table.Cell textAlign="right">{fmtPkr(line.amount)}</Table.Cell>
+                                  <Table.Cell textAlign="right" color="#a34258">
+                                    {canDiscount ? (
+                                      <>
+                                        <Input
+                                          className="no-print"
+                                          size="xs"
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          w="90px"
+                                          textAlign="right"
+                                          placeholder="0"
+                                          value={discountDraft[line.key] ?? ""}
+                                          borderColor={invalid ? "#d9534f" : undefined}
+                                          title={invalid ? `At most ${fmtPkr(line.amount)}` : undefined}
+                                          onChange={(event) => setDiscountDraft((draft) => ({ ...draft, [line.key]: event.target.value }))}
+                                        />
+                                        <span className="print-only">{discount > 0 ? `-${fmtPkr(discount)}` : "—"}</span>
+                                      </>
+                                    ) : discount > 0 ? `-${fmtPkr(discount)}` : "—"}
+                                  </Table.Cell>
+                                  <Table.Cell textAlign="right" fontWeight="700">{invalid ? "—" : fmtPkr(round2(line.amount - discount))} PKR</Table.Cell>
+                                </Table.Row>
+                              );
+                            })}
                           </Table.Body>
                         </Table.Root>
-                      </>
-                    )}
+                      );
+                      return (
+                        <>
+                          <Text fontSize="xs" textTransform="uppercase" fontWeight="800" color="#123d3b" mb="2">
+                            Bill Breakdown
+                          </Text>
+                          {lineTable(feeLines)}
+                          {itemLines.length > 0 && (
+                            <>
+                              <Text fontSize="xs" textTransform="uppercase" fontWeight="800" color="#123d3b" mb="2">
+                                Add Consumables &amp; Medicines
+                              </Text>
+                              {lineTable(itemLines)}
+                            </>
+                          )}
+                          {(dischargeBillCase.bill?.operationDiscount ?? 0) > 0 && (
+                            <Flex justify="space-between" fontSize="sm" color="#a34258" mb="4">
+                              <Text>Discount given on the admission invoice{dischargeBillCase.admission ? ` (${dischargeBillCase.admission.admissionNumber})` : ""}</Text>
+                              <Text fontWeight="700">-{fmtPkr(dischargeBillCase.bill?.operationDiscount ?? 0)} PKR</Text>
+                            </Flex>
+                          )}
+                          {canDiscount && (
+                            <Text className="no-print" fontSize="xs" color="#607d76" mb="4">
+                              Type a discount against any line, then press Save discount. The bill shrinks by it; the doctor&apos;s fee is not affected.
+                            </Text>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {dischargeBillCase.storeMedicines && dischargeBillCase.storeMedicines.length > 0 && (
                       <>
@@ -1423,9 +1605,21 @@ value={rangeEnd}
                     )}
 
                     <Box borderTop="2px solid #123d3b" pt="3">
+                      {billDiscount > 0 && (
+                        <>
+                          <Flex justify="space-between" align="center" fontSize="sm">
+                            <Text>Subtotal</Text>
+                            <Text fontWeight="700">{fmtPkr(billGross)} PKR</Text>
+                          </Flex>
+                          <Flex justify="space-between" align="center" fontSize="sm" color="#a34258" mb="1">
+                            <Text fontWeight="800">Total Discount</Text>
+                            <Text fontWeight="800">-{fmtPkr(billDiscount)} PKR</Text>
+                          </Flex>
+                        </>
+                      )}
                       <Flex justify="space-between" align="center">
                         <Text fontSize="md" fontWeight="900">Total Bill</Text>
-                        <Text fontSize="md" fontWeight="900">{Number(dischargeBillCase.total).toLocaleString("en-PK", { maximumFractionDigits: 2 })} PKR</Text>
+                        <Text fontSize="md" fontWeight="900">{fmtPkr(billTotal)} PKR</Text>
                       </Flex>
                       {(dischargeBillCase.payments ?? []).filter((p) => !p.status || p.status === "PAID").length > 0 && (
                         <Box mt="2">
@@ -1446,13 +1640,18 @@ value={rangeEnd}
                         </Box>
                       )}
                       <Flex justify="space-between" align="center" mt="2" pt="2" borderTop="1px solid #e1e9e6">
-                        <Text fontSize="md" fontWeight="900" color={billBalance > 0 ? "#a34258" : "#22633e"}>
-                          {billBalance > 0 ? "Balance Due" : "Fully Paid"}
+                        <Text fontSize="md" fontWeight="900" color={billBalance > 0 ? "#a34258" : billExcess > 0 ? "#b26732" : "#22633e"}>
+                          {billBalance > 0 ? "Balance Due" : billExcess > 0 ? "To hand back" : "Fully Paid"}
                         </Text>
-                        <Text fontSize="lg" fontWeight="900" color={billBalance > 0 ? "#a34258" : "#22633e"}>
-                          {billBalance > 0 ? billBalance.toLocaleString("en-PK", { maximumFractionDigits: 2 }) : "0"} PKR
+                        <Text fontSize="lg" fontWeight="900" color={billBalance > 0 ? "#a34258" : billExcess > 0 ? "#b26732" : "#22633e"}>
+                          {billBalance > 0 ? fmtPkr(billBalance) : billExcess > 0 ? fmtPkr(billExcess) : "0"} PKR
                         </Text>
                       </Flex>
+                      {canDiscount && billExcess > 0 && (
+                        <Text className="no-print" mt="2" fontSize="xs" color="#7a4a1f">
+                          The patient has paid PKR {fmtPkr(billPaid)}, more than the bill. The PKR {fmtPkr(billExcess)} is handed back at discharge.
+                        </Text>
+                      )}
                     </Box>
                   </>
                 )}
@@ -1462,7 +1661,45 @@ value={rangeEnd}
             {/* Modal Footer */}
             <Flex justify="flex-end" gap="3" px="28px" py="18px" borderTop="1px solid #e1e9e6" className="no-print">
               <Button variant="outline" onClick={() => setShowDischargeBillModal(false)}>Close</Button>
-              <Button bg="#11695e" color="white" _hover={{ bg: "#1a5450" }} onClick={printDischargeBill}>
+              {canDiscount && billBalance > 0.005 && (
+                <Button
+                  variant="outline"
+                  borderColor="#c8dad5"
+                  color="#126b68"
+                  disabled={discountChanged}
+                  title={discountChanged ? "Save the discount first." : undefined}
+                  onClick={() => {
+                    setRecordPaymentCase({ ...dischargeBillCase, total: String(billTotal), paid: billPaid, balance: billBalance });
+                    setRecordPaymentMethod("CASH");
+                    setRecordPaymentAmount(String(billBalance));
+                  }}
+                >
+                  <FontAwesomeIcon icon={faMoneyBillWave} />
+                  &nbsp; Collect payment
+                </Button>
+              )}
+              {canDiscount && (
+                <Button
+                  variant="outline"
+                  borderColor="#e0b38a"
+                  color="#b26732"
+                  loading={savingDiscount}
+                  disabled={!discountChanged || discountInvalid}
+                  title={discountInvalid ? "A discount is more than its line." : undefined}
+                  onClick={() => void saveDiscounts()}
+                >
+                  <FontAwesomeIcon icon={faCheck} />
+                  &nbsp; Save discount
+                </Button>
+              )}
+              <Button
+                bg="#11695e"
+                color="white"
+                _hover={{ bg: "#1a5450" }}
+                disabled={discountChanged}
+                title={discountChanged ? "Save the discount first, so the printed bill matches the records." : undefined}
+                onClick={printDischargeBill}
+              >
                 <FontAwesomeIcon icon={faPrint} />
                 &nbsp; Print Recept
               </Button>

@@ -99,6 +99,7 @@ model User {
   receivedHandovers        OperatorDayClosing[]      @relation("OperatorClosingReceivedBy")
   admissions               Admission[]
   admissionCharges         AdmissionCharge[]
+  billDiscounts            BillDiscount[]
   approvalRequests         ApprovalRequest[]         @relation("ApprovalRequestedBy")
   approvalReviews          ApprovalRequest[]         @relation("ApprovalReviewedBy")
 
@@ -494,6 +495,8 @@ model OtCase {
   payments         Payment[]
   // Medicine the store issued on credit for this operation (standalone OT cases only).
   medicineSales    MedicineSale[]
+  // Discounts on the invoice's lines. `total` is the bill after them (lib/bill-discount.ts).
+  discounts        BillDiscount[]
 
   @@index([patientId, status])
   @@index([admissionId])
@@ -656,6 +659,8 @@ model Admission {
   otCases            OtCase[]
   medicineSales      MedicineSale[]
   diagnosticReceipts DiagnosticReceipt[]
+  // Discounts on the hospital bill's lines (a linked operation's discount is kept on its OT case).
+  discounts          BillDiscount[]
 
   @@index([status])
   @@index([patientId])
@@ -697,6 +702,28 @@ model AdmissionCharge {
 
   @@index([admissionId])
   @@map("admission_charges")
+}
+
+// A discount the desk gave on one line of an admission or OT invoice (lib/bill-discount.ts). Exactly one
+// of admissionId / otCaseId is set; lineKey names the line (ROOM, DOCTOR, CHARGE:12, ITEM:7...). The bill
+// only ever shrinks by it: income is what was actually paid, and doctors' earnings do not change.
+model BillDiscount {
+  id          Int        @id @default(autoincrement())
+  admissionId Int?       @map("admission_id")
+  otCaseId    Int?       @map("ot_case_id")
+  lineKey     String     @map("line_key") @db.VarChar(40)
+  label       String     @db.VarChar(200)
+  amount      Decimal    @db.Decimal(12, 2)
+  createdById Int        @map("created_by_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  admission   Admission? @relation(fields: [admissionId], references: [id], onDelete: Cascade)
+  otCase      OtCase?    @relation(fields: [otCaseId], references: [id], onDelete: Cascade)
+  createdBy   User       @relation(fields: [createdById], references: [id])
+
+  @@index([admissionId])
+  @@index([otCaseId])
+  @@index([createdById])
+  @@map("bill_discounts")
 }
 
 // Default technician fee per day for each admission category (set on the Rooms & beds page).

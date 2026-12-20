@@ -1,5 +1,7 @@
 // Types and small helpers shared by the Admissions list and the admission profile page.
 
+export type BillLine = { key: string; label: string; amount: number; discount: number };
+
 export type Bill = {
   days: number;
   roomTotal: number;
@@ -8,6 +10,11 @@ export type Bill = {
   extrasTotal: number;
   operationsTotal: number;
   testsTotal: number;
+  // The invoice statement: each line of the hospital bill with the discount given on it.
+  lines: BillLine[];
+  grossTotal: number;
+  discountTotal: number;
+  // After discounts.
   hospitalTotal: number;
   hospitalPaid: number;
   hospitalBalance: number;

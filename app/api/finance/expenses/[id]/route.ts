@@ -63,13 +63,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   // into the audit log, so the ledger shows it was checked.
   const unchanged = JSON.stringify(before) === JSON.stringify(after);
 
-  // An expense paid from the admin wallet moves the wallet with it: a higher amount must still be covered by
-  // the wallet; a lower one puts the difference back by itself (the wallet adds up these expenses).
+  // The wallet moves with the correction (lib/admin-wallet.ts): a lower amount puts the difference back into it, a
+  // higher one takes the difference out, so that must be covered. This holds for older expenses recorded before
+  // they came from the wallet too: the money is in (or leaves) management's hand now.
   let updated;
   try {
     updated = await db.$transaction(async (tx) => {
       const extraPaisa = Math.round(newAmount * 100) - Math.round(Number(existing.amount) * 100);
-      if (existing.fromAdminWallet && extraPaisa > 0) await assertWalletCovers(tx, extraPaisa);
+      if (extraPaisa > 0) await assertWalletCovers(tx, extraPaisa);
       const row = await tx.expense.update({
         where: { id: expenseId },
         data: { category, amount: newAmount, method: method as "CASH", expenseDate: newDate, note: newNote },

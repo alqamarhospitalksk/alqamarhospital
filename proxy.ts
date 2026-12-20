@@ -25,5 +25,6 @@ export const config = {
     "/rooms/:path*",
     "/users/:path*",
     "/approvals/:path*",
+    "/admin-wallet/:path*",
   ],
 };

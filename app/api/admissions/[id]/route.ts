@@ -16,12 +16,14 @@ import {
   moveOperationPayments,
   round2,
   roomCategoryLabels,
+  saveAdmissionDiscounts,
   serializeAdmission,
 } from "../../../../lib/admission";
+import { parseDiscounts } from "../../../../lib/bill-discount";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const paymentMethods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
-const actions = ["COLLECT", "REFUND", "SET_DOCTOR_VISIT", "ADD_CHARGE", "REMOVE_CHARGE", "ADD_OPERATION", "ORDER_TESTS", "CANCEL_TEST", "UPDATE_STAY", "INVOICE", "REOPEN", "DISCHARGE", "CANCEL"];
+const actions = ["COLLECT", "REFUND", "SET_DOCTOR_VISIT", "ADD_CHARGE", "REMOVE_CHARGE", "ADD_OPERATION", "ORDER_TESTS", "CANCEL_TEST", "UPDATE_STAY", "SET_DISCOUNTS", "INVOICE", "REOPEN", "DISCHARGE", "CANCEL"];
 const testModules = ["LABORATORY", "ECO", "X-RAY", "ECG", "ULTRASOUND"];
 const amount = (value: unknown) => {
   const n = Number(value ?? 0);
@@ -145,6 +147,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         const charge = await transaction.admissionCharge.findFirst({ where: { id: chargeId, admissionId: id } });
         if (!charge) throw new Error("Charge not found on this admission.");
         await transaction.admissionCharge.delete({ where: { id: chargeId } });
+        await transaction.billDiscount.deleteMany({ where: { admissionId: id, lineKey: `CHARGE:${chargeId}` } });
         return { admission, audit: { removedCharge: charge.description, amount: Number(charge.amount) }, message: `${charge.description} removed.` };
       }
 
@@ -227,6 +230,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         if (receipt.status !== "PAID") throw new Error("This test is already cancelled.");
         if (receipt.items.some((item) => item.result || item.resultValues.length > 0)) throw new Error("The lab has already entered results for this test; it cannot be cancelled.");
         await transaction.diagnosticReceipt.update({ where: { id: receiptId }, data: { status: "CANCELLED" } });
+        await transaction.billDiscount.deleteMany({ where: { admissionId: id, lineKey: `TEST:${receiptId}` } });
         return { admission, audit: { cancelledTest: receipt.receiptNumber, reason }, message: `${receipt.receiptNumber} cancelled and taken off the bill.` };
       }
 
@@ -261,12 +265,21 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         return { admission: updated, audit: { roomBedId, roomLabel, doctorId, ...rates, applyToday: Boolean(body?.applyToday) }, message: "Stay details updated." };
       }
 
+      if (action === "SET_DISCOUNTS") {
+        // Until discharge: once invoiced, a discount that leaves the patient in credit is handed back with "Refund excess".
+        requireStatus(admission, ACTIVE_STATUSES, "Discounts can only be changed before the patient is discharged.");
+        const saved = await saveAdmissionDiscounts(transaction, id, parseDiscounts(body?.discounts), user.id);
+        return { admission, audit: saved, message: saved.discountTotal > 0 ? `Discount saved: ${pkr(saved.discountTotal)} off the hospital bill.` : "No discount on this bill." };
+      }
+
       if (action === "INVOICE") {
         requireStatus(admission, ["ADMITTED"], "Only an admitted patient can be invoiced.");
+        // The invoice dialog sends the discounts it shows, so they are saved with the invoice in one step.
+        const saved = body?.discounts !== undefined ? await saveAdmissionDiscounts(transaction, id, parseDiscounts(body.discounts), user.id) : null;
         // Charges stop at this moment: the day count is fixed using the invoice time.
         const invoiced = await transaction.admission.update({ where: { id }, data: { status: "INVOICED", invoicedAt: new Date() } });
         await accrueAdmissionDays(transaction, invoiced);
-        return { admission: invoiced, audit: { invoicedAt: invoiced.invoicedAt }, message: "Final invoice generated. Daily charges have stopped." };
+        return { admission: invoiced, audit: { invoicedAt: invoiced.invoicedAt, ...(saved ?? {}) }, message: "Final invoice generated. Daily charges have stopped." };
       }
 
       if (action === "REOPEN") {
@@ -311,11 +324,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     await db.auditLog.create({
       data: {
-        action: action === "CANCEL" ? "CANCEL" : action === "REFUND" ? "REFUND" : "UPDATE",
+        action: action === "CANCEL" ? "CANCEL" : action === "REFUND" ? "REFUND" : action === "SET_DISCOUNTS" ? "DISCOUNT" : "UPDATE",
         entity: "Admission",
         entityId: String(id),
         userId: user.id,
-        reason: action === "CANCEL" ? text(body?.reason) : null,
+        reason: action === "CANCEL" || action === "SET_DISCOUNTS" || action === "INVOICE" ? text(body?.reason) || null : null,
         afterJson: JSON.stringify({ action, admissionNumber: result.admission.admissionNumber, ...result.audit }),
       },
     });

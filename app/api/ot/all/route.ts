@@ -43,6 +43,8 @@ export async function GET() {
         // Paid so far vs. the bill: items added after admission can leave a balance.
         paid,
         balance: Math.max(0, Math.round((Number(c.total) - paid) * 100) / 100),
+        // Paid more than the bill (e.g. a discount after paying): handed back at discharge.
+        excess: Math.max(0, Math.round((paid - Number(c.total)) * 100) / 100),
         // Set when the operation is billed through an admission (paid and discharged there).
         admission: c.admission ? { id: c.admission.id, admissionNumber: c.admission.admissionNumber } : null,
         // Medicine the store issued to this patient, and what the store is still owed for it.
