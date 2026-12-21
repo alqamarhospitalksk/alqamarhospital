@@ -3,6 +3,7 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { OPEN_OT_STATUSES, admissionCategoryLabels, creditNet, creditOwed, round2 } from "../../../../lib/admission";
+import { creditSaleLine } from "../../../../lib/store-credit-discount";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const paymentMethods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
@@ -10,18 +11,22 @@ const paymentMethods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
 // The store gives medicine on credit to two kinds of patient bill: an admission, and an OT case
 // that is not part of an admission. Both appear in one list; `kind` says which.
 const saleInclude = {
-  returns: { select: { totalRefund: true, refundMode: true } },
+  returns: { select: { totalRefund: true, refundMode: true, items: { select: { saleItemId: true, quantity: true, unitPrice: true } } } },
   items: { include: { medicineItem: { select: { name: true } } } },
 } as const;
+type Num = { toString(): string };
 type CreditSale = {
   id: number;
   saleNumber: string;
   createdAt: Date;
-  total: { toString(): string };
+  settledAt: Date | null;
+  subtotal: Num;
+  discount: Num;
+  total: Num;
   creditStatus: string | null;
   purpose: string | null;
-  returns: { totalRefund: { toString(): string }; refundMode: string }[];
-  items: { quantity: { toString(): string }; medicineItem: { name: string } }[];
+  returns: { totalRefund: Num; refundMode: string; items: { saleItemId: number; quantity: Num; unitPrice: Num }[] }[];
+  items: { id: number; quantity: Num; unitPrice: Num; total: Num; costPriceAtSale: Num | null; medicineItem: { name: string } }[];
 };
 
 function summarize(sales: CreditSale[]) {
@@ -35,17 +40,33 @@ function summarize(sales: CreditSale[]) {
   };
 }
 
+// Each sale is also a line of the store's invoice ("View invoice"): what the kept medicine costs at list price,
+// the discount on it and what is left (lib/store-credit-discount.ts).
 const serializeSales = (sales: CreditSale[]) =>
-  sales.map((s) => ({
-    id: s.id,
-    saleNumber: s.saleNumber,
-    createdAt: s.createdAt,
-    purpose: s.purpose ?? "WARD",
-    creditStatus: s.creditStatus,
-    total: Number(s.total),
-    owed: creditOwed(s),
-    items: s.items.map((i) => `${i.medicineItem.name} ×${Number(i.quantity)}`).join(", "),
-  }));
+  sales.map((s) => {
+    const line = creditSaleLine(s);
+    const returned = new Map<number, number>();
+    for (const r of s.returns.filter((r) => r.refundMode === "CREDIT")) for (const i of r.items) returned.set(i.saleItemId, (returned.get(i.saleItemId) ?? 0) + Number(i.quantity));
+    return {
+      id: s.id,
+      saleNumber: s.saleNumber,
+      createdAt: s.createdAt,
+      settledAt: s.settledAt,
+      purpose: s.purpose ?? "WARD",
+      creditStatus: s.creditStatus,
+      total: Number(s.total),
+      owed: creditOwed(s),
+      items: s.items.map((i) => `${i.medicineItem.name} ×${Number(i.quantity)}`).join(", "),
+      invoice: {
+        amount: line.amount,
+        discount: line.discount,
+        net: line.net,
+        maxDiscount: line.maxDiscount,
+        editable: line.editable,
+        items: s.items.map((i) => ({ name: i.medicineItem.name, quantity: Number(i.quantity), returned: returned.get(i.id) ?? 0, unitPrice: Number(i.unitPrice), total: Number(i.total) })),
+      },
+    };
+  });
 
 type AdmissionRow = Awaited<ReturnType<typeof loadAdmissions>>[number];
 type OtRow = Awaited<ReturnType<typeof loadOtCases>>[number];
