@@ -6,6 +6,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBedPulse, faCashRegister, faCircleCheck, faFileInvoice, faHandHoldingDollar, faPills, faPrint, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
+import { SearchBox, matchesSearch } from "../../search-box";
 import { medicinePurposeLabels } from "../../../lib/admission";
 
 type Summary = { issued: number; owed: number; byPurpose: Record<string, number>; saleCount: number };
@@ -61,11 +62,15 @@ const keptItems = (s: Sale) =>
     .filter((i) => i.quantity - i.returned > 0.0001 || i.returned > 0)
     .map((i) => `${i.name} ×${round2(i.quantity - i.returned)}${i.returned > 0 ? ` (${round2(i.returned)} returned)` : ""}`)
     .join(", ");
+const stageLabel = (b: PatientBill) => (b.readyToSettle ? "Ready for discharge" : b.kind === "OT" ? "In OT / ward" : "Still admitted");
 const issueLink = (b: PatientBill) => `/medical-store/sell?${b.kind === "ADMISSION" ? "admissionId" : "otCaseId"}=${b.id}`;
 
 export default function InPatientsPage() {
   const [bills, setBills] = useState<PatientBill[]>([]);
   const [loading, setLoading] = useState(true);
+  // One search per table: the admitted list and the bills waiting for payment are looked through separately.
+  const [currentSearch, setCurrentSearch] = useState("");
+  const [owingSearch, setOwingSearch] = useState("");
   const [settling, setSettling] = useState<PatientBill | null>(null);
   const [method, setMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
@@ -230,10 +235,15 @@ export default function InPatientsPage() {
     }
   }
 
-  const current = bills.filter((b) => b.canIssue);
+  const billFields = (b: PatientBill) => [b.number, b.patient.name, b.patient.mrNumber, b.kind === "OT" ? "OT" : "Admission"];
+  const allCurrent = bills.filter((b) => b.canIssue);
+  const current = allCurrent.filter((b) => matchesSearch(currentSearch, [...billFields(b), b.roomLabel, b.category]));
   const invoiceBill = invoiceKey ? bills.find((b) => billKey(b) === invoiceKey) ?? null : null;
   const settlingDiscount = settling ? round2(settling.sales.filter((s) => s.invoice.editable).reduce((sum, s) => sum + s.invoice.discount, 0)) : 0;
-  const owing = bills.filter((b) => b.medicines.owed > 0.005);
+  const allOwing = bills.filter((b) => b.medicines.owed > 0.005);
+  const owing = allOwing.filter((b) =>
+    matchesSearch(owingSearch, [...billFields(b), stageLabel(b), ...b.sales.filter((s) => s.creditStatus === "UNSETTLED").flatMap((s) => [s.saleNumber, s.items])])
+  );
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -244,11 +254,12 @@ export default function InPatientsPage() {
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="8" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Flex p="5" borderBottom="1px solid #edf2f0" align="center" gap="3">
-            <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center"><FontAwesomeIcon icon={faBedPulse} /></Flex>
-            <Box>
+          <Flex p="5" borderBottom="1px solid #edf2f0" align="center" justify="space-between" gap="3" flexWrap="wrap">
+            <Flex align="center" gap="3">
+              <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center"><FontAwesomeIcon icon={faBedPulse} /></Flex>
               <Heading size="sm">Admitted and OT patients</Heading>
-            </Box>
+            </Flex>
+            <SearchBox value={currentSearch} onChange={setCurrentSearch} placeholder="Search bill #, patient, MR #, room or type" width={{ base: "full", md: "340px" }} />
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -264,7 +275,7 @@ export default function InPatientsPage() {
               </Table.Header>
               <Table.Body>
                 {current.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{loading ? "Loading…" : "No admitted or OT patients right now."}</Text></Table.Cell></Table.Row>
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{loading ? "Loading…" : allCurrent.length > 0 ? "No patient matches your search." : "No admitted or OT patients right now."}</Text></Table.Cell></Table.Row>
                 ) : current.map((b) => (
                   <Table.Row key={`${b.kind}-${b.id}`} _hover={{ bg: "#f9fbfa" }}>
                     <Table.Cell>
@@ -295,11 +306,12 @@ export default function InPatientsPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Flex p="5" borderBottom="1px solid #edf2f0" align="center" gap="3">
-            <Flex w="34px" h="34px" bg="#fdf1e7" color="#b26732" borderRadius="9px" align="center" justify="center"><FontAwesomeIcon icon={faHandHoldingDollar} /></Flex>
-            <Box>
+          <Flex p="5" borderBottom="1px solid #edf2f0" align="center" justify="space-between" gap="3" flexWrap="wrap">
+            <Flex align="center" gap="3">
+              <Flex w="34px" h="34px" bg="#fdf1e7" color="#b26732" borderRadius="9px" align="center" justify="center"><FontAwesomeIcon icon={faHandHoldingDollar} /></Flex>
               <Heading size="sm">Waiting for payment</Heading>
-            </Box>
+            </Flex>
+            <SearchBox value={owingSearch} onChange={setOwingSearch} placeholder="Search bill #, patient, MR #, sale # or medicine" width={{ base: "full", md: "360px" }} />
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -315,13 +327,13 @@ export default function InPatientsPage() {
               </Table.Header>
               <Table.Body>
                 {owing.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{loading ? "Loading…" : "Nothing is owed to the store."}</Text></Table.Cell></Table.Row>
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{loading ? "Loading…" : allOwing.length > 0 ? "No bill matches your search." : "Nothing is owed to the store."}</Text></Table.Cell></Table.Row>
                 ) : owing.map((b) => (
                   <Table.Row key={`${b.kind}-${b.id}`} _hover={{ bg: "#f9fbfa" }}>
                     <Table.Cell fontWeight="800" color="#126b68">{b.number}</Table.Cell>
                     <Table.Cell><Text fontSize="sm" fontWeight="700">{b.patient.name}</Text><Text fontSize="xs" color="#77908b">{b.patient.mrNumber}</Text></Table.Cell>
                     <Table.Cell>
-                      <Badge borderRadius="full" colorPalette={b.readyToSettle ? "orange" : "blue"}>{b.readyToSettle ? "Ready for discharge" : b.kind === "OT" ? "In OT / ward" : "Still admitted"}</Badge>
+                      <Badge borderRadius="full" colorPalette={b.readyToSettle ? "orange" : "blue"}>{stageLabel(b)}</Badge>
                     </Table.Cell>
                     <Table.Cell fontSize="xs" maxW="420px">
                       {b.sales.filter((s) => s.creditStatus === "UNSETTLED").map((s) => (

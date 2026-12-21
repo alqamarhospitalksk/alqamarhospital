@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Badge, Box, Button, Flex, Grid, Input, Table, Text } from "@chakra-ui/react";
+import { Badge, Box, Button, Flex, Grid, HStack, Input, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCashRegister, faClockRotateLeft, faRotateLeft, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
@@ -10,7 +10,8 @@ import { useConfirm } from "../../confirm-dialog";
 import { usePolling } from "../../use-polling";
 import { printSlip } from "../../cash-slip";
 import { formatDate } from "../../../lib/format-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../../dashboard-ui";
 
 // The store counter's end of duty, the same as the front desk's: the cash in this login's drawer since their last
@@ -37,6 +38,7 @@ const stamp = (value: string) => {
   const at = new Date(value);
   return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
+const statusLabel = (status: string) => (status === "RECEIVED" ? "Received" : "Waiting for management");
 const methodLabel = (method: string) => (method === "CASH" ? "Cash · from drawer" : method.replaceAll("_", " ").toLowerCase());
 
 export default function StoreDayClosingPage() {
@@ -47,6 +49,7 @@ export default function StoreDayClosingPage() {
   const [handOver, setHandOver] = useState("");
   const [note, setNote] = useState("");
   const [closing, setClosing] = useState(false);
+  const [handoverSearch, setHandoverSearch] = useState("");
   const [confirm, confirmDialog] = useConfirm();
 
   async function load() {
@@ -73,6 +76,16 @@ export default function StoreDayClosingPage() {
   }, []);
 
   const drawer = data?.drawer;
+  // "My handovers" search: handover #, date/time, status, or an amount (typed with or without commas).
+  const shownClosings = (data?.closings ?? []).filter((r) =>
+    matchesSearch(handoverSearch, [
+      r.id,
+      `#${r.id}`,
+      stamp(r.closedAt),
+      statusLabel(r.status),
+      ...[r.expectedCash, r.handedOver, r.keptCash, r.difference, r.receivedAmount].flatMap((v) => (v === null ? [] : [String(v), formatNumber(v)])),
+    ])
+  );
   const countedValue = counted === "" ? null : Number(counted);
   const difference = countedValue === null || !Number.isFinite(countedValue) ? null : Math.round((countedValue - (drawer?.expectedCash ?? 0)) * 100) / 100;
   const handOverValue = handOver === "" ? countedValue ?? 0 : Number(handOver);
@@ -247,33 +260,36 @@ export default function StoreDayClosingPage() {
           icon={faClockRotateLeft}
           bodyPadding={false}
           action={
-            <TablePdfButton
-              build={() => {
-                const rows = data?.closings ?? [];
-                return {
-                  title: "Store day closings",
-                  filter: "My handovers",
-                  summary: [
-                    { label: "Closings", value: String(rows.length) },
-                    { label: "Handed over", value: `PKR ${pdfMoney(rows.reduce((sum, r) => sum + r.handedOver, 0))}` },
-                    { label: "Waiting for management", value: String(rows.filter((r) => r.status !== "RECEIVED").length) },
-                  ],
-                  sections: [{
-                    columns: [pdfNum("#"), pdfCol("Closed at"), pdfNum("Expected"), pdfNum("Handed over"), pdfNum("Kept"), pdfNum("Difference"), pdfCol("Status")],
-                    rows: rows.map((r) => [
-                      String(r.id),
-                      stamp(r.closedAt),
-                      pdfMoney(r.expectedCash),
-                      pdfMoney(r.handedOver),
-                      r.keptCash ? pdfMoney(r.keptCash) : "",
-                      pdfMoney(r.difference),
-                      r.status === "RECEIVED" ? `Received${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : "Waiting for management",
-                    ]),
-                    totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
-                  }],
-                };
-              }}
-            />
+            <HStack gap="3" flexWrap="wrap">
+              <SearchBox value={handoverSearch} onChange={setHandoverSearch} placeholder="Search #, date, status or amount" width={{ base: "full", md: "280px" }} />
+              <TablePdfButton
+                build={() => {
+                  const rows = shownClosings;
+                  return {
+                    title: "Store day closings",
+                    filter: pdfFilter(["My handovers", searchFilterLabel(handoverSearch)]),
+                    summary: [
+                      { label: "Closings", value: String(rows.length) },
+                      { label: "Handed over", value: `PKR ${pdfMoney(rows.reduce((sum, r) => sum + r.handedOver, 0))}` },
+                      { label: "Waiting for management", value: String(rows.filter((r) => r.status !== "RECEIVED").length) },
+                    ],
+                    sections: [{
+                      columns: [pdfNum("#"), pdfCol("Closed at"), pdfNum("Expected"), pdfNum("Handed over"), pdfNum("Kept"), pdfNum("Difference"), pdfCol("Status")],
+                      rows: rows.map((r) => [
+                        String(r.id),
+                        stamp(r.closedAt),
+                        pdfMoney(r.expectedCash),
+                        pdfMoney(r.handedOver),
+                        r.keptCash ? pdfMoney(r.keptCash) : "",
+                        pdfMoney(r.difference),
+                        r.status === "RECEIVED" ? `${statusLabel(r.status)}${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : "Waiting for management",
+                      ]),
+                      totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
+                    }],
+                  };
+                }}
+              />
+            </HStack>
           }
         >
           <Box overflowX="auto">
@@ -289,14 +305,14 @@ export default function StoreDayClosingPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {!data || data.closings.length === 0 ? (
+                {shownClosings.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={6}>
-                      <EmptyState text={data ? "No handovers yet." : "Loading…"} />
+                      <EmptyState text={!data ? "Loading…" : data.closings.length === 0 ? "No handovers yet." : "No handover matches your search."} />
                     </Table.Cell>
                   </Table.Row>
                 ) : (
-                  data.closings.map((row) => (
+                  shownClosings.map((row) => (
                     <Table.Row key={row.id}>
                       <Table.Cell pl={{ base: "4", md: "5" }} fontWeight="700">{row.id}</Table.Cell>
                       <Table.Cell>{stamp(row.closedAt)}</Table.Cell>
@@ -308,7 +324,7 @@ export default function StoreDayClosingPage() {
                       <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
                       <Table.Cell pr={{ base: "4", md: "5" }}>
                         <Badge bg={row.status === "RECEIVED" ? "#dcf3e4" : "#fdf1d6"} color={row.status === "RECEIVED" ? status.good : status.warning} fontWeight="800" borderRadius="full" px="2">
-                          {row.status === "RECEIVED" ? "Received" : "Waiting for management"}
+                          {statusLabel(row.status)}
                         </Badge>
                         {row.status === "RECEIVED" && row.receivedAmount !== null && Math.abs(row.receivedAmount - row.handedOver) > 0.005 && (
                           <Text fontSize="xs" color={status.critical}>Management received {money(row.receivedAmount)}</Text>

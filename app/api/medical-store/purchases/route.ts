@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
@@ -25,12 +26,27 @@ type PurchaseLine = {
   expiryDate: string;
 };
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
+  // Recent Purchases search: purchase number, supplier, or a medicine (brand or generic) or batch number on it.
+  // It looks through every purchase, not only the latest 50. MySQL's collation makes it case-insensitive.
+  const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 100);
+  const where: Prisma.MedicinePurchaseWhereInput = q
+    ? {
+        OR: [
+          { purchaseNumber: { contains: q } },
+          { supplier: { is: { name: { contains: q } } } },
+          { batches: { some: { batchNumber: { contains: q } } } },
+          { batches: { some: { medicineItem: { is: { OR: [{ name: { contains: q } }, { genericName: { contains: q } }] } } } } },
+        ],
+      }
+    : {};
+
   const purchases = await db.medicinePurchase.findMany({
+    where,
     orderBy: { id: "desc" },
     take: 50,
     include: { supplier: true, batches: { include: { medicineItem: true } }, createdBy: { select: { username: true } } },

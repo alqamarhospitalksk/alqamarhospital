@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
@@ -9,12 +10,28 @@ function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
+  // Recent Returns search: return number, supplier, reason, or a medicine (brand or generic) or batch number on it.
+  // It looks through every return, not only the latest 50. MySQL's collation makes it case-insensitive.
+  const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 100);
+  const where: Prisma.MedicinePurchaseReturnWhereInput = q
+    ? {
+        OR: [
+          { returnNumber: { contains: q } },
+          { reason: { contains: q } },
+          { supplier: { is: { name: { contains: q } } } },
+          { items: { some: { batch: { is: { batchNumber: { contains: q } } } } } },
+          { items: { some: { batch: { is: { medicineItem: { is: { OR: [{ name: { contains: q } }, { genericName: { contains: q } }] } } } } } } },
+        ],
+      }
+    : {};
+
   const returns = await db.medicinePurchaseReturn.findMany({
+    where,
     orderBy: { id: "desc" },
     take: 50,
     include: { supplier: true, createdBy: { select: { username: true } }, items: { include: { batch: { include: { medicineItem: true } } } } },

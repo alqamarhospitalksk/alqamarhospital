@@ -7,7 +7,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faMagnifyingGlass, faRotateLeft, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { formatDate, formatTime } from "../../../../lib/format-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../../table-pdf";
+import { SearchBox, searchFilterLabel } from "../../../search-box";
 import { EditRequestButton, StoreEditRequestDialog, StoreEditRequestsCard, useStoreEditRequests } from "../../store-edit-request";
 
 type Supplier = { id: number; name: string };
@@ -31,6 +32,13 @@ export default function PurchaseReturnPage() {
   const [history, setHistory] = useState<ReturnHistoryItem[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
+  // Recent Returns search: the server looks through every return (return #, supplier, reason, medicine or
+  // batch #), so one older than the latest 50 can still be found.
+  const [historySearch, setHistorySearch] = useState("");
+  const [searchedReturns, setSearchedReturns] = useState<ReturnHistoryItem[] | null>(null);
+  const [searchingReturns, setSearchingReturns] = useState(false);
+  // Only the newest search may fill the list: an older, slower reply must not overwrite it.
+  const historySearchSeq = useRef(0);
   const [supplierId, setSupplierId] = useState("");
   const [supplierSearch, setSupplierSearch] = useState("");
   const [quantities, setQuantities] = useState<Record<number, string>>({});
@@ -163,10 +171,34 @@ export default function PurchaseReturnPage() {
     }
   }
 
-  const historyPageCount = Math.max(1, Math.ceil(history.length / historyPageSize));
-  const visibleHistory = history.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
-  const firstHistoryRecord = history.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
-  const lastHistoryRecord = Math.min(historyPage * historyPageSize, history.length);
+  // Runs again when the list reloads after a new return, so the search results stay current.
+  useEffect(() => {
+    const seq = ++historySearchSeq.current;
+    const q = historySearch.trim();
+    if (!q) return;
+    const timer = setTimeout(async () => {
+      setSearchingReturns(true);
+      try {
+        const res = await fetch(`/api/medical-store/purchase-returns?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (seq !== historySearchSeq.current) return;
+        if (res.ok) setSearchedReturns(data.returns ?? []);
+        else toast.error(data.error ?? "Unable to search returns.");
+      } catch {
+        if (seq === historySearchSeq.current) toast.error("Unable to reach the clinic server.");
+      } finally {
+        if (seq === historySearchSeq.current) setSearchingReturns(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [historySearch, history]);
+
+  const searchActive = historySearch.trim() !== "";
+  const shownHistory = searchActive ? (searchedReturns ?? []) : history;
+  const historyPageCount = Math.max(1, Math.ceil(shownHistory.length / historyPageSize));
+  const visibleHistory = shownHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
+  const firstHistoryRecord = shownHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
+  const lastHistoryRecord = Math.min(historyPage * historyPageSize, shownHistory.length);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -340,35 +372,38 @@ export default function PurchaseReturnPage() {
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Returns</Heading>
-            <TablePdfButton
-              build={() => {
-                const total = history.reduce((sum, r) => sum + Number(r.totalAmount), 0);
-                return {
-                  title: "Purchase returns",
-                  landscape: true,
-                  filter: "Latest returns on the Purchase Returns page",
-                  summary: [
-                    { label: "Returns", value: String(history.length) },
-                    { label: "Total", value: `PKR ${pdfMoney(total)}` },
-                    { label: "Cash refunds", value: `PKR ${pdfMoney(history.filter((r) => r.refundMode !== "CREDIT").reduce((sum, r) => sum + Number(r.totalAmount), 0))}` },
-                  ],
-                  sections: [{
-                    columns: [pdfCol("Date / time"), pdfCol("Return #"), pdfCol("Supplier"), pdfCol("Items"), pdfNum("Total"), pdfCol("Refund"), pdfCol("Reason"), pdfCol("By")],
-                    rows: history.map((r) => [
-                      `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
-                      r.returnNumber,
-                      r.supplier,
-                      r.items.map((i) => `${i.medicineName}${i.batchNumber ? ` [${i.batchNumber}]` : ""} x${i.quantity}`).join(", "),
-                      pdfMoney(r.totalAmount),
-                      r.refundMode === "CREDIT" ? "Deducted from balance" : "Cash refund",
-                      r.reason,
-                      r.createdBy,
-                    ]),
-                    totals: ["Total", "", "", "", pdfMoney(total), "", "", ""],
-                  }],
-                };
-              }}
-            />
+            <HStack gap="3" flexWrap="wrap">
+              <SearchBox value={historySearch} onChange={(v) => { setHistorySearch(v); setHistoryPage(1); }} placeholder="Search return #, supplier, medicine or batch #" />
+              <TablePdfButton
+                build={() => {
+                  const total = shownHistory.reduce((sum, r) => sum + Number(r.totalAmount), 0);
+                  return {
+                    title: "Purchase returns",
+                    landscape: true,
+                    filter: pdfFilter([searchActive ? "Returns matching the search (latest 50)" : "Latest returns on the Purchase Returns page", searchFilterLabel(historySearch)]),
+                    summary: [
+                      { label: "Returns", value: String(shownHistory.length) },
+                      { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                      { label: "Cash refunds", value: `PKR ${pdfMoney(shownHistory.filter((r) => r.refundMode !== "CREDIT").reduce((sum, r) => sum + Number(r.totalAmount), 0))}` },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date / time"), pdfCol("Return #"), pdfCol("Supplier"), pdfCol("Items"), pdfNum("Total"), pdfCol("Refund"), pdfCol("Reason"), pdfCol("By")],
+                      rows: shownHistory.map((r) => [
+                        `${formatDate(r.createdAt)} ${formatTime(r.createdAt)}`,
+                        r.returnNumber,
+                        r.supplier,
+                        r.items.map((i) => `${i.medicineName}${i.batchNumber ? ` [${i.batchNumber}]` : ""} x${i.quantity}`).join(", "),
+                        pdfMoney(r.totalAmount),
+                        r.refundMode === "CREDIT" ? "Deducted from balance" : "Cash refund",
+                        r.reason,
+                        r.createdBy,
+                      ]),
+                      totals: ["Total", "", "", "", pdfMoney(total), "", "", ""],
+                    }],
+                  };
+                }}
+              />
+            </HStack>
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -384,8 +419,8 @@ export default function PurchaseReturnPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {history.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b">No purchase returns recorded yet.</Text></Table.Cell></Table.Row>
+                {shownHistory.length === 0 ? (
+                  <Table.Row><Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b">{searchActive ? (searchingReturns || searchedReturns === null ? "Searching…" : "No return matches your search.") : "No purchase returns recorded yet."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((r) => (
                     <Table.Row key={r.id} _hover={{ bg: "#f9fbfa" }}>
@@ -415,7 +450,7 @@ export default function PurchaseReturnPage() {
             gap="3"
           >
             <Text fontSize="sm" color="#607d76">
-              {history.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${history.length}` : "No records"}
+              {shownHistory.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${shownHistory.length}` : "No records"}
             </Text>
             <HStack gap="2" flexWrap="wrap">
               <Text fontSize="sm" color="#607d76">Rows per page</Text>

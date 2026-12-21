@@ -6,6 +6,7 @@ import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSe
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
+import { SearchBox } from "../../search-box";
 
 type Medicine = { id: number; name: string; unit: string };
 type Batch = { id: number; batchNumber: string | null; quantityRemaining: string; expiryDate: string; purchasePrice: string };
@@ -40,6 +41,13 @@ export default function StockAdjustmentsPage() {
   const [history, setHistory] = useState<AdjustmentHistoryItem[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
+  // Recent Adjustments search: the server looks through every adjustment (medicine, batch #, type, reason or
+  // user), so one older than the latest 50 can still be found.
+  const [historySearch, setHistorySearch] = useState("");
+  const [searchedAdjustments, setSearchedAdjustments] = useState<AdjustmentHistoryItem[] | null>(null);
+  const [searchingAdjustments, setSearchingAdjustments] = useState(false);
+  // Only the newest search may fill the list: an older, slower reply must not overwrite it.
+  const historySearchSeq = useRef(0);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(false);
 
@@ -170,10 +178,34 @@ export default function StockAdjustmentsPage() {
     }
   }
 
-  const historyPageCount = Math.max(1, Math.ceil(history.length / historyPageSize));
-  const visibleHistory = history.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
-  const firstHistoryRecord = history.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
-  const lastHistoryRecord = Math.min(historyPage * historyPageSize, history.length);
+  // Runs again when the list reloads after a new adjustment, so the search results stay current.
+  useEffect(() => {
+    const seq = ++historySearchSeq.current;
+    const q = historySearch.trim();
+    if (!q) return;
+    const timer = setTimeout(async () => {
+      setSearchingAdjustments(true);
+      try {
+        const res = await fetch(`/api/medical-store/adjustments?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (seq !== historySearchSeq.current) return;
+        if (res.ok) setSearchedAdjustments(data.adjustments ?? []);
+        else toast.error(data.error ?? "Unable to search adjustments.");
+      } catch {
+        if (seq === historySearchSeq.current) toast.error("Unable to reach the clinic server.");
+      } finally {
+        if (seq === historySearchSeq.current) setSearchingAdjustments(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [historySearch, history]);
+
+  const searchActive = historySearch.trim() !== "";
+  const shownHistory = searchActive ? (searchedAdjustments ?? []) : history;
+  const historyPageCount = Math.max(1, Math.ceil(shownHistory.length / historyPageSize));
+  const visibleHistory = shownHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
+  const firstHistoryRecord = shownHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
+  const lastHistoryRecord = Math.min(historyPage * historyPageSize, shownHistory.length);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -295,9 +327,10 @@ export default function StockAdjustmentsPage() {
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Adjustments</Heading>
-          </Box>
+            <SearchBox value={historySearch} onChange={(v) => { setHistorySearch(v); setHistoryPage(1); }} placeholder="Search medicine, batch #, type, reason or user" width={{ base: "full", md: "360px" }} />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -312,8 +345,8 @@ export default function StockAdjustmentsPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {history.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b">No adjustments recorded yet.</Text></Table.Cell></Table.Row>
+                {shownHistory.length === 0 ? (
+                  <Table.Row><Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b">{searchActive ? (searchingAdjustments || searchedAdjustments === null ? "Searching…" : "No adjustment matches your search.") : "No adjustments recorded yet."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((a) => (
                     <Table.Row key={a.id} _hover={{ bg: "#f9fbfa" }}>
@@ -342,7 +375,7 @@ export default function StockAdjustmentsPage() {
             gap="3"
           >
             <Text fontSize="sm" color="#607d76">
-              {history.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${history.length}` : "No records"}
+              {shownHistory.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${shownHistory.length}` : "No records"}
             </Text>
             <HStack gap="2" flexWrap="wrap">
               <Text fontSize="sm" color="#607d76">Rows per page</Text>

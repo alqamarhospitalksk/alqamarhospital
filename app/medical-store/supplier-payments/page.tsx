@@ -6,7 +6,8 @@ import { Box, Button, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, T
 import { faCoins, faHandHoldingDollar, faTruckMedical } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { formatDate } from "../../../lib/format-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { clinicToday } from "../../../lib/clinic-date";
 import { StatCard } from "../../stat-card";
 import { TablePagination } from "../../table-pagination";
@@ -32,6 +33,8 @@ export default function SupplierPaymentsPage() {
   // A payment entered wrongly is corrected through management's approval, not changed here.
   const editRequests = useStoreEditRequests("SUPPLIER_PAYMENT_EDIT");
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [balanceSearch, setBalanceSearch] = useState("");
+  const [paymentSearch, setPaymentSearch] = useState("");
   const [balancePage, setBalancePage] = useState(1);
   const [balancePageSize, setBalancePageSize] = useState(10);
   const [paymentPage, setPaymentPage] = useState(1);
@@ -91,8 +94,13 @@ export default function SupplierPaymentsPage() {
   const totalOwed = suppliers.reduce((sum, s) => sum + Math.max(s.balance, 0), 0);
   const totalPaid = suppliers.reduce((sum, s) => sum + s.paid, 0);
   const selected = suppliers.find((s) => String(s.id) === supplierId);
-  const visibleSuppliers = suppliers.slice((balancePage - 1) * balancePageSize, balancePage * balancePageSize);
-  const visiblePayments = payments.slice((paymentPage - 1) * paymentPageSize, paymentPage * paymentPageSize);
+  // Each table has its own search; the cards above always count every supplier.
+  const shownSuppliers = suppliers.filter((s) => matchesSearch(balanceSearch, [s.name]));
+  const shownPayments = payments.filter((p) =>
+    matchesSearch(paymentSearch, [p.supplierName, p.method.replaceAll("_", " "), p.note, p.createdBy, formatDate(p.paidOn.slice(0, 10)), p.amount])
+  );
+  const visibleSuppliers = shownSuppliers.slice((balancePage - 1) * balancePageSize, balancePage * balancePageSize);
+  const visiblePayments = shownPayments.slice((paymentPage - 1) * paymentPageSize, paymentPage * paymentPageSize);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -158,18 +166,21 @@ export default function SupplierPaymentsPage() {
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Supplier Balances</Heading>
-            <TablePdfButton
-              build={() => ({
-                title: "Supplier balances",
-                filter: `As of ${formatDate(today())}`,
-                summary: [{ label: "You owe", value: `PKR ${pdfMoney(suppliers.reduce((sum, s) => sum + s.balance, 0))}` }],
-                sections: [{
-                  columns: [pdfCol("Supplier"), pdfNum("Bought"), pdfNum("Paid"), pdfNum("Returns deducted"), pdfNum("You owe")],
-                  rows: suppliers.map((s) => [s.name + (s.active ? "" : " (inactive)"), pdfMoney(s.purchased), pdfMoney(s.paid), pdfMoney(s.creditReturns), s.balance < 0 ? `${pdfMoney(-s.balance)} (advance)` : pdfMoney(s.balance)]),
-                  totals: ["Total", pdfMoney(suppliers.reduce((sum, s) => sum + s.purchased, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.paid, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.creditReturns, 0)), pdfMoney(suppliers.reduce((sum, s) => sum + s.balance, 0))],
-                }],
-              })}
-            />
+            <HStack gap="3" flexWrap="wrap">
+              <SearchBox value={balanceSearch} onChange={(v) => { setBalanceSearch(v); setBalancePage(1); }} placeholder="Search supplier" width={{ base: "full", md: "260px" }} />
+              <TablePdfButton
+                build={() => ({
+                  title: "Supplier balances",
+                  filter: pdfFilter([`As of ${formatDate(today())}`, searchFilterLabel(balanceSearch)]),
+                  summary: [{ label: "You owe", value: `PKR ${pdfMoney(shownSuppliers.reduce((sum, s) => sum + s.balance, 0))}` }],
+                  sections: [{
+                    columns: [pdfCol("Supplier"), pdfNum("Bought"), pdfNum("Paid"), pdfNum("Returns deducted"), pdfNum("You owe")],
+                    rows: shownSuppliers.map((s) => [s.name + (s.active ? "" : " (inactive)"), pdfMoney(s.purchased), pdfMoney(s.paid), pdfMoney(s.creditReturns), s.balance < 0 ? `${pdfMoney(-s.balance)} (advance)` : pdfMoney(s.balance)]),
+                    totals: ["Total", pdfMoney(shownSuppliers.reduce((sum, s) => sum + s.purchased, 0)), pdfMoney(shownSuppliers.reduce((sum, s) => sum + s.paid, 0)), pdfMoney(shownSuppliers.reduce((sum, s) => sum + s.creditReturns, 0)), pdfMoney(shownSuppliers.reduce((sum, s) => sum + s.balance, 0))],
+                  }],
+                })}
+              />
+            </HStack>
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -183,9 +194,9 @@ export default function SupplierPaymentsPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {suppliers.length === 0 ? (
+                {shownSuppliers.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={5}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No suppliers yet."}</Text></Table.Cell>
+                    <Table.Cell colSpan={5}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : suppliers.length === 0 ? "No suppliers yet." : "No supplier matches your search."}</Text></Table.Cell>
                   </Table.Row>
                 ) : (
                   visibleSuppliers.map((s) => (
@@ -203,30 +214,33 @@ export default function SupplierPaymentsPage() {
               </Table.Body>
             </Table.Root>
           </Box>
-          <TablePagination total={suppliers.length} page={balancePage} pageSize={balancePageSize} onPageChange={setBalancePage} onPageSizeChange={setBalancePageSize} />
+          <TablePagination total={shownSuppliers.length} page={balancePage} pageSize={balancePageSize} onPageChange={setBalancePage} onPageSizeChange={setBalancePageSize} />
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Payments</Heading>
-            <TablePdfButton
-              build={() => {
-                const total = payments.reduce((sum, p) => sum + Number(p.amount), 0);
-                return {
-                  title: "Supplier payments",
-                  filter: "Latest payments on the Supplier Payments page",
-                  summary: [
-                    { label: "Payments", value: String(payments.length) },
-                    { label: "Total", value: `PKR ${pdfMoney(total)}` },
-                  ],
-                  sections: [{
-                    columns: [pdfCol("Date paid"), pdfCol("Supplier"), pdfCol("Method"), pdfCol("Note"), pdfCol("By"), pdfNum("Amount")],
-                    rows: payments.map((p) => [formatDate(p.paidOn.slice(0, 10)), p.supplierName, p.method.replaceAll("_", " "), p.note ?? "", p.createdBy, pdfMoney(p.amount)]),
-                    totals: ["Total", "", "", "", "", pdfMoney(total)],
-                  }],
-                };
-              }}
-            />
+            <HStack gap="3" flexWrap="wrap">
+              <SearchBox value={paymentSearch} onChange={(v) => { setPaymentSearch(v); setPaymentPage(1); }} placeholder="Search supplier, method, note or user" />
+              <TablePdfButton
+                build={() => {
+                  const total = shownPayments.reduce((sum, p) => sum + Number(p.amount), 0);
+                  return {
+                    title: "Supplier payments",
+                    filter: pdfFilter(["Latest payments on the Supplier Payments page", searchFilterLabel(paymentSearch)]),
+                    summary: [
+                      { label: "Payments", value: String(shownPayments.length) },
+                      { label: "Total", value: `PKR ${pdfMoney(total)}` },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date paid"), pdfCol("Supplier"), pdfCol("Method"), pdfCol("Note"), pdfCol("By"), pdfNum("Amount")],
+                      rows: shownPayments.map((p) => [formatDate(p.paidOn.slice(0, 10)), p.supplierName, p.method.replaceAll("_", " "), p.note ?? "", p.createdBy, pdfMoney(p.amount)]),
+                      totals: ["Total", "", "", "", "", pdfMoney(total)],
+                    }],
+                  };
+                }}
+              />
+            </HStack>
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -242,9 +256,9 @@ export default function SupplierPaymentsPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {payments.length === 0 ? (
+                {shownPayments.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No payments recorded yet."}</Text></Table.Cell>
+                    <Table.Cell colSpan={7}><Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : payments.length === 0 ? "No payments recorded yet." : "No payment matches your search."}</Text></Table.Cell>
                   </Table.Row>
                 ) : (
                   visiblePayments.map((p) => (
@@ -262,7 +276,7 @@ export default function SupplierPaymentsPage() {
               </Table.Body>
             </Table.Root>
           </Box>
-          <TablePagination total={payments.length} page={paymentPage} pageSize={paymentPageSize} onPageChange={setPaymentPage} onPageSizeChange={setPaymentPageSize} />
+          <TablePagination total={shownPayments.length} page={paymentPage} pageSize={paymentPageSize} onPageChange={setPaymentPage} onPageSizeChange={setPaymentPageSize} />
         </Box>
 
         <StoreEditRequestsCard requests={editRequests.requests} myId={editRequests.myId} onChanged={() => void editRequests.reload()} />

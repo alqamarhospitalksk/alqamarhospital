@@ -8,6 +8,7 @@ import { faChartLine, faCoins, faDownload, faFileInvoiceDollar, faPrint, faRotat
 import { ACCENT, ACCENT_LIGHT, ChartCard, DonutWithLegend, EmptyChart, Funnel, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, compactMoney, money } from "../store-charts";
 import { toast } from "react-toastify";
 import { StatCard } from "../../stat-card";
+import { SearchBox, matchesSearch } from "../../search-box";
 import { useClinicToday } from "../../clinic-clock";
 import { clinicPeriodRange } from "../../../lib/clinic-date";
 import { clinicNow } from "../../../lib/clinic-date";
@@ -206,6 +207,7 @@ export default function MedicalStoreReportsPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [profitSearch, setProfitSearch] = useState("");
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalLogo, setHospitalLogo] = useState("");
 
@@ -314,6 +316,7 @@ export default function MedicalStoreReportsPage() {
   }
 
   const t = report?.totals;
+  const profitRows = (report?.profitByMedicine ?? []).filter((m) => matchesSearch(profitSearch, [m.medicineName]));
 
   // Top 6 medicines get their own slice; anything past that folds into "Other" so the
   // pie never exceeds the fixed 7-color categorical palette (topMedicines can be up to 15).
@@ -493,9 +496,10 @@ export default function MedicalStoreReportsPage() {
           </Text>
         )}
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mb="8" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box p="5" borderBottom="1px solid #edf2f0">
+          <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Profit by Medicine</Heading>
-          </Box>
+            <SearchBox value={profitSearch} onChange={setProfitSearch} placeholder="Search medicine" width={{ base: "full", md: "280px" }} />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -509,14 +513,14 @@ export default function MedicalStoreReportsPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {!report || report.profitByMedicine.length === 0 ? (
+                {profitRows.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={6}>
-                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "No sales in this period."}</Text>
+                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : report && report.profitByMedicine.length > 0 ? "No medicine sold in this period matches your search." : "No sales in this period."}</Text>
                     </Table.Cell>
                   </Table.Row>
                 ) : (
-                  report.profitByMedicine.map((m) => (
+                  profitRows.map((m) => (
                     <Table.Row key={m.medicineName}>
                       <Table.Cell fontWeight="700" fontSize="sm">{m.medicineName}</Table.Cell>
                       <Table.Cell textAlign="right" fontSize="sm">{m.quantitySold}</Table.Cell>

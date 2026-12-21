@@ -27,9 +27,22 @@ export async function GET(request: Request) {
   // the latest 50, so an older slip can still be found. MySQL's collation makes these case-insensitive.
   const q = (params.get("q") ?? "").trim().slice(0, 100);
   const medicine = (params.get("medicine") ?? "").trim().slice(0, 100);
+  // Sell page's Recent Sales search: one box that matches any of those (slip, customer, MR number or a medicine on the slip).
+  const find = (params.get("find") ?? "").trim().slice(0, 100);
 
   const where: Prisma.MedicineSaleWhereInput = {};
   if (patientId) where.patientId = patientId;
+  if (find) {
+    where.AND = [{
+      OR: [
+        { saleNumber: { contains: find } },
+        { customerName: { contains: find } },
+        { patient: { is: { name: { contains: find } } } },
+        { patient: { is: { mrNumber: { contains: find } } } },
+        { items: { some: { medicineItem: { OR: [{ name: { contains: find } }, { genericName: { contains: find } }] } } } },
+      ],
+    }];
+  }
   if (q) {
     where.OR = [
       { saleNumber: { contains: q } },

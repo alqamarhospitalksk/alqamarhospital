@@ -323,7 +323,7 @@ export default function MedicineCatalogPage() {
               </Flex>
               <Heading size="sm">Medicines in Catalog</Heading>
             </HStack>
-            <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w={{ base: "full", md: "340px" }}>
+            <HStack bg="white" border="1px solid #dbe5e1" borderRadius="8px" px="3" h="40px" w={{ base: "full", md: "340px" }} ml={{ base: "0", md: "auto" }}>
               <FontAwesomeIcon icon={faMagnifyingGlass} color="#77908b" />
               <Input
                 variant="flushed"

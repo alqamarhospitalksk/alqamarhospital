@@ -1,20 +1,43 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const types = ["DAMAGE", "EXPIRED", "RETURN", "CORRECTION"];
+// The names the Adjustments page shows for each type, so a search for "stock correction" finds CORRECTION rows.
+const typeNames: Record<string, string> = { DAMAGE: "Damage", EXPIRED: "Expired", RETURN: "Return to Supplier", CORRECTION: "Stock Correction", STOCK_COUNT: "Stock Count" };
 
 function canAccess(role: string) {
   return role === "MEDICAL_STORE" || role === "MANAGEMENT";
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
+  // Recent Adjustments search: medicine (brand or generic), batch number, type, reason or who made it.
+  // It looks through every adjustment, not only the latest 50. MySQL's collation makes it case-insensitive.
+  const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 100);
+  const needle = q.toLowerCase();
+  const matchingTypes = Object.entries(typeNames)
+    .filter(([code, name]) => code.toLowerCase().replace("_", " ").includes(needle) || code.toLowerCase().includes(needle) || name.toLowerCase().includes(needle))
+    .map(([code]) => code);
+  const where: Prisma.MedicineStockAdjustmentWhereInput = q
+    ? {
+        OR: [
+          { medicineItem: { is: { OR: [{ name: { contains: q } }, { genericName: { contains: q } }] } } },
+          { batch: { is: { batchNumber: { contains: q } } } },
+          { reason: { contains: q } },
+          { adjustedBy: { is: { username: { contains: q } } } },
+          ...(matchingTypes.length ? [{ type: { in: matchingTypes } }] : []),
+        ],
+      }
+    : {};
+
   const adjustments = await db.medicineStockAdjustment.findMany({
+    where,
     orderBy: { id: "desc" },
     take: 50,
     include: { medicineItem: true, batch: true, adjustedBy: { select: { username: true } } },

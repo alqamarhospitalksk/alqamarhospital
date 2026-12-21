@@ -9,6 +9,7 @@ import { toast } from "react-toastify";
 import { clinicDateOf, clinicNow, clinicToday } from "../../../lib/clinic-date";
 import { formatDate, formatTime } from "../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, searchFilterLabel } from "../../search-box";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -158,6 +159,13 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [historyPageSize, setHistoryPageSize] = useState(10);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("ALL");
   const [showEditedSales, setShowEditedSales] = useState(false);
+  // Recent Sales search: the server looks through every sale (slip #, customer, MR number or a medicine on
+  // the slip), so a slip older than the latest 50 can still be found and reprinted.
+  const [historySearch, setHistorySearch] = useState("");
+  const [searchedSales, setSearchedSales] = useState<SaleHistoryItem[] | null>(null);
+  const [searchingSales, setSearchingSales] = useState(false);
+  // Only the newest search may fill the list: an older, slower reply must not overwrite it.
+  const historySearchSeq = useRef(0);
   const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
 
   const [patientId, setPatientId] = useState("");
@@ -286,6 +294,28 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
       toast.error("Unable to reach the clinic server.");
     }
   }
+
+  // Runs again when the list reloads after a sale or an edit, so the search results stay current.
+  useEffect(() => {
+    const seq = ++historySearchSeq.current;
+    const find = historySearch.trim();
+    if (!find) return;
+    const timer = setTimeout(async () => {
+      setSearchingSales(true);
+      try {
+        const res = await fetch(`/api/medical-store/sales?find=${encodeURIComponent(find)}`);
+        const data = await res.json();
+        if (seq !== historySearchSeq.current) return;
+        if (res.ok) setSearchedSales(data.sales ?? []);
+        else toast.error(data.error ?? "Unable to search sales.");
+      } catch {
+        if (seq === historySearchSeq.current) toast.error("Unable to reach the clinic server.");
+      } finally {
+        if (seq === historySearchSeq.current) setSearchingSales(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [historySearch, history]);
 
   useEffect(() => {
     void load();
@@ -546,8 +576,10 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   }
 
   // An edited sale is replaced by a new one and kept only for the record, so it is hidden unless asked for.
-  const hasEditedSales = history.some((s) => s.status === "CANCELLED");
-  const filteredHistory = history.filter((s) => withinHistoryRange(s.createdAt, historyRange) && (showEditedSales || s.status !== "CANCELLED"));
+  const searchActive = historySearch.trim() !== "";
+  const historySource = searchActive ? (searchedSales ?? []) : history;
+  const hasEditedSales = historySource.some((s) => s.status === "CANCELLED");
+  const filteredHistory = historySource.filter((s) => withinHistoryRange(s.createdAt, historyRange) && (showEditedSales || s.status !== "CANCELLED"));
   const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / historyPageSize));
   const visibleHistory = filteredHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
   const firstHistoryRecord = filteredHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
@@ -975,7 +1007,8 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" flexWrap="wrap" gap="3">
             <Heading size="sm">Recent Sales</Heading>
-            <HStack gap="3">
+            <HStack gap="3" flexWrap="wrap">
+            <SearchBox value={historySearch} onChange={(v) => { setHistorySearch(v); setHistoryPage(1); }} placeholder="Search sale #, customer, MR # or medicine" />
             {hasEditedSales && (
               <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => { setShowEditedSales((v) => !v); setHistoryPage(1); }}>
                 {showEditedSales ? "Hide edited sales" : "Show edited sales"}
@@ -1005,7 +1038,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                 return {
                   title: "Store bills",
                   landscape: true,
-                  filter: pdfFilter([{ ALL: "All time", TODAY: "Today", WEEK: "This week", MONTH: "This month" }[historyRange], showEditedSales && "including edited (cancelled) sales"]),
+                  filter: pdfFilter([{ ALL: "All time", TODAY: "Today", WEEK: "This week", MONTH: "This month" }[historyRange], showEditedSales && "including edited (cancelled) sales", searchFilterLabel(historySearch)]),
                   summary: [
                     { label: "Bills", value: String(live.length) },
                     { label: "Total", value: `PKR ${pdfMoney(total)}` },
@@ -1047,7 +1080,7 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
               </Table.Header>
               <Table.Body>
                 {filteredHistory.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{history.length === 0 ? "No sales recorded yet." : "No sales in this period."}</Text></Table.Cell></Table.Row>
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{searchActive ? (searchingSales || searchedSales === null ? "Searching…" : "No sale matches your search in this period.") : history.length === 0 ? "No sales recorded yet." : "No sales in this period."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((s) => (
                     <Table.Row key={s.id} _hover={{ bg: "#f9fbfa" }}>

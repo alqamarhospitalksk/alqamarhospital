@@ -8,7 +8,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBoxesStacked, faPlus, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { formatDate, formatTime } from "../../../lib/format-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, searchFilterLabel } from "../../search-box";
 import { useConfirm } from "../../confirm-dialog";
 import { EditRequestButton, StoreEditRequestDialog, StoreEditRequestsCard, useStoreEditRequests } from "../store-edit-request";
 
@@ -90,6 +91,13 @@ export default function PurchasePage() {
   const [history, setHistory] = useState<PurchaseHistoryItem[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(10);
+  // Recent Purchases search: the server looks through every purchase (purchase #, supplier, medicine or
+  // batch #), so one older than the latest 50 can still be found.
+  const [historySearch, setHistorySearch] = useState("");
+  const [searchedPurchases, setSearchedPurchases] = useState<PurchaseHistoryItem[] | null>(null);
+  const [searchingPurchases, setSearchingPurchases] = useState(false);
+  // Only the newest search may fill the list: an older, slower reply must not overwrite it.
+  const historySearchSeq = useRef(0);
   const [supplierId, setSupplierId] = useState("");
   const [lines, setLines] = useState<PurchaseLine[]>([{ ...emptyLine }]);
   const [saving, setSaving] = useState(false);
@@ -259,10 +267,34 @@ export default function PurchasePage() {
     }
   }
 
-  const historyPageCount = Math.max(1, Math.ceil(history.length / historyPageSize));
-  const visibleHistory = history.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
-  const firstHistoryRecord = history.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
-  const lastHistoryRecord = Math.min(historyPage * historyPageSize, history.length);
+  // Runs again when the list reloads after a new purchase, so the search results stay current.
+  useEffect(() => {
+    const seq = ++historySearchSeq.current;
+    const q = historySearch.trim();
+    if (!q) return;
+    const timer = setTimeout(async () => {
+      setSearchingPurchases(true);
+      try {
+        const res = await fetch(`/api/medical-store/purchases?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (seq !== historySearchSeq.current) return;
+        if (res.ok) setSearchedPurchases(data.purchases ?? []);
+        else toast.error(data.error ?? "Unable to search purchases.");
+      } catch {
+        if (seq === historySearchSeq.current) toast.error("Unable to reach the clinic server.");
+      } finally {
+        if (seq === historySearchSeq.current) setSearchingPurchases(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [historySearch, history]);
+
+  const searchActive = historySearch.trim() !== "";
+  const shownHistory = searchActive ? (searchedPurchases ?? []) : history;
+  const historyPageCount = Math.max(1, Math.ceil(shownHistory.length / historyPageSize));
+  const visibleHistory = shownHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
+  const firstHistoryRecord = shownHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
+  const lastHistoryRecord = Math.min(historyPage * historyPageSize, shownHistory.length);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -465,34 +497,37 @@ export default function PurchasePage() {
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Flex p="5" borderBottom="1px solid #edf2f0" justify="space-between" align="center" gap="3" flexWrap="wrap">
             <Heading size="sm">Recent Purchases</Heading>
-            <TablePdfButton
-              build={() => {
-                const total = history.reduce((sum, p) => sum + Number(p.totalCost), 0);
-                return {
-                  title: "Purchases (stock in)",
-                  landscape: true,
-                  filter: "Latest purchases on the Purchase page",
-                  summary: [
-                    { label: "Purchases", value: String(history.length) },
-                    { label: "Total cost", value: `PKR ${pdfMoney(total)}` },
-                  ],
-                  sections: [{
-                    columns: [pdfCol("Date / time"), pdfCol("Purchase #"), pdfCol("Supplier"), pdfCol("Medicines (quantity received, sale price)"), pdfNum("Total cost"), pdfCol("By")],
-                    rows: history.map((p) => [
-                      `${formatDate(p.createdAt)} ${formatTime(p.createdAt)}`,
-                      p.purchaseNumber,
-                      p.supplier,
-                      p.batches
-                        .map((b) => `${b.medicineName}${b.batchNumber ? ` [${b.batchNumber}]` : ""}: ${b.packsReceived ? `${b.packsReceived} ${lower(b.receivedLevelName ?? "unit")} = ` : ""}${b.quantityReceived} ${lower(b.unit)} @ PKR ${b.salePrice}/${lower(b.unit)}`)
-                        .join("; "),
-                      pdfMoney(p.totalCost),
-                      p.createdBy,
-                    ]),
-                    totals: ["Total", "", "", "", pdfMoney(total), ""],
-                  }],
-                };
-              }}
-            />
+            <HStack gap="3" flexWrap="wrap">
+              <SearchBox value={historySearch} onChange={(v) => { setHistorySearch(v); setHistoryPage(1); }} placeholder="Search purchase #, supplier, medicine or batch #" />
+              <TablePdfButton
+                build={() => {
+                  const total = shownHistory.reduce((sum, p) => sum + Number(p.totalCost), 0);
+                  return {
+                    title: "Purchases (stock in)",
+                    landscape: true,
+                    filter: pdfFilter([searchActive ? "Purchases matching the search (latest 50)" : "Latest purchases on the Purchase page", searchFilterLabel(historySearch)]),
+                    summary: [
+                      { label: "Purchases", value: String(shownHistory.length) },
+                      { label: "Total cost", value: `PKR ${pdfMoney(total)}` },
+                    ],
+                    sections: [{
+                      columns: [pdfCol("Date / time"), pdfCol("Purchase #"), pdfCol("Supplier"), pdfCol("Medicines (quantity received, sale price)"), pdfNum("Total cost"), pdfCol("By")],
+                      rows: shownHistory.map((p) => [
+                        `${formatDate(p.createdAt)} ${formatTime(p.createdAt)}`,
+                        p.purchaseNumber,
+                        p.supplier,
+                        p.batches
+                          .map((b) => `${b.medicineName}${b.batchNumber ? ` [${b.batchNumber}]` : ""}: ${b.packsReceived ? `${b.packsReceived} ${lower(b.receivedLevelName ?? "unit")} = ` : ""}${b.quantityReceived} ${lower(b.unit)} @ PKR ${b.salePrice}/${lower(b.unit)}`)
+                          .join("; "),
+                        pdfMoney(p.totalCost),
+                        p.createdBy,
+                      ]),
+                      totals: ["Total", "", "", "", pdfMoney(total), ""],
+                    }],
+                  };
+                }}
+              />
+            </HStack>
           </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
@@ -507,8 +542,8 @@ export default function PurchasePage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {history.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">No purchases recorded yet.</Text></Table.Cell></Table.Row>
+                {shownHistory.length === 0 ? (
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{searchActive ? (searchingPurchases || searchedPurchases === null ? "Searching…" : "No purchase matches your search.") : "No purchases recorded yet."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleHistory.map((p) => (
                     <Table.Row key={p.id} _hover={{ bg: "#f9fbfa" }}>
@@ -538,7 +573,7 @@ export default function PurchasePage() {
             gap="3"
           >
             <Text fontSize="sm" color="#607d76">
-              {history.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${history.length}` : "No records"}
+              {shownHistory.length ? `Showing ${firstHistoryRecord}-${lastHistoryRecord} of ${shownHistory.length}` : "No records"}
             </Text>
             <HStack gap="2" flexWrap="wrap">
               <Text fontSize="sm" color="#607d76">Rows per page</Text>

@@ -6,7 +6,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPrint } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { formatDate } from "../../../lib/format-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { TablePagination } from "../../table-pagination";
 import { clinicNow } from "../../../lib/clinic-date";
 
@@ -30,6 +31,7 @@ export default function ReorderListPage() {
   const [items, setItems] = useState<ReorderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [showNeverStocked, setShowNeverStocked] = useState(false);
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -44,7 +46,7 @@ export default function ReorderListPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const shown = items.filter((i) => showNeverStocked || !i.neverStocked);
+  const shown = items.filter((i) => (showNeverStocked || !i.neverStocked) && matchesSearch(search, [i.name, i.lastSupplierName]));
   const totalEstimate = shown.reduce((sum, i) => sum + (i.estimatedCost ?? 0), 0);
   const visible = shown.slice((page - 1) * pageSize, page * pageSize);
 
@@ -88,46 +90,49 @@ export default function ReorderListPage() {
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         <HStack justify="space-between" mb="4" flexWrap="wrap" gap="3">
-          <Button
-            size="sm"
-            variant={showNeverStocked ? "solid" : "outline"}
-            bg={showNeverStocked ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
-            color={showNeverStocked ? "white" : "#3e5e58"}
-            borderColor={showNeverStocked ? "transparent" : "#c8dad5"}
-            borderRadius="8px"
-            fontWeight="700"
-            boxShadow={showNeverStocked ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
-            onClick={() => { setShowNeverStocked((v) => !v); setPage(1); }}
-          >
-            {showNeverStocked ? "Hide never-purchased medicines" : "Also show never-purchased medicines"}
-          </Button>
-          {/* The medicines the table shows (never-purchased ones only when shown). */}
-          <TablePdfButton
-            build={() => {
-              const estimated = shown.reduce((sum, i) => sum + (i.estimatedCost ?? 0), 0);
-              return {
-                title: "Reorder list",
-                filter: `As of ${formatDate(clinicNow())}${showNeverStocked ? " · including never-purchased medicines" : ""}`,
-                summary: [
-                  { label: "Medicines", value: String(shown.length) },
-                  { label: "Estimated cost", value: `PKR ${pdfMoney(estimated)}` },
-                ],
-                sections: [{
-                  columns: [pdfCol("Medicine"), pdfNum("In stock"), pdfNum("Low stock level"), pdfNum("Suggested order"), pdfCol("Last supplier"), pdfNum("Last cost / unit"), pdfNum("Estimated cost")],
-                  rows: shown.map((i) => [
-                    i.name + (i.neverStocked ? " (never purchased)" : ""),
-                    `${i.currentStock} ${i.unit.toLowerCase()}`,
-                    String(i.reorderLevel),
-                    i.suggestedQuantity != null ? String(i.suggestedQuantity) : "",
-                    i.lastSupplierName ?? "",
-                    i.lastUnitCost != null ? pdfMoney(i.lastUnitCost) : "",
-                    i.estimatedCost != null ? pdfMoney(i.estimatedCost) : "",
-                  ]),
-                  totals: ["Total", "", "", "", "", "", pdfMoney(estimated)],
-                }],
-              };
-            }}
-          />
+          <SearchBox value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search medicine or last supplier" />
+          <HStack gap="3" flexWrap="wrap">
+            <Button
+              size="sm"
+              variant={showNeverStocked ? "solid" : "outline"}
+              bg={showNeverStocked ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
+              color={showNeverStocked ? "white" : "#3e5e58"}
+              borderColor={showNeverStocked ? "transparent" : "#c8dad5"}
+              borderRadius="8px"
+              fontWeight="700"
+              boxShadow={showNeverStocked ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
+              onClick={() => { setShowNeverStocked((v) => !v); setPage(1); }}
+            >
+              {showNeverStocked ? "Hide never-purchased medicines" : "Also show never-purchased medicines"}
+            </Button>
+            {/* The medicines the table shows (never-purchased ones only when shown). */}
+            <TablePdfButton
+              build={() => {
+                const estimated = shown.reduce((sum, i) => sum + (i.estimatedCost ?? 0), 0);
+                return {
+                  title: "Reorder list",
+                  filter: pdfFilter([`As of ${formatDate(clinicNow())}`, showNeverStocked && "including never-purchased medicines", searchFilterLabel(search)]),
+                  summary: [
+                    { label: "Medicines", value: String(shown.length) },
+                    { label: "Estimated cost", value: `PKR ${pdfMoney(estimated)}` },
+                  ],
+                  sections: [{
+                    columns: [pdfCol("Medicine"), pdfNum("In stock"), pdfNum("Low stock level"), pdfNum("Suggested order"), pdfCol("Last supplier"), pdfNum("Last cost / unit"), pdfNum("Estimated cost")],
+                    rows: shown.map((i) => [
+                      i.name + (i.neverStocked ? " (never purchased)" : ""),
+                      `${i.currentStock} ${i.unit.toLowerCase()}`,
+                      String(i.reorderLevel),
+                      i.suggestedQuantity != null ? String(i.suggestedQuantity) : "",
+                      i.lastSupplierName ?? "",
+                      i.lastUnitCost != null ? pdfMoney(i.lastUnitCost) : "",
+                      i.estimatedCost != null ? pdfMoney(i.estimatedCost) : "",
+                    ]),
+                    totals: ["Total", "", "", "", "", "", pdfMoney(estimated)],
+                  }],
+                };
+              }}
+            />
+          </HStack>
         </HStack>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
@@ -148,7 +153,7 @@ export default function ReorderListPage() {
                 {shown.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={7}>
-                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "Nothing needs reordering right now."}</Text>
+                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : search.trim() ? "No medicine on the reorder list matches your search." : "Nothing needs reordering right now."}</Text>
                     </Table.Cell>
                   </Table.Row>
                 ) : (

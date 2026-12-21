@@ -7,7 +7,8 @@ import { faCoins, faHourglassHalf, faSkullCrossbones } from "@fortawesome/free-s
 import { toast } from "react-toastify";
 import { formatDate } from "../../../lib/format-date";
 import { clinicNow } from "../../../lib/clinic-date";
-import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../../table-pdf";
+import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
+import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { StatCard } from "../../stat-card";
 import { TablePagination } from "../../table-pagination";
 
@@ -46,6 +47,7 @@ export default function ExpiryTrackerPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("30");
+  const [search, setSearch] = useState("");
   const [writingOffId, setWritingOffId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -123,7 +125,7 @@ export default function ExpiryTrackerPage() {
     );
   }
 
-  const shown = batches.filter((b) => matches(b, filter));
+  const shown = batches.filter((b) => matches(b, filter) && matchesSearch(search, [b.medicineName, b.batchNumber, b.supplierName]));
   // A write-off can empty the last page; fall back to the last page that still has rows.
   const currentPage = Math.min(page, Math.max(1, Math.ceil(shown.length / pageSize)));
   const visible = shown.slice((currentPage - 1) * pageSize, currentPage * pageSize);
@@ -143,48 +145,51 @@ export default function ExpiryTrackerPage() {
           <StatCard label="Value at risk (30 days + expired)" value={loading ? "…" : money([...expired, ...within30].reduce((sum, b) => sum + b.costValue, 0))} icon={faCoins} color="#b26732" />
         </Grid>
 
-        <HStack gap="2" mb="4" flexWrap="wrap" justify="flex-end">
-          {filters.map((f) => (
-            <Button
-              key={f.value}
-              size="sm"
-              variant={filter === f.value ? "solid" : "outline"}
-              bg={filter === f.value ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
-              color={filter === f.value ? "white" : "#3e5e58"}
-              borderColor={filter === f.value ? "transparent" : "#c8dad5"}
-              borderRadius="8px"
-              fontWeight="700"
-              boxShadow={filter === f.value ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
-              onClick={() => { setFilter(f.value); setPage(1); }}
-            >
-              {f.label}
-            </Button>
-          ))}
-          {/* The batches the table shows for the chosen filter. */}
-          <TablePdfButton
-            build={() => ({
-              title: "Expiry tracker",
-              filter: `${filters.find((f) => f.value === filter)?.label ?? ""} · as of ${formatDate(clinicNow())}`,
-              summary: [
-                { label: "Batches", value: String(shown.length) },
-                { label: "Value at cost", value: `PKR ${pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0))}` },
-              ],
-              sections: [{
-                columns: [pdfCol("Medicine"), pdfCol("Batch"), pdfCol("Expiry"), pdfCol("Status"), pdfNum("Quantity"), pdfNum("Value (cost)"), pdfCol("Supplier")],
-                rows: shown.map((b) => [
-                  b.medicineName,
-                  b.batchNumber ?? "",
-                  formatDate(b.expiryDate.slice(0, 10)),
-                  b.daysLeft < 0 ? `Expired ${-b.daysLeft} day${b.daysLeft === -1 ? "" : "s"} ago` : b.daysLeft === 0 ? "Expires today" : `${b.daysLeft} day${b.daysLeft === 1 ? "" : "s"} left`,
-                  `${b.quantity} ${b.unit.toLowerCase()}`,
-                  pdfMoney(b.costValue),
-                  b.supplierName,
-                ]),
-                totals: ["Total", "", "", "", "", pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0)), ""],
-              }],
-            })}
-          />
-        </HStack>
+        <Flex gap="3" mb="4" flexWrap="wrap" align="center" justify="space-between">
+          <SearchBox value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search medicine, batch # or supplier" />
+          <HStack gap="2" flexWrap="wrap" justify="flex-end">
+            {filters.map((f) => (
+              <Button
+                key={f.value}
+                size="sm"
+                variant={filter === f.value ? "solid" : "outline"}
+                bg={filter === f.value ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
+                color={filter === f.value ? "white" : "#3e5e58"}
+                borderColor={filter === f.value ? "transparent" : "#c8dad5"}
+                borderRadius="8px"
+                fontWeight="700"
+                boxShadow={filter === f.value ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
+                onClick={() => { setFilter(f.value); setPage(1); }}
+              >
+                {f.label}
+              </Button>
+            ))}
+            {/* The batches the table shows for the chosen filter. */}
+            <TablePdfButton
+              build={() => ({
+                title: "Expiry tracker",
+                filter: pdfFilter([filters.find((f) => f.value === filter)?.label, `as of ${formatDate(clinicNow())}`, searchFilterLabel(search)]),
+                summary: [
+                  { label: "Batches", value: String(shown.length) },
+                  { label: "Value at cost", value: `PKR ${pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0))}` },
+                ],
+                sections: [{
+                  columns: [pdfCol("Medicine"), pdfCol("Batch"), pdfCol("Expiry"), pdfCol("Status"), pdfNum("Quantity"), pdfNum("Value (cost)"), pdfCol("Supplier")],
+                  rows: shown.map((b) => [
+                    b.medicineName,
+                    b.batchNumber ?? "",
+                    formatDate(b.expiryDate.slice(0, 10)),
+                    b.daysLeft < 0 ? `Expired ${-b.daysLeft} day${b.daysLeft === -1 ? "" : "s"} ago` : b.daysLeft === 0 ? "Expires today" : `${b.daysLeft} day${b.daysLeft === 1 ? "" : "s"} left`,
+                    `${b.quantity} ${b.unit.toLowerCase()}`,
+                    pdfMoney(b.costValue),
+                    b.supplierName,
+                  ]),
+                  totals: ["Total", "", "", "", "", pdfMoney(shown.reduce((sum, b) => sum + b.costValue, 0)), ""],
+                }],
+              })}
+            />
+          </HStack>
+        </Flex>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
           <Box overflowX="auto">
@@ -204,7 +209,7 @@ export default function ExpiryTrackerPage() {
                 {shown.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={7}>
-                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : "Nothing in this range."}</Text>
+                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : search.trim() ? "No batch in this range matches your search." : "Nothing in this range."}</Text>
                     </Table.Cell>
                   </Table.Row>
                 ) : (

@@ -6,6 +6,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBan, faCheck, faPen, faPlus, faTruckMedical, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { useConfirm } from "../../confirm-dialog";
+import { SearchBox, matchesSearch } from "../../search-box";
 
 type Supplier = { id: number; name: string; contactPerson: string | null; phone: string | null; address: string | null; active: boolean };
 const emptyForm = { name: "", contactPerson: "", phone: "", address: "" };
@@ -19,6 +20,7 @@ export default function SuppliersPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<number | null>(null);
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -109,10 +111,13 @@ export default function SuppliersPage() {
     }
   }
 
-  const pageCount = Math.max(1, Math.ceil(suppliers.length / pageSize));
-  const visibleSuppliers = suppliers.slice((page - 1) * pageSize, page * pageSize);
-  const firstRecord = suppliers.length === 0 ? 0 : (page - 1) * pageSize + 1;
-  const lastRecord = Math.min(page * pageSize, suppliers.length);
+  const filteredSuppliers = suppliers.filter((s) => matchesSearch(search, [s.name, s.contactPerson, s.phone, s.address]));
+  const pageCount = Math.max(1, Math.ceil(filteredSuppliers.length / pageSize));
+  // Deactivating or a narrower search can leave fewer pages than the one shown.
+  const currentPage = Math.min(page, pageCount);
+  const visibleSuppliers = filteredSuppliers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const firstRecord = filteredSuppliers.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const lastRecord = Math.min(currentPage * pageSize, filteredSuppliers.length);
 
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
@@ -130,14 +135,15 @@ export default function SuppliersPage() {
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <Box px="24px" py="20px" borderBottom="1px solid #edf2f0">
+          <Flex px="24px" py="20px" borderBottom="1px solid #edf2f0" gap="3" flexWrap="wrap" align="center" justify="space-between">
             <HStack gap="3">
               <Flex w="34px" h="34px" bg="#e9f1ef" color="#126b68" borderRadius="9px" align="center" justify="center">
                 <FontAwesomeIcon icon={faTruckMedical} />
               </Flex>
               <Heading size="sm">Suppliers registered</Heading>
             </HStack>
-          </Box>
+            <SearchBox value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search name, contact person, phone or address" />
+          </Flex>
           <Box overflowX="auto">
             <Table.Root size="sm">
               <Table.Header>
@@ -153,8 +159,8 @@ export default function SuppliersPage() {
               <Table.Body>
                 {loading ? (
                   <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">Loading suppliers...</Text></Table.Cell></Table.Row>
-                ) : suppliers.length === 0 ? (
-                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">No suppliers registered yet.</Text></Table.Cell></Table.Row>
+                ) : filteredSuppliers.length === 0 ? (
+                  <Table.Row><Table.Cell colSpan={6}><Text py="8" textAlign="center" color="#77908b">{suppliers.length === 0 ? "No suppliers registered yet." : "No supplier matches your search."}</Text></Table.Cell></Table.Row>
                 ) : (
                   visibleSuppliers.map((s) => (
                     <Table.Row key={s.id} _hover={{ bg: "#f9fbfa" }} opacity={s.active ? 1 : 0.6}>
@@ -202,7 +208,7 @@ export default function SuppliersPage() {
             gap="3"
           >
             <Text fontSize="sm" color="#607d76">
-              {suppliers.length ? `Showing ${firstRecord}-${lastRecord} of ${suppliers.length}` : "No records"}
+              {filteredSuppliers.length ? `Showing ${firstRecord}-${lastRecord} of ${filteredSuppliers.length}` : "No records"}
             </Text>
             <HStack gap="2" flexWrap="wrap">
               <Text fontSize="sm" color="#607d76">Rows per page</Text>
@@ -220,22 +226,22 @@ export default function SuppliersPage() {
                   <option value="100">100</option>
                 </NativeSelect.Field>
               </NativeSelect.Root>
-              <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              <Button size="sm" variant="outline" disabled={currentPage === 1} onClick={() => setPage(Math.max(1, currentPage - 1))}>
                 Previous
               </Button>
               {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
                 <Button
                   key={p}
                   size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
+                  variant={p === currentPage ? "solid" : "outline"}
+                  bg={p === currentPage ? "#123d3b" : undefined}
+                  color={p === currentPage ? "white" : undefined}
                   onClick={() => setPage(p)}
                 >
                   {p}
                 </Button>
               ))}
-              <Button size="sm" variant="outline" disabled={page === pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>
+              <Button size="sm" variant="outline" disabled={currentPage === pageCount} onClick={() => setPage(Math.min(pageCount, currentPage + 1))}>
                 Next
               </Button>
             </HStack>
