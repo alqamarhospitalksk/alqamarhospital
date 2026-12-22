@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
+import { pkr, storeCashInHand } from "../../../../lib/store-drawer";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
@@ -15,7 +16,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
-  const [suppliers, payments] = await Promise.all([
+  const [suppliers, payments, cashInHand] = await Promise.all([
     db.supplier.findMany({
       orderBy: { name: "asc" },
       include: {
@@ -29,9 +30,12 @@ export async function GET() {
       take: 100,
       include: { supplier: { select: { name: true } }, createdBy: { select: { username: true } } },
     }),
+    // Only a store login pays from a drawer; management pays from the admin wallet (null = no drawer limit).
+    user.role === "MEDICAL_STORE" ? storeCashInHand(user.id) : Promise.resolve(null),
   ]);
 
   return NextResponse.json({
+    cashInHand,
     suppliers: suppliers.map((s) => {
       const purchased = s.purchases.reduce((sum, p) => sum + Number(p.totalCost), 0);
       const paid = s.payments.reduce((sum, p) => sum + Number(p.amount), 0);
@@ -79,6 +83,15 @@ export async function POST(request: Request) {
   if (!paidOnRaw || Number.isNaN(paidOnLocal.getTime())) return NextResponse.json({ error: "Enter a valid payment date." }, { status: 400 });
   if (paidOnLocal > new Date()) return NextResponse.json({ error: "The payment date can't be in the future." }, { status: 400 });
   const paidOn = toDateColumnBoundary(paidOnLocal);
+
+  // A store login pays cash out of its own drawer, so it cannot pay more than it holds. Card/bank/online
+  // payments don't touch the drawer; management pays from the admin wallet.
+  if (method === "CASH" && user.role === "MEDICAL_STORE") {
+    const cashInHand = await storeCashInHand(user.id);
+    if (amount > cashInHand + 0.005) {
+      return NextResponse.json({ error: `You have only ${pkr(cashInHand)} cash in hand, so you cannot pay ${pkr(amount)} in cash. Pay less, use another method, or ask management to pay.` }, { status: 400 });
+    }
+  }
 
   try {
     const payment = await db.$transaction(async (transaction) => {

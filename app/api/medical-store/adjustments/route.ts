@@ -43,8 +43,21 @@ export async function GET(request: Request) {
     include: { medicineItem: true, batch: true, adjustedBy: { select: { username: true } } },
   });
 
+  // A stock count can add stock (more on the shelf than the system had). The adjustment row only keeps the size of
+  // the change, so the direction is read from its stock movement (ADJUSTMENT_IN / ADJUSTMENT_OUT).
+  const countIds = adjustments.filter((a) => a.type === "STOCK_COUNT").map((a) => a.id);
+  const gains = countIds.length
+    ? new Set(
+        (await db.medicineStockTransaction.findMany({
+          where: { referenceType: "MedicineStockAdjustment", referenceId: { in: countIds }, type: "ADJUSTMENT_IN" },
+          select: { referenceId: true },
+        })).map((t) => t.referenceId)
+      )
+    : new Set<number | null>();
+
   return NextResponse.json({
     adjustments: adjustments.map((a) => ({
+      direction: gains.has(a.id) ? "IN" : "OUT",
       id: a.id,
       medicineName: a.medicineItem.name,
       batchNumber: a.batch.batchNumber,

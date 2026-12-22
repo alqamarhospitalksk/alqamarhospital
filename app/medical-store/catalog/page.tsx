@@ -71,8 +71,15 @@ function cumulativePreview(unit: string, rows: LevelRow[]) {
 
 // Rough size order of common pack names, so the form can catch a level list typed upside down
 // (e.g. "BOX contains 100 CARTONs"). Unknown names are never flagged for order.
-const packSize: Record<string, number> = { TABLET: 1, CAPSULE: 1, PIECE: 1, STRIP: 1, BOTTLE: 1, VIAL: 1, AMPOULE: 1, TUBE: 1, SACHET: 1, PACK: 2, BOX: 3, CARTON: 4, CASE: 5 };
-const levelPlaceholders = ["e.g. BOX", "e.g. CARTON", "e.g. CASE"];
+// Single items (0) come in the small packs that hold them (1): a STRIP of 10 TABLETs, a BOTTLE of tablets.
+const packSize: Record<string, number> = {
+  TABLET: 0, CAPSULE: 0, PIECE: 0, VIAL: 0, AMPOULE: 0,
+  STRIP: 1, BOTTLE: 1, TUBE: 1, SACHET: 1,
+  PACK: 2, BOX: 3, CARTON: 4, CASE: 5,
+};
+// Tablets and capsules usually go strip -> box -> carton; other units straight into a box.
+const levelPlaceholdersFor = (unit: string) =>
+  ["TABLET", "CAPSULE"].includes(unit.trim().toUpperCase()) ? ["e.g. STRIP", "e.g. BOX", "e.g. CARTON"] : ["e.g. BOX", "e.g. CARTON", "e.g. CASE"];
 
 // One message per row (null = fine), checked live while typing so mistakes show before saving.
 function levelRowProblems(unit: string, rows: LevelRow[]): (string | null)[] {
@@ -596,7 +603,7 @@ export default function MedicineCatalogPage() {
                   {levelRows.map((row, index) => (
                     <Box key={index} mb="2">
                     <HStack gap="2" align="center">
-                      <Input size="sm" placeholder={levelPlaceholders[index] ?? "e.g. CASE"} value={row.name} borderColor={rowProblems[index] ? "#d9534f" : undefined} onChange={(e) => updateLevelRow(index, { name: e.target.value })} maxW="160px" />
+                      <Input size="sm" placeholder={levelPlaceholdersFor(form.unit)[index] ?? "e.g. CASE"} value={row.name} borderColor={rowProblems[index] ? "#d9534f" : undefined} onChange={(e) => updateLevelRow(index, { name: e.target.value })} maxW="160px" />
                       <Text fontSize="sm" color="#556e68">contains</Text>
                       <Input size="sm" type="number" min="1" step="1" placeholder="10" value={row.unitsInLevel} onChange={(e) => updateLevelRow(index, { unitsInLevel: e.target.value })} maxW="90px" />
                       <Text fontSize="sm" color="#556e68">

@@ -1,7 +1,7 @@
 import { db } from "./db";
 
-// The Reorder list: active medicines at or below their Low Stock level (or never stocked), with a suggested
-// quantity. Used by the Reorder page (app/api/medical-store/reorder).
+// The Low Stock list (menu "Low stock", page /medical-store/reorder): active medicines at or below their Low Stock
+// level (or never stocked), with a suggested quantity to reorder. Used by app/api/medical-store/reorder.
 export async function reorderRows() {
   const items = await db.medicineItem.findMany({
     where: { active: true },

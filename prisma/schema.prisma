@@ -833,7 +833,9 @@ model OperatorDayClosing {
   // (handed over = countedCash - keptCash) and is the opening cash of their next period.
   keptCash      Decimal   @default(0) @map("kept_cash") @db.Decimal(12, 2)
   note          String?   @db.VarChar(500)
-  // PENDING until management confirms the cash, then RECEIVED.
+  // PENDING until management confirms the cash, then RECEIVED. Management may instead cancel a pending handover
+  // (CANCELLED): the cash goes back into the closer's drawer (lib/operator-drawer.ts skips the row), and the
+  // received* fields below then record who cancelled it, when, and why (receivedAmount stays null).
   status        String    @default("PENDING") @db.VarChar(20)
   receivedById  Int?      @map("received_by_id")
   receivedAt    DateTime? @map("received_at")

@@ -3,15 +3,14 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { storeDrawerSummary } from "../../../../lib/store-drawer";
-import { readClosingForm } from "../../../../lib/drawer-closing";
+import { closingHistoryRow, readHandoverForm } from "../../../../lib/drawer-closing";
 
-// The store counter's end of duty, the same as the front desk's: each store login counts the cash in their drawer
-// (since their own last closing) and hands it to management, keeping some as change if they like. Management
+// The store counter's end of duty, the same as the front desk's: each store login hands the cash in their drawer
+// (since their own last closing) to management, keeping some as change if they like, never more than their cash
+// in hand. Management
 // confirms it on the Cash received page (/handovers), and only then does it go into the admin wallet. The closing
 // is an OperatorDayClosing row like the front desk's, with the suppliers paid in supplierCashPaid.
 // Nothing here is income or expense: the sales and supplier payments are already recorded.
-
-const n = (value: { toString(): string } | null) => (value === null ? null : Number(value.toString()));
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -21,7 +20,7 @@ export async function GET() {
 
   const drawer = await storeDrawerSummary(user.id);
   const [closings, supplierPayments, legacy] = await Promise.all([
-    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 30 }),
+    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 30, include: { receivedBy: { select: { name: true, username: true } } } }),
     // Every supplier this login paid in the current period; only the cash ones came out of the drawer.
     db.supplierPayment.findMany({
       where: { createdById: user.id, createdAt: { gt: drawer.since, lte: drawer.until } },
@@ -35,19 +34,8 @@ export async function GET() {
   return NextResponse.json({
     drawer,
     supplierPayments: supplierPayments.map((p) => ({ id: p.id, supplierName: p.supplier.name, amount: Number(p.amount), method: p.method, note: p.note, createdAt: p.createdAt })),
-    closings: closings.map((row) => ({
-      id: row.id,
-      periodStart: row.periodStart,
-      closedAt: row.closedAt,
-      expectedCash: Number(row.expectedCash),
-      countedCash: Number(row.countedCash),
-      handedOver: Number(row.countedCash) - Number(row.keptCash),
-      keptCash: Number(row.keptCash),
-      difference: Number(row.difference),
-      status: row.status,
-      receivedAt: row.receivedAt,
-      receivedAmount: n(row.receivedAmount),
-    })),
+    // With every figure of the slip, so a lost handover slip can be printed again.
+    closings: closings.map((row) => ({ ...closingHistoryRow(row), operator: user.name || user.username })),
     legacy: legacy.map((c) => ({
       closingDate: c.closingDate,
       expectedCash: Number(c.expectedCash),
@@ -68,7 +56,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   // Worked out here at the moment of closing, never trusted from the screen.
   const summary = await storeDrawerSummary(user.id);
-  const form = readClosingForm(body, summary.expectedCash);
+  const form = readHandoverForm(body, summary.expectedCash);
   if ("error" in form) return NextResponse.json({ error: form.error }, { status: 400 });
   const { counted, handedOver, keptCash, difference, note } = form;
 

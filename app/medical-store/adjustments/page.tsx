@@ -4,9 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text, Textarea } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
+import { faClipboardCheck, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { SearchBox } from "../../search-box";
+import { Segmented } from "../../dashboard-ui";
+import { StockCountSheet } from "./stock-count-sheet";
+
+// Stock adjustments and the stock count on one page (two tabs), both listed in Recent Adjustments:
+//   - "Adjust one batch": a known loss on one batch (damage, expiry, return, correction), with its reason.
+//   - "Stock count": the periodic full count of the shelf, correcting every batch that differs.
+// `?tab=count` opens the count (the old /medical-store/stock-count address sends people here).
+type Tab = "single" | "count";
 
 type Medicine = { id: number; name: string; unit: string };
 type Batch = { id: number; batchNumber: string | null; quantityRemaining: string; expiryDate: string; purchasePrice: string };
@@ -19,6 +27,8 @@ type AdjustmentHistoryItem = {
   reason: string | null;
   adjustedBy: string;
   createdAt: string;
+  // "IN" when the adjustment added stock (a stock count that found more than the system had).
+  direction: "IN" | "OUT";
 };
 
 const types = [
@@ -37,6 +47,7 @@ const typeColor: Record<string, string> = {
 };
 
 export default function StockAdjustmentsPage() {
+  const [tab, setTab] = useState<Tab>("single");
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [history, setHistory] = useState<AdjustmentHistoryItem[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
@@ -102,6 +113,8 @@ export default function StockAdjustmentsPage() {
 
   useEffect(() => {
     void load();
+    // Read after mount (not during render) so the server and the browser render the same first screen.
+    if (new URLSearchParams(window.location.search).get("tab") === "count") setTab("count");
   }, []);
 
   useEffect(() => {
@@ -219,12 +232,23 @@ export default function StockAdjustmentsPage() {
 
       <Box as="main" px={{ base: "16px", md: "24px", xl: "32px" }} py={{ base: "20px", md: "28px" }} w="100%" maxW="1680px" mx="auto">
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p={{ base: "20px", md: "28px" }} mb="8" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
-          <HStack mb="5">
-            <Flex w="36px" h="36px" bg="#e9f1ef" color="#b26732" borderRadius="9px" align="center" justify="center">
-              <FontAwesomeIcon icon={faTriangleExclamation} />
-            </Flex>
-            <Heading size="sm">Adjust Stock</Heading>
-          </HStack>
+          <Flex mb="5" justify="space-between" align="center" gap="3" flexWrap="wrap">
+            <HStack>
+              <Flex w="36px" h="36px" bg="#e9f1ef" color={tab === "count" ? "#126b68" : "#b26732"} borderRadius="9px" align="center" justify="center">
+                <FontAwesomeIcon icon={tab === "count" ? faClipboardCheck : faTriangleExclamation} />
+              </Flex>
+              <Heading size="sm">{tab === "count" ? "Stock Count" : "Adjust Stock"}</Heading>
+            </HStack>
+            <Segmented
+              options={[{ value: "single", label: "Adjust one batch" }, { value: "count", label: "Stock count" }]}
+              value={tab}
+              onChange={setTab}
+            />
+          </Flex>
+          {tab === "count" ? (
+            <StockCountSheet onSaved={load} />
+          ) : (
+          <>
           <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)" }} gap="5" mb="5">
             <Field.Root required>
               <Field.Label fontWeight="700">Medicine</Field.Label>
@@ -324,6 +348,8 @@ export default function StockAdjustmentsPage() {
           <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={submit}>
             Record Adjustment
           </Button>
+          </>
+          )}
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
@@ -355,7 +381,7 @@ export default function StockAdjustmentsPage() {
                       <Table.Cell>
                         <Badge colorPalette={typeColor[a.type] ?? "gray"} borderRadius="full">{a.type}</Badge>
                       </Table.Cell>
-                      <Table.Cell fontWeight="700" color="#a34258">-{a.quantity}</Table.Cell>
+                      <Table.Cell fontWeight="700" color={a.direction === "IN" ? "#22633e" : "#a34258"}>{a.direction === "IN" ? "+" : "-"}{a.quantity}</Table.Cell>
                       <Table.Cell fontSize="xs" color="#556e68" maxW="240px">{a.reason || "—"}</Table.Cell>
                       <Table.Cell fontSize="xs">{a.adjustedBy}</Table.Cell>
                       <Table.Cell fontSize="xs">{new Date(a.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>

@@ -211,6 +211,8 @@ export default function PayoutsPage() {
   }
 
   const selectedDoctorSummary = doctorSummaries.find((d) => String(d.id) === payoutForm.doctorId);
+  // A doctor is never paid more than the balance due (the server refuses it too).
+  const payoutOverDue = payoutForm.category === "DOCTOR_PAYOUT" && !!selectedDoctorSummary && Number(payoutForm.amount) > Math.round(selectedDoctorSummary.balanceDue * 100) / 100 + 0.005;
   // Every employee with a payment cycle configured who hasn't been paid for it yet —
   // overdue, due today, or upcoming no matter how far out — so a newly added employee
   // (or one whose payday is weeks away) always shows up here, not just this week's.
@@ -730,6 +732,11 @@ value={customEnd}
                           </Box>
                         </Flex>
                       )}
+                      {payoutOverDue && (
+                        <Text fontSize="xs" fontWeight="700" color="#a34258">
+                          The amount is more than the balance due. A doctor cannot be paid more than they are owed.
+                        </Text>
+                      )}
                     </VStack>
                   )}
 
@@ -850,7 +857,7 @@ value={customEnd}
                 <Button variant="outline" borderColor="#c8dad5" onClick={() => setShowPayoutModal(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" loading={saving} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
+                <Button type="submit" loading={saving} disabled={payoutOverDue} bg="#11695e" color="white" _hover={{ bg: "#0d5850" }}>
                   Record Payout
                 </Button>
               </Flex>

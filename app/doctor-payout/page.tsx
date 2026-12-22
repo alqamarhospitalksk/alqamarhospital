@@ -10,7 +10,8 @@ import { useConfirm } from "../confirm-dialog";
 import { usePolling } from "../use-polling";
 import { printDoctorStatement } from "../doctor-statement-slip";
 import type { DoctorStatement } from "../../lib/doctor-statement";
-import { printSlip } from "../cash-slip";
+import { printHandoverSlip, printSlip, type HandoverSlipData } from "../cash-slip";
+import { ReceivedCell } from "../handover-received-cell";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../dashboard-ui";
 
 // The front desk's doctor payouts and end-of-duty closing. What a doctor is owed comes from the same figures as
@@ -21,7 +22,8 @@ import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, form
 type DoctorRow = { id: number; name: string; specialization: string; totalCollected: number; paidToDate: number; balanceDue: number };
 type Drawer = { since: string; openingCash: number; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number };
 type PayoutRow = { id: number; doctor: string; amount: number; at: string; note: string | null };
-type ClosingRow = { id: number; closedAt: string; expectedCash: number; countedCash: number; handedOver: number; keptCash: number; difference: number; status: string; receivedAt: string | null };
+// Every figure of the handover slip comes with the row, so "Print slip" can print it again.
+type ClosingRow = HandoverSlipData & { countedCash: number; difference: number; status: string; receivedAt: string | null; receivedAmount: number | null };
 type PageData = { doctors: DoctorRow[]; drawer: Drawer; payouts: PayoutRow[]; closings: ClosingRow[] };
 type SavedClosing = { id: number; operator: string; periodStart: string; closedAt: string; openingCash: number; cashCollected: number; cashRefunds: number; doctorPayouts: number; nonCashCollected: number; expectedCash: number; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
 type HospitalSettings = { name: string };
@@ -37,8 +39,7 @@ export default function DoctorPayoutPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
   const [saving, setSaving] = useState(false);
-  const [counted, setCounted] = useState("");
-  // Empty means "hand over everything counted"; a smaller amount leaves the rest in the drawer for the next shift.
+  // Empty means "hand over all the cash in hand"; a smaller amount leaves the rest in the drawer for the next shift.
   const [handOver, setHandOver] = useState("");
   const [closeNote, setCloseNote] = useState("");
   const [closing, setClosing] = useState(false);
@@ -115,23 +116,16 @@ export default function DoctorPayoutPage() {
     }
   }
 
-  const countedValue = counted === "" ? null : Number(counted);
-  const difference = countedValue === null || !Number.isFinite(countedValue) ? null : Math.round((countedValue - (drawer?.expectedCash ?? 0)) * 100) / 100;
-  const handOverValue = handOver === "" ? countedValue ?? 0 : Number(handOver);
-  const handOverInvalid = handOver !== "" && (!Number.isFinite(handOverValue) || handOverValue < 0 || handOverValue > (countedValue ?? 0) + 0.005);
-  const keptValue = handOverInvalid ? 0 : Math.round(((countedValue ?? 0) - handOverValue) * 100) / 100;
+  // The hand-over may not be more than the cash in hand; the server checks the same against its own figure.
+  const handOverValue = handOver === "" ? cashInHand : Number(handOver);
+  const handOverTooMuch = Number.isFinite(handOverValue) && handOverValue > cashInHand + 0.005;
+  const handOverInvalid = !Number.isFinite(handOverValue) || handOverValue < 0 || handOverTooMuch;
+  const keptValue = handOverInvalid ? 0 : Math.round((cashInHand - handOverValue) * 100) / 100;
 
   async function closeDay() {
-    if (difference === null) {
-      toast.error("Enter the cash you counted in the drawer (0 if there is none).");
-      return;
-    }
+    if (!drawer) return;
     if (handOverInvalid) {
-      toast.error("The cash you hand over cannot be more than the cash you counted.");
-      return;
-    }
-    if (difference !== 0 && !closeNote.trim()) {
-      toast.error("Write a note explaining the difference.");
+      toast.error(handOverTooMuch ? `You cannot hand over more than the PKR ${formatNumber(cashInHand)} cash in your hand.` : "Enter the cash you are handing over (0 if none).");
       return;
     }
     const ok = await confirm({
@@ -147,7 +141,8 @@ export default function DoctorPayoutPage() {
       const response = await fetch("/api/operator/day-close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ countedCash: counted, handedOver: handOver === "" ? counted : handOver, note: closeNote }),
+        // Send the figure the operator confirmed: if the drawer changed meanwhile, the server refuses rather than hand over a different amount.
+        body: JSON.stringify({ handedOver: handOverValue, note: closeNote }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -156,26 +151,10 @@ export default function DoctorPayoutPage() {
       }
       const saved = body.closing as SavedClosing;
       toast.success("Day closed. Hand the cash and the slip to management.");
-      setCounted("");
       setHandOver("");
       setCloseNote("");
       await reload();
-      printSlip(`Cash handover #${saved.id}`, clinicName, [
-        ["Operator", saved.operator],
-        ["From", stamp(saved.periodStart)],
-        ["To", stamp(saved.closedAt)],
-        ...(saved.openingCash > 0 ? ([["Opening cash", money(saved.openingCash)]] as [string, string][]) : []),
-        ["Cash collected", money(saved.cashCollected)],
-        ["Cash handed back", money(saved.cashRefunds)],
-        ["Paid to doctors", money(saved.doctorPayouts)],
-        ["Expected cash", money(saved.expectedCash)],
-        ["Counted cash", money(saved.countedCash)],
-        ["Difference", money(saved.difference)],
-        ["Handed over", money(saved.handedOver)],
-        ...(saved.keptCash > 0 ? ([["Kept in drawer", money(saved.keptCash)]] as [string, string][]) : []),
-        ...(saved.nonCashCollected > 0 ? ([["Card / bank (not cash)", money(saved.nonCashCollected)]] as [string, string][]) : []),
-        ...(saved.note ? ([["Note", saved.note]] as [string, string][]) : []),
-      ], ["Operator's signature", "Received by (management)"]);
+      printHandoverSlip(clinicName, "FRONT_DESK", saved);
     } catch {
       toast.error("Network error while closing the day.");
     } finally {
@@ -273,41 +252,41 @@ export default function DoctorPayoutPage() {
                 </Flex>
               ))}
               <Flex justify="space-between" py="1.5" mt="1" borderTop={`1px solid ${ink.border}`} fontWeight="800">
-                <Text>Expected cash in drawer</Text>
+                <Text>Cash in hand</Text>
                 <Text>{money(drawer?.expectedCash ?? 0)}</Text>
               </Flex>
               {(drawer?.nonCashCollected ?? 0) > 0 && (
                 <Text fontSize="xs" color={ink.muted}>PKR {formatNumber(drawer?.nonCashCollected ?? 0)} was taken by card, bank or online. It is not in the drawer.</Text>
               )}
+              {(drawer?.expectedCash ?? 0) < 0 && (
+                <Text fontSize="xs" color={status.critical}>More cash went out than came in. The shortfall is recorded with this closing.</Text>
+              )}
             </Box>
 
-            <Text fontSize="sm" fontWeight="700" mb="1">Cash you counted</Text>
-            <Input type="number" min="0" value={counted} onChange={(event) => setCounted(event.target.value)} placeholder="0" mb="2" bg="white" />
-            {difference !== null && (
-              <Text fontSize="sm" fontWeight="700" mb="2" color={difference === 0 ? status.good : status.critical}>
-                {difference === 0 ? "Matches the expected cash." : difference > 0 ? `PKR ${formatNumber(difference)} more than expected.` : `PKR ${formatNumber(Math.abs(difference))} short.`}
-              </Text>
-            )}
             <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to management</Text>
             <Input
               type="number"
               min="0"
+              max={cashInHand}
               value={handOver}
               onChange={(event) => setHandOver(event.target.value)}
-              placeholder={countedValue !== null && Number.isFinite(countedValue) ? `${formatNumber(countedValue)} (all of it)` : "all of the counted cash"}
+              placeholder={`${formatNumber(cashInHand)} (all of it)`}
               mb="1"
               bg="white"
+              borderColor={handOverInvalid ? status.critical : undefined}
             />
             <Text fontSize="xs" mb="2" color={handOverInvalid ? status.critical : ink.muted}>
-              {handOverInvalid
-                ? "You cannot hand over more than you counted."
-                : keptValue > 0
-                  ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
-                  : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
+              {handOverTooMuch
+                ? `You cannot hand over more than the PKR ${formatNumber(cashInHand)} cash in your hand.`
+                : handOverInvalid
+                  ? "Enter the cash you are handing over (0 if none)."
+                  : keptValue > 0
+                    ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
+                    : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
             </Text>
-            <Text fontSize="sm" fontWeight="700" mb="1">Note {difference !== null && difference !== 0 ? "(required)" : "(optional)"}</Text>
-            <Input value={closeNote} onChange={(event) => setCloseNote(event.target.value)} placeholder="e.g. reason for any difference" mb="4" bg="white" />
-            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || difference === null || handOverInvalid}>
+            <Text fontSize="sm" fontWeight="700" mb="1">Note (optional)</Text>
+            <Input value={closeNote} onChange={(event) => setCloseNote(event.target.value)} placeholder="e.g. anything management should know" mb="4" bg="white" />
+            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || !drawer || handOverInvalid}>
               <FontAwesomeIcon icon={faVault} />
               &nbsp; {closing ? "Closing…" : "Close my day and hand over"}
             </Button>
@@ -341,14 +320,15 @@ export default function DoctorPayoutPage() {
                   <Table.ColumnHeader>Closed at</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Expected</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Handed over</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
-                  <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Status</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Received</Table.ColumnHeader>
+                  <Table.ColumnHeader>Status</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right" pr={{ base: "4", md: "5" }}>Slip</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {!data || data.closings.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}>
+                    <Table.Cell colSpan={7}>
                       <EmptyState text={data ? "No handovers yet." : "Loading…"} />
                     </Table.Cell>
                   </Table.Row>
@@ -362,11 +342,27 @@ export default function DoctorPayoutPage() {
                         {money(row.handedOver)}
                         {row.keptCash > 0 && <Text fontSize="xs" color={ink.muted}>{money(row.keptCash)} kept</Text>}
                       </Table.Cell>
-                      <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
-                      <Table.Cell pr={{ base: "4", md: "5" }}>
-                        <Badge bg={row.status === "RECEIVED" ? "#dcf3e4" : "#fdf1d6"} color={row.status === "RECEIVED" ? status.good : status.warning} fontWeight="800" borderRadius="full" px="2">
-                          {row.status === "RECEIVED" ? "Received" : "Pending"}
+                      <Table.Cell textAlign="right">
+                        <ReceivedCell row={row} />
+                      </Table.Cell>
+                      <Table.Cell>
+                        {/* Cancelled: management cancelled it and the cash came back into this drawer. */}
+                        <Badge
+                          bg={row.status === "RECEIVED" ? "#dcf3e4" : row.status === "CANCELLED" ? "#fdecef" : "#fdf1d6"}
+                          color={row.status === "RECEIVED" ? status.good : row.status === "CANCELLED" ? status.critical : status.warning}
+                          fontWeight="800"
+                          borderRadius="full"
+                          px="2"
+                        >
+                          {row.status === "RECEIVED" ? "Received" : row.status === "CANCELLED" ? "Cancelled (cash back in drawer)" : "Pending"}
                         </Badge>
+                      </Table.Cell>
+                      <Table.Cell textAlign="right" pr={{ base: "4", md: "5" }}>
+                        {/* A lost slip can be printed again, with what management received. */}
+                        <Button size="xs" variant="outline" borderColor="#c8dad5" onClick={() => printHandoverSlip(clinicName, "FRONT_DESK", row, true)}>
+                          <FontAwesomeIcon icon={faPrint} />
+                          &nbsp;Print slip
+                        </Button>
                       </Table.Cell>
                     </Table.Row>
                   ))

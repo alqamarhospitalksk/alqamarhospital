@@ -6,6 +6,7 @@ import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { doctorBalancesLifetime } from "../../../../lib/doctor-share";
 import { statementBeforePayout } from "../../../../lib/doctor-statement";
 import { drawerSummary } from "../../../../lib/operator-drawer";
+import { closingHistoryRow } from "../../../../lib/drawer-closing";
 
 // The front desk's doctor payout tab. The operator sees only what a doctor has brought in, what was already
 // paid to them and what is still owed. Paying records the same DOCTOR_PAYOUT expense the Payouts page
@@ -22,7 +23,7 @@ export async function GET() {
   const [balances, drawer, closings] = await Promise.all([
     doctorBalancesLifetime(),
     drawerSummary(user.id),
-    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 10 }),
+    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 30, include: { receivedBy: { select: { name: true, username: true } } } }),
   ]);
   // Payouts this operator made since their last closing, so the drawer figures can be checked against them.
   const payouts = await db.expense.findMany({
@@ -38,17 +39,8 @@ export async function GET() {
       .sort((a, b) => b.balanceDue - a.balanceDue || a.name.localeCompare(b.name)),
     drawer,
     payouts: payouts.map((row) => ({ id: row.id, doctor: row.doctor?.name ?? "", amount: Number(row.amount), at: row.createdAt, note: row.note })),
-    closings: closings.map((row) => ({
-      id: row.id,
-      closedAt: row.closedAt,
-      expectedCash: Number(row.expectedCash),
-      countedCash: Number(row.countedCash),
-      handedOver: Number(row.countedCash) - Number(row.keptCash),
-      keptCash: Number(row.keptCash),
-      difference: Number(row.difference),
-      status: row.status,
-      receivedAt: row.receivedAt,
-    })),
+    // With every figure of the slip, so a lost handover slip can be printed again.
+    closings: closings.map((row) => ({ ...closingHistoryRow(row), operator: user.name || user.username })),
   });
 }
 

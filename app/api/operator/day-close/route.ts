@@ -3,11 +3,11 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { drawerSummary } from "../../../../lib/operator-drawer";
-import { readClosingForm } from "../../../../lib/drawer-closing";
+import { readHandoverForm } from "../../../../lib/drawer-closing";
 
-// End of the operator's duty: the cash in the drawer is counted and handed to management, except what the operator
-// keeps as change for the next shift (that becomes their opening cash). Money already recorded as income and
-// doctor payouts is not touched; this only records who holds the cash (see lib/operator-drawer.ts).
+// End of the operator's duty: cash in hand is handed to management, except what the operator keeps as change for
+// the next shift (that becomes their opening cash). The hand-over is refused above the cash in hand. Money already
+// recorded as income and doctor payouts is not touched; this only records who holds the cash (see lib/operator-drawer.ts).
 
 export async function POST(request: Request) {
   const user = await getCurrentUser();
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   // The figures are worked out here at the moment of closing, never trusted from the screen.
   const summary = await drawerSummary(user.id);
-  const form = readClosingForm(body, summary.expectedCash);
+  const form = readHandoverForm(body, summary.expectedCash);
   if ("error" in form) return NextResponse.json({ error: form.error }, { status: 400 });
   const { counted, handedOver, keptCash, difference, note } = form;
 

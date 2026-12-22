@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
+import { pkr, storeCashInHand } from "../../../../lib/store-drawer";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
@@ -128,6 +129,14 @@ export async function POST(request: Request) {
       // Medicine coming back on an in-patient credit sale that hasn't been paid yet only lowers what
       // the patient owes; no cash is handed back. After settlement it is a normal cash refund.
       const refundMode = sale.creditStatus === "UNSETTLED" ? "CREDIT" : "CASH";
+      // Any store login may take the return, but the cash comes out of their own drawer: they cannot hand back
+      // more than they hold. When short, management takes the return and pays from the admin wallet.
+      if (refundMode === "CASH" && user.role === "MEDICAL_STORE" && totalRefund > 0.005) {
+        const cashInHand = await storeCashInHand(user.id);
+        if (totalRefund > cashInHand + 0.005) {
+          throw new Error(`This return refunds ${pkr(totalRefund)} but you have only ${pkr(cashInHand)} cash in hand. Send the customer to management, who can take the return and hand back the cash.`);
+        }
+      }
       const saleReturn = await transaction.medicineSaleReturn.create({
         data: { returnNumber, saleId, reason, restock, totalRefund, refundMode, createdById: user.id, items: { create: returnItemsData } },
         include: { items: true },

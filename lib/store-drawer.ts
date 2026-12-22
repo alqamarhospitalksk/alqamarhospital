@@ -63,3 +63,13 @@ export async function storeDrawerSummary(userId: number, until: Date = new Date(
     expectedCash: round2(openingCash + cashCollected - cashRefunds - supplierCashPaid),
   };
 }
+
+// The cash a store login can hand out right now (cash sale returns, cash supplier payments): never below 0.
+// It reads committed rows, so call it just before the write; two payouts at the same second could still both
+// pass, which the next closing then shows as a shortfall.
+export async function storeCashInHand(userId: number) {
+  const drawer = await storeDrawerSummary(userId);
+  return Math.max(0, drawer.expectedCash);
+}
+
+export const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;

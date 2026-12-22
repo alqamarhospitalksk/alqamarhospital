@@ -22,7 +22,7 @@ the Medical Store menu.
 Catalog ──> Supplier ──> Purchase (creates batches) ──> Sell (FEFO)
                               │                             │
                               ▼                             ▼
-                  Supplier payments                 Returns / Adjustments / Stock count
+                  Supplier payments                 Returns / Adjustments (incl. stock count)
                               │                             │
                               └──────────► Reports, Dashboard, Day closing
 ```
@@ -39,11 +39,10 @@ Catalog ──> Supplier ──> Purchase (creates batches) ──> Sell (FEFO)
 | Sales | **Sale returns** | Customer returns medicine |
 | Sales | **Day closing** | Count the cash drawer at end of day |
 | Stock | **Medicine catalog** | Add / edit medicines and packaging |
-| Stock | **Stock adjustments** | Write off damaged / expired / corrected stock |
-| Stock | **Stock count** | Physical count vs system quantity |
+| Stock | **Stock adjustments** | Two tabs: write off damaged / expired / corrected stock on one batch, or a full **Stock count** (physical count vs system quantity) |
 | Stock | **Stock history** | Every movement of one medicine |
 | Stock | **Expiry tracker** | Batches near or past expiry |
-| Stock | **Reorder list** | What to buy next (printable) |
+| Stock | **Low stock** | Medicines at or below their low-stock level, with what to buy next (printable) |
 | Purchasing | **Purchase (stock in)** | Receive stock from a supplier |
 | Purchasing | **Suppliers** | Supplier list (add, edit, deactivate) |
 | Purchasing | **Supplier payments** | What you owe suppliers; record payments |
@@ -66,7 +65,7 @@ Catalog ──> Supplier ──> Purchase (creates batches) ──> Sell (FEFO)
    - **Category**: Tablet, Syrup, Injection, Capsule, Ointment, Other
    - **Base unit**: the smallest thing you sell (Strip, Bottle, Box, Piece, Vial)
    - **Sale price** per base unit
-   - **Low-stock level**: when stock falls to this, the medicine shows as Low and appears on the Reorder list
+   - **Low-stock level**: when stock falls to this, the medicine shows as Low and appears on the Low stock page
 3. Add **packaging levels** to match how the medicine really comes. Each level is relative to the one below it:
    - "1 Strip = 10 Tablets", "1 Box = 10 Strips" → the screen shows "1 Box = 100 Tablets".
    - You may add as many levels as you need; they are specific to that medicine.
@@ -135,16 +134,18 @@ Good to know:
 
 ## 6. Keeping stock accurate
 
-### Stock adjustments: remove stock
+Both are on the **Stock adjustments** page, as two tabs. Everything saved on either tab appears in its **Recent adjustments** list.
+
+### Adjust one batch: remove stock
 For damage, expiry, a return to the supplier, or a correction.
 1. Search the medicine and **pick the exact batch** (shows remaining quantity and expiry).
 2. Choose the reason type: **Damage, Expired, Return to Supplier, Stock Correction**.
 3. Enter the quantity to **remove** and a written reason. Save.
-- Adjustments only ever **reduce** stock. Stock only goes up through a Purchase or a restocked Sale return.
+- This tab only ever **reduces** stock. Stock goes up through a Purchase, a restocked Sale return, or a stock count that finds extra.
 - **Damage and Expired** write-offs are also posted as **store wastage** (an expense at cost).
 
 ### Stock count: physical check
-1. Open **Stock count**. It lists every batch with the quantity the system expects.
+1. Open the **Stock count** tab. It lists every batch with the quantity the system expects.
 2. Type what you actually counted for any batch that differs (leave matching ones blank).
 3. Add a note (for example "Monthly count, September") and save.
 - Differences become adjustments automatically. **Shortages** are posted as store wastage at cost; **surpluses** are
@@ -156,7 +157,7 @@ For damage, expiry, a return to the supplier, or a correction.
 - Shows the **value at risk** (cost of expired plus 30-day stock).
 - Per batch you can go straight to a **Purchase return** (send it back to that supplier) or **Write off** (adjustment).
 
-### Reorder list
+### Low stock
 - Lists every medicine at or below its low-stock level (expired stock is not counted as available) and medicines never stocked.
 - Shows current stock, last supplier, last cost, a **suggested quantity** (top up to **twice the low-stock level**) and an
   estimated cost.
@@ -187,14 +188,14 @@ For damage, expiry, a return to the supplier, or a correction.
 ---
 
 ## 8. End of day: Day closing
-1. Open **Day closing** (today is pre-selected).
-2. Read the figures: **Cash sales**, **Cash refunds**, and **Cash that should be in the drawer**. These are always
-   recalculated by the server.
-3. Count the physical cash and type it into **Count the drawer**. The screen shows at once whether it is
-   **short, over or matching**.
-4. Add a note if there is a difference. Click save to close the day.
-5. **Past closings** lists earlier days with their differences.
-Notes: you cannot close a future day; credit medicine appears only once it has been marked paid.
+1. Open **Day closing**. It shows your own drawer since your last closing: cash collected, cash handed back,
+   suppliers paid in cash, and your **Cash in hand**. These are always recalculated by the server.
+2. In **Cash to hand over to management**, leave it empty to hand over all your cash in hand, or type less to keep
+   some change in the drawer for your next shift. You cannot hand over more than your cash in hand: the button is
+   disabled and the server refuses it.
+3. Add a note if you like and click **Close my day and hand over**. Print the slip and give it with the cash to management.
+4. **My handovers** lists your earlier closings and whether management has received them.
+Note: credit medicine appears only once it has been marked paid.
 
 ---
 
@@ -231,7 +232,7 @@ Notes: you cannot close a future day; credit medicine appears only once it has b
 
 **Weekly / monthly**
 7. Review the **Expiry tracker**; return or write off near-expiry batches.
-8. Print the **Reorder list** and place orders.
+8. Print the **Low stock** list and place orders.
 9. Do a **Stock count**; record **Supplier payments**; review **Reports**.
 
 ---

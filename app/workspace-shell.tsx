@@ -7,7 +7,7 @@ import { startClinicClock } from "./clinic-clock";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClipboardCheck, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -32,6 +32,9 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Payouts", icon: faFileInvoiceDollar, href: "/payouts", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Cash received", icon: faVault, href: "/handovers", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Admin wallet", icon: faWallet, href: "/admin-wallet", roles: ["MANAGEMENT"], group: "Finance" },
+  // A store login cannot refund more cash than it holds; the customer is then sent to management, who takes
+  // the return here and hands the cash back from the admin wallet.
+  { label: "Medicine returns", icon: faRotateLeft, href: "/medical-store/returns/sale", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Expenses", icon: faCoins, href: "/expenses", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Fixed assets", icon: faLandmark, href: "/fixed-assets", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Doctors", icon: faUserDoctor, href: "/doctors", roles: ["MANAGEMENT"], group: "People" },
@@ -52,10 +55,9 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Day closing", icon: faVault, href: "/medical-store/day-closing", roles: ["MEDICAL_STORE"], group: "Sales" },
   { label: "Medicine catalog", icon: faPrescriptionBottleMedical, href: "/medical-store/catalog", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Stock adjustments", icon: faTriangleExclamation, href: "/medical-store/adjustments", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Stock count", icon: faClipboardCheck, href: "/medical-store/stock-count", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Stock", icon: faClockRotateLeft, href: "/medical-store/stock", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Expiry tracker", icon: faHourglassHalf, href: "/medical-store/expiry", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Reorder list", icon: faCartShopping, href: "/medical-store/reorder", roles: ["MEDICAL_STORE"], group: "Stock" },
+  { label: "Low stock", icon: faCartShopping, href: "/medical-store/reorder", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Purchase (stock in)", icon: faBoxesStacked, href: "/medical-store/purchase", roles: ["MEDICAL_STORE"], group: "Purchasing" },
   { label: "Suppliers", icon: faTruckMedical, href: "/medical-store/suppliers", roles: ["MEDICAL_STORE"], group: "Purchasing" },
   { label: "Supplier payments", icon: faHandHoldingDollar, href: "/medical-store/supplier-payments", roles: ["MEDICAL_STORE"], group: "Purchasing" },

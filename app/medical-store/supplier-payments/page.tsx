@@ -30,6 +30,8 @@ export default function SupplierPaymentsPage() {
   const [paidOn, setPaidOn] = useState(today);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  // The store login's cash in hand (null for management, who pays from the admin wallet): cash payments stop at it.
+  const [cashInHand, setCashInHand] = useState<number | null>(null);
   // A payment entered wrongly is corrected through management's approval, not changed here.
   const editRequests = useStoreEditRequests("SUPPLIER_PAYMENT_EDIT");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -47,6 +49,7 @@ export default function SupplierPaymentsPage() {
       if (res.ok) {
         setSuppliers(data.suppliers ?? []);
         setPayments(data.payments ?? []);
+        setCashInHand(typeof data.cashInHand === "number" ? data.cashInHand : null);
       } else toast.error(data.error ?? "Unable to load supplier balances.");
     } catch {
       toast.error("Unable to reach the clinic server.");
@@ -91,6 +94,7 @@ export default function SupplierPaymentsPage() {
     }
   }
 
+  const cashTooMuch = method === "CASH" && cashInHand !== null && Number(amount) > cashInHand + 0.005;
   const totalOwed = suppliers.reduce((sum, s) => sum + Math.max(s.balance, 0), 0);
   const totalPaid = suppliers.reduce((sum, s) => sum + s.paid, 0);
   const selected = suppliers.find((s) => String(s.id) === supplierId);
@@ -131,7 +135,12 @@ export default function SupplierPaymentsPage() {
             </Box>
             <Box>
               <Text fontSize="sm" fontWeight="700" mb="2">Amount (PKR)</Text>
-              <Input type="number" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <Input type="number" min="0" max={method === "CASH" && cashInHand !== null ? cashInHand : undefined} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              {method === "CASH" && cashInHand !== null && (
+                <Text fontSize="xs" mt="1" color={cashTooMuch ? "#a34258" : "#607d76"} fontWeight={cashTooMuch ? "700" : "500"}>
+                  {cashTooMuch ? `More than your ${money(cashInHand)} cash in hand.` : `Cash in hand: ${money(cashInHand)}`}
+                </Text>
+              )}
             </Box>
             <Box>
               <Text fontSize="sm" fontWeight="700" mb="2">Paid by</Text>
@@ -157,7 +166,7 @@ export default function SupplierPaymentsPage() {
             <Text fontSize="sm" color="#607d76">
               {selected ? <>Currently owed to {selected.name}: <Text as="span" fontWeight="800" color={selected.balance > 0 ? "#a34258" : "#22633e"}>{money(selected.balance)}</Text></> : "Payments are also added to Expenses."}
             </Text>
-            <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={recordPayment}>
+            <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} disabled={cashTooMuch} onClick={recordPayment}>
               Record Payment
             </Button>
           </HStack>

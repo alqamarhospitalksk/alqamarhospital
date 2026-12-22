@@ -30,16 +30,20 @@ export type DrawerSummary = {
   expectedCash: number;
 };
 
-// The operator's last closing, if any: the current period starts there with the cash they kept.
-function lastClosing(userId: number) {
-  return db.operatorDayClosing.findFirst({ where: { operatorId: userId }, orderBy: { closedAt: "desc" }, select: { closedAt: true, keptCash: true } });
-}
-
 // Where a login's current drawer period starts (their last closing, or today's midnight when they never closed)
 // and the cash they kept at that closing. Shared by the front desk and the medical store (lib/store-drawer.ts).
+//
+// A closing management cancelled (status CANCELLED, app/api/operator/handovers/[id]/cancel) is skipped: the period
+// goes on from where that closing's own period began, so the cash it handed over is back in the drawer. Only a
+// login's latest closing can be cancelled, so that start is the previous closing's closedAt; with no earlier
+// closing it is the cancelled closing's periodStart.
 export async function drawerOpening(userId: number, until: Date) {
-  const last = await lastClosing(userId);
-  return { since: last?.closedAt ?? new Date(until.getFullYear(), until.getMonth(), until.getDate()), openingCash: round2(amount(last?.keptCash)) };
+  const [last, firstCancelled] = await Promise.all([
+    db.operatorDayClosing.findFirst({ where: { operatorId: userId, status: { not: "CANCELLED" } }, orderBy: { closedAt: "desc" }, select: { closedAt: true, keptCash: true } }),
+    db.operatorDayClosing.findFirst({ where: { operatorId: userId, status: "CANCELLED" }, orderBy: { periodStart: "asc" }, select: { periodStart: true } }),
+  ]);
+  if (last) return { since: last.closedAt, openingCash: round2(amount(last.keptCash)) };
+  return { since: firstCancelled?.periodStart ?? new Date(until.getFullYear(), until.getMonth(), until.getDate()), openingCash: 0 };
 }
 
 // Where the operator's current period starts: their last closing, or today's midnight when they never closed.

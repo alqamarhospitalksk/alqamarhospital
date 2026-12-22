@@ -4,7 +4,7 @@ import { roleError } from "../../../lib/roles";
 import { db } from "../../../lib/db";
 import { getLastSalaryPayoutMap, type LastSalaryPayout } from "../../../lib/employee-salary";
 import { getPaymentCycleInfo } from "../../../lib/payment-cycle";
-import { doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/doctor-share";
+import { doctorBalancesLifetime, doctorPayoutTotals, doctorTotals, shareFromTotals } from "../../../lib/doctor-share";
 import { toDateColumnBoundary } from "../../../lib/date-range";
 import { statementBeforePayout } from "../../../lib/doctor-statement";
 import { customExpenseCategories } from "../../../lib/expense-categories";
@@ -263,6 +263,17 @@ export async function POST(request: Request) {
         if (cycle.status === "paid") {
           return NextResponse.json({ error: `${employee.name}'s salary for ${due} has already been paid.` }, { status: 409 });
         }
+      }
+    }
+
+    // Management can never pay a doctor more than the doctor is owed: the same lifetime Balance Due the Payouts
+    // page shows, and the same check as the front desk's payout (app/api/operator/doctor-payout).
+    if (category === "DOCTOR_PAYOUT" && doctorId !== null) {
+      const doctor = (await doctorBalancesLifetime()).byDoctor.find((row) => row.id === doctorId);
+      if (!doctor) return NextResponse.json({ error: "Doctor not found." }, { status: 404 });
+      const balance = Math.round(doctor.balance * 100) / 100;
+      if (amount > balance + 0.005) {
+        return NextResponse.json({ error: `${doctor.name} is owed PKR ${Math.max(0, balance).toLocaleString("en-PK")} only. You cannot pay more than the balance due.` }, { status: 400 });
       }
     }
 

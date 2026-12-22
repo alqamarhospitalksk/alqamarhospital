@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleCheck, faHourglassHalf, faVault, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBan, faCircleCheck, faHourglassHalf, faVault, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { usePolling } from "../use-polling";
@@ -13,6 +13,7 @@ import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../table-pdf";
 // Management's side of the counters' day close (front desk and medical store): confirm that the cash handed over
 // was received. Only then does it go into the admin wallet (lib/admin-wallet.ts). Nothing here is income or
 // expense: the money is already in the ledger as payments, doctor payouts and supplier payments.
+// A pending handover can be cancelled instead (with a reason): the cash goes back into the closer's drawer.
 
 type Handover = {
   id: number;
@@ -36,9 +37,12 @@ type Handover = {
   receivedBy: string | null;
   receivedAt: string | null;
   receivedAmount: number | null;
+  // For a CANCELLED handover the received* fields hold who cancelled it, when, and the reason.
   receivedNote: string | null;
 };
 type PageData = { pendingCount: number; pendingCash: number; handovers: Handover[] };
+
+const statusLabel = (value: string) => (value === "RECEIVED" ? "Received" : value === "CANCELLED" ? "Cancelled" : "Pending");
 
 const stamp = (value: string) => {
   const at = new Date(value);
@@ -49,9 +53,10 @@ export default function HandoversPage() {
   const [data, setData] = useState<PageData | null>(null);
   const [filter, setFilter] = useState<"PENDING" | "ALL">("PENDING");
   const [receiving, setReceiving] = useState<Handover | null>(null);
-  const [received, setReceived] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [cancelling, setCancelling] = useState<Handover | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
 
   async function load(which: "PENDING" | "ALL" = filter) {
     const response = await fetch(`/api/operator/handovers${which === "PENDING" ? "?status=PENDING" : ""}`);
@@ -68,7 +73,6 @@ export default function HandoversPage() {
 
   function openReceive(row: Handover) {
     setReceiving(row);
-    setReceived(String(row.handedOver));
     setNote("");
   }
 
@@ -79,7 +83,8 @@ export default function HandoversPage() {
       const response = await fetch(`/api/operator/handovers/${receiving.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ receivedAmount: received, note }),
+        // The amount is fixed: management receives exactly what was handed over (the server records the same).
+        body: JSON.stringify({ receivedAmount: receiving.handedOver, note }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -96,8 +101,34 @@ export default function HandoversPage() {
     }
   }
 
-  const receivedValue = Number(received);
-  const mismatch = receiving && Number.isFinite(receivedValue) && Math.abs(receivedValue - receiving.handedOver) > 0.005;
+  function openCancel(row: Handover) {
+    setCancelling(row);
+    setCancelReason("");
+  }
+
+  async function confirmCancel() {
+    if (!cancelling || !cancelReason.trim()) return;
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/operator/handovers/${cancelling.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: cancelReason }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(body.error ?? "Unable to cancel the handover.");
+        return;
+      }
+      toast.success(`Handover #${cancelling.id} cancelled. The cash is back in ${cancelling.operator}'s drawer.`);
+      setCancelling(null);
+      await reload();
+    } catch {
+      toast.error("Network error while cancelling the handover.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <Box minH="100%" bg="#eef2f0" color={ink.primary}>
@@ -133,7 +164,8 @@ export default function HandoversPage() {
               <TablePdfButton
                 build={() => {
                   const rows = data?.handovers ?? [];
-                  const handed = rows.reduce((sum, r) => sum + r.handedOver, 0);
+                  // A cancelled handover never reached management, so it is listed but not added up.
+                  const handed = rows.filter((r) => r.status !== "CANCELLED").reduce((sum, r) => sum + r.handedOver, 0);
                   const received = rows.filter((r) => r.status === "RECEIVED").reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0);
                   return {
                     title: "Cash received (handovers)",
@@ -145,23 +177,21 @@ export default function HandoversPage() {
                       { label: "Received", value: `PKR ${pdfMoney(received)}` },
                     ],
                     sections: [{
-                      columns: [pdfNum("#"), pdfCol("Closed at"), pdfCol("By"), pdfCol("Counter"), pdfNum("Expected"), pdfNum("Counted"), pdfNum("Difference"), pdfNum("Kept"), pdfNum("Handed over"), pdfCol("Status"), pdfCol("Received by"), pdfNum("Received"), pdfCol("Note")],
+                      columns: [pdfNum("#"), pdfCol("Closed at"), pdfCol("By"), pdfCol("Counter"), pdfNum("Cash in hand"), pdfNum("Handed over"), pdfNum("Remaining"), pdfCol("Status"), pdfCol("Received by"), pdfNum("Received"), pdfCol("Note")],
                       rows: rows.map((r) => [
                         String(r.id),
                         stamp(r.closedAt),
                         r.operator,
                         r.counter === "STORE" ? "Store" : "Front desk",
                         pdfMoney(r.expectedCash),
-                        pdfMoney(r.countedCash),
-                        r.difference ? pdfMoney(r.difference) : "",
-                        r.keptCash ? pdfMoney(r.keptCash) : "",
                         pdfMoney(r.handedOver),
-                        r.status === "RECEIVED" ? "Received" : "Pending",
+                        r.status === "CANCELLED" ? "" : pdfMoney(r.keptCash),
+                        statusLabel(r.status),
                         r.receivedBy ? `${r.receivedBy}${r.receivedAt ? `, ${stamp(r.receivedAt)}` : ""}` : "",
                         r.receivedAmount != null ? pdfMoney(r.receivedAmount) : "",
                         [r.note, r.receivedNote].filter(Boolean).join(" / "),
                       ]),
-                      totals: ["", "Total", "", "", "", "", pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), "", pdfMoney(handed), "", "", pdfMoney(received), ""],
+                      totals: ["", "Total", "", "", "", pdfMoney(handed), pdfMoney(rows.filter((r) => r.status !== "CANCELLED").reduce((s, r) => s + r.keptCash, 0)), "", "", pdfMoney(received), ""],
                     }],
                   };
                 }}
@@ -180,8 +210,8 @@ export default function HandoversPage() {
                   <Table.ColumnHeader textAlign="right">Refunds</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Paid out</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Handed over</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
-                  <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Status</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Remaining</Table.ColumnHeader>
+                  <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Action</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
@@ -212,15 +242,36 @@ export default function HandoversPage() {
                       </Table.Cell>
                       <Table.Cell textAlign="right" fontWeight="800">
                         {money(row.handedOver)}
-                        {row.keptCash > 0 && <Text fontSize="xs" fontWeight="600" color={ink.muted} whiteSpace="nowrap">{money(row.keptCash)} kept in drawer</Text>}
                         {row.note && <Text fontSize="xs" fontWeight="500" color={ink.muted} maxW="200px" ml="auto">{row.note}</Text>}
                       </Table.Cell>
-                      <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
+                      {/* What stayed in the closer's drawer as their next opening cash. The hand-over can no longer
+                          exceed the cash in hand, so there is no difference to show. A cancelled handover's cash is
+                          all back in the drawer, so nothing "remains" from it. */}
+                      <Table.Cell textAlign="right" color={ink.secondary}>
+                        {row.status === "CANCELLED" ? "—" : money(row.keptCash)}
+                        {row.status !== "CANCELLED" && row.keptCash > 0 && <Text fontSize="xs" color={ink.muted} whiteSpace="nowrap">in drawer</Text>}
+                      </Table.Cell>
                       <Table.Cell pr={{ base: "4", md: "5" }}>
                         {row.status === "PENDING" ? (
-                          <Button size="xs" bg={series.teal} color="white" _hover={{ bg: "#0c7568" }} onClick={() => openReceive(row)}>
-                            Receive
-                          </Button>
+                          <HStack gap="2">
+                            <Button size="xs" bg={series.teal} color="white" _hover={{ bg: "#0c7568" }} onClick={() => openReceive(row)}>
+                              Receive
+                            </Button>
+                            <Button size="xs" variant="outline" borderColor={status.critical} color={status.critical} _hover={{ bg: "#fdecef" }} onClick={() => openCancel(row)}>
+                              Cancel
+                            </Button>
+                          </HStack>
+                        ) : row.status === "CANCELLED" ? (
+                          <Box>
+                            <Badge bg="#fdecef" color={status.critical} fontWeight="800" borderRadius="full" px="2">
+                              <FontAwesomeIcon icon={faBan} />
+                              &nbsp;Cancelled
+                            </Badge>
+                            <Text fontSize="xs" color={ink.muted} mt="1">
+                              {row.receivedBy} · {row.receivedAt ? stamp(row.receivedAt) : ""}
+                            </Text>
+                            {row.receivedNote && <Text fontSize="xs" color={ink.muted} maxW="220px">{row.receivedNote}</Text>}
+                          </Box>
                         ) : (
                           <Box>
                             <Badge bg="#dcf3e4" color={status.good} fontWeight="800" borderRadius="full" px="2">
@@ -257,22 +308,56 @@ export default function HandoversPage() {
             </Flex>
             <Box p="24px">
               <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>From</Text><Text fontWeight="700">{receiving.operator} · {receiving.counter === "STORE" ? "Medical store" : "Front desk"}</Text></Flex>
-              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Expected by the system</Text><Text fontWeight="700">{money(receiving.expectedCash)}</Text></Flex>
-              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Operator counted</Text><Text fontWeight="700">{money(receiving.countedCash)}</Text></Flex>
-              {receiving.keptCash > 0 && (
-                <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Kept in drawer for next shift</Text><Text fontWeight="700">{money(receiving.keptCash)}</Text></Flex>
-              )}
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Cash in hand at closing</Text><Text fontWeight="700">{money(receiving.expectedCash)}</Text></Flex>
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Remaining in drawer</Text><Text fontWeight="700">{money(receiving.keptCash)}</Text></Flex>
               <Flex justify="space-between" fontSize="sm" mb="4"><Text color={ink.secondary}>Operator says handed over</Text><Text fontWeight="800">{money(receiving.handedOver)}</Text></Flex>
               <Text fontSize="sm" fontWeight="700" mb="1">Cash you received</Text>
-              <Input type="number" min="0" value={received} onChange={(event) => setReceived(event.target.value)} mb="2" />
-              {mismatch && <Text fontSize="xs" color={status.critical} mb="2">This differs from what the operator handed over. Write a note.</Text>}
-              <Text fontSize="sm" fontWeight="700" mb="1">Note {mismatch ? "(required)" : "(optional)"}</Text>
+              {/* Not editable: management confirms exactly the amount handed over. If the cash does not match, cancel the handover instead. */}
+              <Box px="3" py="2" mb="3" bg="#f1f5f4" border="1px solid #d7e2df" borderRadius="8px">
+                <Text fontWeight="800" fontSize="md">{money(receiving.handedOver)}</Text>
+              </Box>
+              <Text fontSize="sm" fontWeight="700" mb="1">Note (optional)</Text>
               <Input value={note} onChange={(event) => setNote(event.target.value)} />
             </Box>
             <Flex justify="flex-end" gap="3" px="24px" py="14px" bg="#f8fafc" borderTop="1px solid #e2e8f0">
               <Button variant="outline" borderColor="#cbd5e1" onClick={() => setReceiving(null)}>Cancel</Button>
-              <Button bg={series.teal} color="white" _hover={{ bg: "#0c7568" }} disabled={saving || received === "" || !Number.isFinite(receivedValue)} onClick={() => void confirmReceived()}>
+              <Button bg={series.teal} color="white" _hover={{ bg: "#0c7568" }} disabled={saving} onClick={() => void confirmReceived()}>
                 {saving ? "Saving…" : "Confirm received"}
+              </Button>
+            </Flex>
+          </Box>
+        </Flex>
+      )}
+
+      {cancelling && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" zIndex="110" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="440px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="24px" py="16px" bg="#a34258" color="white">
+              <HStack gap="2">
+                <FontAwesomeIcon icon={faBan} />
+                <Heading size="sm">Cancel handover #{cancelling.id}</Heading>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#8a3549" }} p="2" minW="auto" onClick={() => setCancelling(null)}>
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <Box p="24px">
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>From</Text><Text fontWeight="700">{cancelling.operator} · {cancelling.counter === "STORE" ? "Medical store" : "Front desk"}</Text></Flex>
+              <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Handed over</Text><Text fontWeight="800">{money(cancelling.handedOver)}</Text></Flex>
+              {cancelling.keptCash > 0 && (
+                <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Remaining in drawer</Text><Text fontWeight="700">{money(cancelling.keptCash)}</Text></Flex>
+              )}
+              <Text fontSize="sm" color={ink.secondary} mt="3" mb="4" lineHeight="1.6">
+                Nothing goes into the admin wallet. {cancelling.operator}&apos;s day stays open from {stamp(cancelling.periodStart)}, so this
+                cash is back in their hand and they close again later. Only their latest handover can be cancelled.
+              </Text>
+              <Text fontSize="sm" fontWeight="700" mb="1">Reason (required)</Text>
+              <Input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="e.g. cash not handed over yet" maxLength={500} />
+            </Box>
+            <Flex justify="flex-end" gap="3" px="24px" py="14px" bg="#f8fafc" borderTop="1px solid #e2e8f0">
+              <Button variant="outline" borderColor="#cbd5e1" onClick={() => setCancelling(null)}>Back</Button>
+              <Button bg="#a34258" color="white" _hover={{ bg: "#8a3549" }} disabled={saving || !cancelReason.trim()} onClick={() => void confirmCancel()}>
+                {saving ? "Cancelling…" : "Cancel handover"}
               </Button>
             </Flex>
           </Box>

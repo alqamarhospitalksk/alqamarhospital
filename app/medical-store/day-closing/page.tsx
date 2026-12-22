@@ -3,20 +3,21 @@
 import { useEffect, useState } from "react";
 import { Badge, Box, Button, Flex, Grid, HStack, Input, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCashRegister, faClockRotateLeft, faRotateLeft, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faClockRotateLeft, faPrint, faRotateLeft, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
 import { useConfirm } from "../../confirm-dialog";
 import { usePolling } from "../../use-polling";
-import { printSlip } from "../../cash-slip";
+import { printHandoverSlip, type HandoverSlipData } from "../../cash-slip";
+import { ReceivedCell } from "../../handover-received-cell";
 import { formatDate } from "../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
 import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../../dashboard-ui";
 
 // The store counter's end of duty, the same as the front desk's: the cash in this login's drawer since their last
-// closing (lib/store-drawer.ts) is counted and handed to management, who confirms it on the Cash received page.
-// Some cash may be kept as change; it becomes the opening cash of the next period.
+// closing (lib/store-drawer.ts) is handed to management, who confirms it on the Cash received page. Some cash may
+// be kept as change; it becomes the opening cash of the next period. The hand-over can't exceed the cash in hand.
 
 type Drawer = {
   since: string;
@@ -29,7 +30,8 @@ type Drawer = {
   expectedCash: number;
 };
 type SupplierPaymentRow = { id: number; supplierName: string; amount: number; method: string; note: string | null; createdAt: string };
-type ClosingRow = { id: number; closedAt: string; expectedCash: number; handedOver: number; keptCash: number; difference: number; status: string; receivedAt: string | null; receivedAmount: number | null };
+// Every figure of the handover slip comes with the row, so "Print slip" can print it again.
+type ClosingRow = HandoverSlipData & { countedCash: number; difference: number; status: string; receivedAt: string | null; receivedAmount: number | null };
 type LegacyClosing = { closingDate: string; expectedCash: number; countedCash: number; difference: number; note: string | null; closedBy: string };
 type PageData = { drawer: Drawer; supplierPayments: SupplierPaymentRow[]; closings: ClosingRow[]; legacy: LegacyClosing[] };
 type SavedClosing = Drawer & { id: number; operator: string; periodStart: string; closedAt: string; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
@@ -38,14 +40,14 @@ const stamp = (value: string) => {
   const at = new Date(value);
   return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
-const statusLabel = (status: string) => (status === "RECEIVED" ? "Received" : "Waiting for management");
+// CANCELLED: management cancelled the handover and the cash came back into this drawer.
+const statusLabel = (status: string) => (status === "RECEIVED" ? "Received" : status === "CANCELLED" ? "Cancelled (cash back in drawer)" : "Waiting for management");
 const methodLabel = (method: string) => (method === "CASH" ? "Cash · from drawer" : method.replaceAll("_", " ").toLowerCase());
 
 export default function StoreDayClosingPage() {
   const [data, setData] = useState<PageData | null>(null);
   const [clinicName, setClinicName] = useState("Al Qamar General Hospital");
-  const [counted, setCounted] = useState("");
-  // Empty means "hand over everything counted"; a smaller amount leaves the rest in the drawer for the next shift.
+  // Empty means "hand over all the cash in hand"; a smaller amount leaves the rest in the drawer for the next shift.
   const [handOver, setHandOver] = useState("");
   const [note, setNote] = useState("");
   const [closing, setClosing] = useState(false);
@@ -86,23 +88,17 @@ export default function StoreDayClosingPage() {
       ...[r.expectedCash, r.handedOver, r.keptCash, r.difference, r.receivedAmount].flatMap((v) => (v === null ? [] : [String(v), formatNumber(v)])),
     ])
   );
-  const countedValue = counted === "" ? null : Number(counted);
-  const difference = countedValue === null || !Number.isFinite(countedValue) ? null : Math.round((countedValue - (drawer?.expectedCash ?? 0)) * 100) / 100;
-  const handOverValue = handOver === "" ? countedValue ?? 0 : Number(handOver);
-  const handOverInvalid = handOver !== "" && (!Number.isFinite(handOverValue) || handOverValue < 0 || handOverValue > (countedValue ?? 0) + 0.005);
-  const keptValue = handOverInvalid ? 0 : Math.round(((countedValue ?? 0) - handOverValue) * 100) / 100;
+  // The hand-over may not be more than the cash in hand; the server checks the same against its own figure.
+  const cashInHand = Math.max(0, drawer?.expectedCash ?? 0);
+  const handOverValue = handOver === "" ? cashInHand : Number(handOver);
+  const handOverTooMuch = Number.isFinite(handOverValue) && handOverValue > cashInHand + 0.005;
+  const handOverInvalid = !Number.isFinite(handOverValue) || handOverValue < 0 || handOverTooMuch;
+  const keptValue = handOverInvalid ? 0 : Math.round((cashInHand - handOverValue) * 100) / 100;
 
   async function closeDay() {
-    if (difference === null) {
-      toast.error("Enter the cash you counted in the drawer (0 if there is none).");
-      return;
-    }
+    if (!drawer) return;
     if (handOverInvalid) {
-      toast.error("The cash you hand over cannot be more than the cash you counted.");
-      return;
-    }
-    if (difference !== 0 && !note.trim()) {
-      toast.error("Write a note explaining the difference.");
+      toast.error(handOverTooMuch ? `You cannot hand over more than the PKR ${formatNumber(cashInHand)} cash in your hand.` : "Enter the cash you are handing over (0 if none).");
       return;
     }
     const ok = await confirm({
@@ -118,7 +114,8 @@ export default function StoreDayClosingPage() {
       const response = await fetch("/api/medical-store/day-closing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ countedCash: counted, handedOver: handOver === "" ? counted : handOver, note }),
+        // Send the figure the store staff confirmed: if the drawer changed meanwhile, the server refuses rather than hand over a different amount.
+        body: JSON.stringify({ handedOver: handOverValue, note }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -127,28 +124,10 @@ export default function StoreDayClosingPage() {
       }
       const saved = body.closing as SavedClosing;
       toast.success("Day closed. Hand the cash and the slip to management.");
-      setCounted("");
       setHandOver("");
       setNote("");
       await reload();
-      const optional = (show: boolean, row: [string, string]) => (show ? [row] : []);
-      printSlip(`Store cash handover #${saved.id}`, clinicName, [
-        ["Medical store", saved.operator],
-        ["From", stamp(saved.periodStart)],
-        ["To", stamp(saved.closedAt)],
-        ...optional(saved.openingCash > 0, ["Opening cash", money(saved.openingCash)]),
-        ["Cash collected", money(saved.cashCollected)],
-        ["Cash handed back", money(saved.cashRefunds)],
-        ["Paid to suppliers", money(saved.supplierPaid)],
-        ...optional(saved.supplierCashBack > 0, ["Cash back from suppliers", money(saved.supplierCashBack)]),
-        ["Expected cash", money(saved.expectedCash)],
-        ["Counted cash", money(saved.countedCash)],
-        ["Difference", money(saved.difference)],
-        ["Handed over", money(saved.handedOver)],
-        ...optional(saved.keptCash > 0, ["Kept in drawer", money(saved.keptCash)]),
-        ...optional(saved.nonCashCollected > 0, ["Card / bank (not cash)", money(saved.nonCashCollected)]),
-        ...optional(Boolean(saved.note), ["Note", saved.note ?? ""]),
-      ], ["Store staff signature", "Received by (management)"]);
+      printHandoverSlip(clinicName, "STORE", saved);
     } catch {
       toast.error("Network error while closing the day.");
     } finally {
@@ -193,41 +172,41 @@ export default function StoreDayClosingPage() {
                 </Flex>
               ))}
               <Flex justify="space-between" py="1.5" mt="1" borderTop={`1px solid ${ink.border}`} fontWeight="800">
-                <Text>Expected cash in drawer</Text>
+                <Text>Cash in hand</Text>
                 <Text>{money(drawer?.expectedCash ?? 0)}</Text>
               </Flex>
               {(drawer?.nonCashCollected ?? 0) > 0 && (
                 <Text fontSize="xs" color={ink.muted}>PKR {formatNumber(drawer?.nonCashCollected ?? 0)} was taken by card, bank or online. It is not in the drawer.</Text>
               )}
+              {(drawer?.expectedCash ?? 0) < 0 && (
+                <Text fontSize="xs" color={status.critical}>More cash went out than came in. The shortfall is recorded with this closing.</Text>
+              )}
             </Box>
 
-            <Text fontSize="sm" fontWeight="700" mb="1">Cash you counted</Text>
-            <Input type="number" min="0" value={counted} onChange={(event) => setCounted(event.target.value)} placeholder="0" mb="2" bg="white" />
-            {difference !== null && (
-              <Text fontSize="sm" fontWeight="700" mb="2" color={difference === 0 ? status.good : status.critical}>
-                {difference === 0 ? "Matches the expected cash." : difference > 0 ? `PKR ${formatNumber(difference)} more than expected.` : `PKR ${formatNumber(Math.abs(difference))} short.`}
-              </Text>
-            )}
             <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to management</Text>
             <Input
               type="number"
               min="0"
+              max={cashInHand}
               value={handOver}
               onChange={(event) => setHandOver(event.target.value)}
-              placeholder={countedValue !== null && Number.isFinite(countedValue) ? `${formatNumber(countedValue)} (all of it)` : "all of the counted cash"}
+              placeholder={`${formatNumber(cashInHand)} (all of it)`}
               mb="1"
               bg="white"
+              borderColor={handOverInvalid ? status.critical : undefined}
             />
             <Text fontSize="xs" mb="2" color={handOverInvalid ? status.critical : ink.muted}>
-              {handOverInvalid
-                ? "You cannot hand over more than you counted."
-                : keptValue > 0
-                  ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
-                  : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
+              {handOverTooMuch
+                ? `You cannot hand over more than the PKR ${formatNumber(cashInHand)} cash in your hand.`
+                : handOverInvalid
+                  ? "Enter the cash you are handing over (0 if none)."
+                  : keptValue > 0
+                    ? `PKR ${formatNumber(keptValue)} stays in your drawer as cash in hand for your next shift.`
+                    : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
             </Text>
-            <Text fontSize="sm" fontWeight="700" mb="1">Note {difference !== null && difference !== 0 ? "(required)" : "(optional)"}</Text>
-            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. reason for any difference" mb="4" bg="white" />
-            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || difference === null || handOverInvalid}>
+            <Text fontSize="sm" fontWeight="700" mb="1">Note (optional)</Text>
+            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. anything management should know" mb="4" bg="white" />
+            <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || !drawer || handOverInvalid}>
               <FontAwesomeIcon icon={faVault} />
               &nbsp; {closing ? "Closing…" : "Close my day and hand over"}
             </Button>
@@ -270,8 +249,9 @@ export default function StoreDayClosingPage() {
                     filter: pdfFilter(["My handovers", searchFilterLabel(handoverSearch)]),
                     summary: [
                       { label: "Closings", value: String(rows.length) },
-                      { label: "Handed over", value: `PKR ${pdfMoney(rows.reduce((sum, r) => sum + r.handedOver, 0))}` },
-                      { label: "Waiting for management", value: String(rows.filter((r) => r.status !== "RECEIVED").length) },
+                      // A cancelled handover's cash came back into the drawer, so it is not added up.
+                      { label: "Handed over", value: `PKR ${pdfMoney(rows.filter((r) => r.status !== "CANCELLED").reduce((sum, r) => sum + r.handedOver, 0))}` },
+                      { label: "Waiting for management", value: String(rows.filter((r) => r.status === "PENDING").length) },
                     ],
                     sections: [{
                       columns: [pdfNum("#"), pdfCol("Closed at"), pdfNum("Expected"), pdfNum("Handed over"), pdfNum("Kept"), pdfNum("Difference"), pdfCol("Status")],
@@ -282,9 +262,9 @@ export default function StoreDayClosingPage() {
                         pdfMoney(r.handedOver),
                         r.keptCash ? pdfMoney(r.keptCash) : "",
                         pdfMoney(r.difference),
-                        r.status === "RECEIVED" ? `${statusLabel(r.status)}${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : "Waiting for management",
+                        r.status === "RECEIVED" ? `${statusLabel(r.status)}${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : statusLabel(r.status),
                       ]),
-                      totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
+                      totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.filter((r) => r.status !== "CANCELLED").reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
                     }],
                   };
                 }}
@@ -300,14 +280,15 @@ export default function StoreDayClosingPage() {
                   <Table.ColumnHeader>Closed at</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Expected</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="right">Handed over</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="right">Difference</Table.ColumnHeader>
-                  <Table.ColumnHeader pr={{ base: "4", md: "5" }}>Status</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right">Received</Table.ColumnHeader>
+                  <Table.ColumnHeader>Status</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="right" pr={{ base: "4", md: "5" }}>Slip</Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {shownClosings.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={6}>
+                    <Table.Cell colSpan={7}>
                       <EmptyState text={!data ? "Loading…" : data.closings.length === 0 ? "No handovers yet." : "No handover matches your search."} />
                     </Table.Cell>
                   </Table.Row>
@@ -321,14 +302,26 @@ export default function StoreDayClosingPage() {
                         {money(row.handedOver)}
                         {row.keptCash > 0 && <Text fontSize="xs" color={ink.muted}>{money(row.keptCash)} kept</Text>}
                       </Table.Cell>
-                      <Table.Cell textAlign="right" color={row.difference === 0 ? ink.secondary : status.critical}>{money(row.difference)}</Table.Cell>
-                      <Table.Cell pr={{ base: "4", md: "5" }}>
-                        <Badge bg={row.status === "RECEIVED" ? "#dcf3e4" : "#fdf1d6"} color={row.status === "RECEIVED" ? status.good : status.warning} fontWeight="800" borderRadius="full" px="2">
+                      <Table.Cell textAlign="right">
+                        <ReceivedCell row={row} />
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Badge
+                          bg={row.status === "RECEIVED" ? "#dcf3e4" : row.status === "CANCELLED" ? "#fdecef" : "#fdf1d6"}
+                          color={row.status === "RECEIVED" ? status.good : row.status === "CANCELLED" ? status.critical : status.warning}
+                          fontWeight="800"
+                          borderRadius="full"
+                          px="2"
+                        >
                           {statusLabel(row.status)}
                         </Badge>
-                        {row.status === "RECEIVED" && row.receivedAmount !== null && Math.abs(row.receivedAmount - row.handedOver) > 0.005 && (
-                          <Text fontSize="xs" color={status.critical}>Management received {money(row.receivedAmount)}</Text>
-                        )}
+                      </Table.Cell>
+                      <Table.Cell textAlign="right" pr={{ base: "4", md: "5" }}>
+                        {/* A lost slip can be printed again, with what management received. */}
+                        <Button size="xs" variant="outline" borderColor="#c8dad5" onClick={() => printHandoverSlip(clinicName, "STORE", row, true)}>
+                          <FontAwesomeIcon icon={faPrint} />
+                          &nbsp;Print slip
+                        </Button>
                       </Table.Cell>
                     </Table.Row>
                   ))

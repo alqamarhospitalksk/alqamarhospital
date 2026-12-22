@@ -40,7 +40,7 @@ export default function ReorderListPage() {
       .then(async (res) => {
         const data = await res.json();
         if (res.ok) setItems(data.items ?? []);
-        else toast.error(data.error ?? "Unable to load the reorder list.");
+        else toast.error(data.error ?? "Unable to load the low stock list.");
       })
       .catch(() => toast.error("Unable to reach the clinic server."))
       .finally(() => setLoading(false));
@@ -64,14 +64,14 @@ export default function ReorderListPage() {
       win.print();
       win.addEventListener("afterprint", () => win.close(), { once: true });
     }, { once: true });
-    win.document.write(`<!doctype html><html><head><title>Reorder List</title><style>
+    win.document.write(`<!doctype html><html><head><title>Low Stock</title><style>
       body { font-family: Arial, sans-serif; font-size: 11pt; padding: 12mm; }
       h1 { font-size: 16pt; margin: 0 0 4mm; }
       table { width: 100%; border-collapse: collapse; }
       th, td { border: 1px solid #999; padding: 2mm 3mm; text-align: left; }
       th { background: #eee; }
     </style></head><body>
-      <h1>Medicine Reorder List</h1>
+      <h1>Low Stock Medicines</h1>
       <p>${escapeHtml(clinicNow().toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" }))}</p>
       <table><thead><tr><th>Medicine</th><th>In stock</th><th>Order qty</th><th>Last supplier</th><th>Ordered ✓</th></tr></thead><tbody>${rows}</tbody></table>
     </body></html>`);
@@ -81,7 +81,7 @@ export default function ReorderListPage() {
   return (
     <Box minH="100vh" bg="#f5f7f8" color="#17252b">
       <Flex as="header" className="page-header" position="sticky" top="0" zIndex="40" minH={{ base: "60px", md: "72px" }} py="3" gap="3" flexWrap="wrap" align="center" justify="space-between" px={{ base: "16px", md: "24px", xl: "32px" }} bg="rgba(255,255,255,0.92)" borderBottom="1px solid rgba(14,36,32,0.08)" boxShadow="0 1px 2px rgba(14,36,32,0.04)" style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
-        <Heading size={{ base: "md", md: "lg" }} letterSpacing="-0.04em">Reorder List</Heading>
+        <Heading size={{ base: "md", md: "lg" }} letterSpacing="-0.04em">Low Stock</Heading>
         <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} onClick={printList} disabled={shown.length === 0}>
           <FontAwesomeIcon icon={faPrint} />
           &nbsp; Print List
@@ -110,7 +110,7 @@ export default function ReorderListPage() {
               build={() => {
                 const estimated = shown.reduce((sum, i) => sum + (i.estimatedCost ?? 0), 0);
                 return {
-                  title: "Reorder list",
+                  title: "Low stock",
                   filter: pdfFilter([`As of ${formatDate(clinicNow())}`, showNeverStocked && "including never-purchased medicines", searchFilterLabel(search)]),
                   summary: [
                     { label: "Medicines", value: String(shown.length) },
@@ -153,7 +153,7 @@ export default function ReorderListPage() {
                 {shown.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={7}>
-                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : search.trim() ? "No medicine on the reorder list matches your search." : "Nothing needs reordering right now."}</Text>
+                      <Text py="8" textAlign="center" color="#77908b" fontSize="sm">{loading ? "Loading…" : search.trim() ? "No low-stock medicine matches your search." : "No medicine is low on stock right now."}</Text>
                     </Table.Cell>
                   </Table.Row>
                 ) : (

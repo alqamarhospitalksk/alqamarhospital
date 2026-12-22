@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Box, Button, Flex, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBoxesStacked, faPlus, faTrash } from "@fortawesome/free-solid-svg-icons";
+import { faBoxesStacked, faChevronDown, faMagnifyingGlass, faPlus, faTrash, faTruckMedical, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { formatDate, formatTime } from "../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
@@ -37,6 +37,8 @@ type PurchaseHistoryItem = {
   createdBy: string;
   batches: { medicineName: string; batchNumber: string | null; packsReceived: string | null; receivedLevelName: string | null; quantityReceived: string; salePrice: number; unit: string; expiryDate: string }[];
 };
+
+const emptySupplierForm = { name: "", contactPerson: "", phone: "", address: "" };
 
 const emptyLine: PurchaseLine = { medicineItemId: "", search: "", batchNumber: "", levelName: "", quantityAtLevel: "", totalCost: "", salePrice: "", salePriceLevel: "", expiryDate: "" };
 
@@ -99,6 +101,14 @@ export default function PurchasePage() {
   // Only the newest search may fill the list: an older, slower reply must not overwrite it.
   const historySearchSeq = useRef(0);
   const [supplierId, setSupplierId] = useState("");
+  // The supplier dropdown opens a list with its own search box, so a long list can be filtered by typing.
+  const [supplierListOpen, setSupplierListOpen] = useState(false);
+  const [supplierSearch, setSupplierSearch] = useState("");
+  const supplierPickerRef = useRef<HTMLDivElement | null>(null);
+  // "Add" beside the dropdown: a dialog over this page, so the purchase being typed is kept as it is.
+  const [addingSupplier, setAddingSupplier] = useState(false);
+  const [supplierForm, setSupplierForm] = useState(emptySupplierForm);
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [lines, setLines] = useState<PurchaseLine[]>([{ ...emptyLine }]);
   const [saving, setSaving] = useState(false);
   // A purchase entered wrongly is corrected through management's approval, not changed here.
@@ -153,6 +163,67 @@ export default function PurchasePage() {
   useEffect(() => {
     void load();
   }, []);
+
+  // Close the supplier list on a click anywhere outside it.
+  useEffect(() => {
+    if (!supplierListOpen) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (supplierPickerRef.current && !supplierPickerRef.current.contains(event.target as Node)) setSupplierListOpen(false);
+    };
+    document.addEventListener("mousedown", closeOutside);
+    return () => document.removeEventListener("mousedown", closeOutside);
+  }, [supplierListOpen]);
+
+  function toggleSupplierList() {
+    setSupplierSearch("");
+    setSupplierListOpen((open) => !open);
+  }
+
+  function chooseSupplier(supplier: Supplier) {
+    setSupplierId(String(supplier.id));
+    setSupplierListOpen(false);
+  }
+
+  function openAddSupplier() {
+    setSupplierListOpen(false);
+    setSupplierForm(emptySupplierForm);
+    setAddingSupplier(true);
+  }
+
+  async function saveSupplier() {
+    const name = supplierForm.name.trim();
+    if (!name) {
+      toast.error("Enter a supplier name.");
+      return;
+    }
+    // Two records for one supplier would split what is owed to it, so stop an exact duplicate here.
+    if (suppliers.some((s) => s.name.trim().toLowerCase() === name.toLowerCase())) {
+      toast.error(`${name} is already in the supplier list. Select it from the dropdown.`);
+      return;
+    }
+    setSavingSupplier(true);
+    try {
+      const res = await fetch("/api/medical-store/suppliers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...supplierForm, name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error ?? "Unable to add the supplier.");
+        return;
+      }
+      const created = data.supplier as Supplier;
+      setSuppliers((prev) => [...prev, { id: created.id, name: created.name }].sort((a, b) => a.name.localeCompare(b.name)));
+      setSupplierId(String(created.id));
+      setAddingSupplier(false);
+      toast.success(`Supplier ${created.name} added and selected.`);
+    } catch {
+      toast.error("Unable to reach the clinic server.");
+    } finally {
+      setSavingSupplier(false);
+    }
+  }
 
   function updateLine(index: number, patch: Partial<PurchaseLine>) {
     setLines((prev) => prev.map((line, i) => (i === index ? { ...line, ...patch } : line)));
@@ -293,6 +364,10 @@ export default function PurchasePage() {
   const shownHistory = searchActive ? (searchedPurchases ?? []) : history;
   const historyPageCount = Math.max(1, Math.ceil(shownHistory.length / historyPageSize));
   const visibleHistory = shownHistory.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
+  const selectedSupplier = suppliers.find((s) => String(s.id) === supplierId);
+  const supplierNeedle = supplierSearch.trim().toLowerCase();
+  const matchingSuppliers = supplierNeedle ? suppliers.filter((s) => s.name.toLowerCase().includes(supplierNeedle)) : suppliers;
+
   const firstHistoryRecord = shownHistory.length === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
   const lastHistoryRecord = Math.min(historyPage * historyPageSize, shownHistory.length);
 
@@ -314,14 +389,81 @@ export default function PurchasePage() {
             </Flex>
             <Heading size="sm">New Purchase</Heading>
           </HStack>
-          <Box mb="4" maxW="360px">
+          <Box mb="4" maxW="460px">
             <Text fontSize="sm" fontWeight="700" mb="2">Supplier</Text>
-            <NativeSelect.Root>
-              <NativeSelect.Field value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-                <option value="">Select supplier</option>
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </NativeSelect.Field>
-            </NativeSelect.Root>
+            <HStack gap="2" align="flex-start">
+              <Box position="relative" flex="1" ref={supplierPickerRef}>
+                {/* Looks like the usual dropdown; opening it shows a search box above the list. */}
+                <Button
+                  type="button"
+                  w="full"
+                  justifyContent="space-between"
+                  variant="outline"
+                  bg="white"
+                  borderColor={supplierListOpen ? "#126b68" : "#d7e2df"}
+                  fontWeight={supplierId ? "600" : "400"}
+                  color={supplierId ? "#17252b" : "#77908b"}
+                  onClick={toggleSupplierList}
+                  aria-haspopup="listbox"
+                  aria-expanded={supplierListOpen}
+                >
+                  <Text as="span" truncate>{selectedSupplier?.name ?? (suppliers.length === 0 ? "No suppliers yet" : "Select supplier")}</Text>
+                  <FontAwesomeIcon icon={faChevronDown} fontSize="12px" />
+                </Button>
+                {supplierListOpen && (
+                  <Box position="absolute" top="100%" left="0" right="0" mt="1" bg="white" border="1.5px solid #126b68" borderRadius="8px" boxShadow="0 8px 24px rgba(18,59,59,0.15)" zIndex="50" overflow="hidden">
+                    <Box p="2" borderBottom="1px solid #edf2f0" position="relative">
+                      <Box position="absolute" left="5" top="50%" transform="translateY(-50%)" color="#77908b" fontSize="12px" pointerEvents="none">
+                        <FontAwesomeIcon icon={faMagnifyingGlass} />
+                      </Box>
+                      <Input
+                        size="sm"
+                        pl="8"
+                        autoFocus
+                        placeholder="Search supplier…"
+                        value={supplierSearch}
+                        onChange={(e) => setSupplierSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          // Enter picks the first match; Escape closes the list.
+                          if (e.key === "Enter" && matchingSuppliers[0]) { e.preventDefault(); chooseSupplier(matchingSuppliers[0]); }
+                          if (e.key === "Escape") setSupplierListOpen(false);
+                        }}
+                      />
+                    </Box>
+                    <Box maxH="240px" overflowY="auto" role="listbox">
+                      {matchingSuppliers.length === 0 ? (
+                        <Box px="3" py="3">
+                          <Text fontSize="xs" color="#77908b">
+                            {suppliers.length === 0 ? "No suppliers yet. Use Add to create one." : `No supplier matches "${supplierSearch.trim()}".`}
+                          </Text>
+                        </Box>
+                      ) : (
+                        matchingSuppliers.map((s) => (
+                          <Box
+                            key={s.id}
+                            role="option"
+                            aria-selected={String(s.id) === supplierId}
+                            px="3"
+                            py="2"
+                            cursor="pointer"
+                            bg={String(s.id) === supplierId ? "#f0faf7" : undefined}
+                            _hover={{ bg: "#f0faf7" }}
+                            borderBottom="1px solid #f0f4f3"
+                            onClick={() => chooseSupplier(s)}
+                          >
+                            <Text fontSize="sm" fontWeight={String(s.id) === supplierId ? "800" : "600"} color="#123d3b">{s.name}</Text>
+                          </Box>
+                        ))
+                      )}
+                    </Box>
+                  </Box>
+                )}
+              </Box>
+              <Button type="button" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} onClick={openAddSupplier} title="Add a new supplier">
+                <FontAwesomeIcon icon={faPlus} />
+                &nbsp; Add
+              </Button>
+            </HStack>
           </Box>
 
           <Box overflowX="auto" mb="4">
@@ -618,6 +760,46 @@ export default function PurchasePage() {
           <StoreEditRequestDialog kind="PURCHASE_EDIT" entityId={editingId} onClose={() => setEditingId(null)} onSent={() => void editRequests.reload()} />
         )}
       </Box>
+
+      {/* Add supplier: the same fields as the Suppliers page. Closing it (Add or Cancel) leaves the purchase as it was. */}
+      {addingSupplier && (
+        <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" zIndex="110" align="center" justify="center" p="4">
+          <Box bg="white" borderRadius="16px" w="full" maxW="440px" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden">
+            <Flex justify="space-between" align="center" px="24px" py="16px" bg="#126b68" color="white">
+              <HStack gap="2">
+                <FontAwesomeIcon icon={faTruckMedical} />
+                <Heading size="sm" color="white">Add Supplier</Heading>
+              </HStack>
+              <Button variant="ghost" color="white" _hover={{ bg: "#0f5654" }} p="2" minW="auto" onClick={() => setAddingSupplier(false)} aria-label="Close">
+                <FontAwesomeIcon icon={faXmark} size="lg" />
+              </Button>
+            </Flex>
+            <Box
+              as="form"
+              p="24px"
+              onSubmit={(e: React.FormEvent) => {
+                e.preventDefault();
+                void saveSupplier();
+              }}
+            >
+              <Text fontSize="sm" fontWeight="700" mb="1">Name (required)</Text>
+              <Input mb="3" autoFocus value={supplierForm.name} onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })} placeholder="e.g. City Pharma Distributors" />
+              <Text fontSize="sm" fontWeight="700" mb="1">Contact person</Text>
+              <Input mb="3" value={supplierForm.contactPerson} onChange={(e) => setSupplierForm({ ...supplierForm, contactPerson: e.target.value })} />
+              <Text fontSize="sm" fontWeight="700" mb="1">Phone</Text>
+              <Input mb="3" value={supplierForm.phone} onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })} />
+              <Text fontSize="sm" fontWeight="700" mb="1">Address</Text>
+              <Input mb="5" value={supplierForm.address} onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })} />
+              <Flex justify="flex-end" gap="3">
+                <Button type="button" variant="outline" borderColor="#cbd5e1" onClick={() => setAddingSupplier(false)}>Cancel</Button>
+                <Button type="submit" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={savingSupplier} disabled={!supplierForm.name.trim()}>
+                  Add
+                </Button>
+              </Flex>
+            </Box>
+          </Box>
+        </Flex>
+      )}
     </Box>
   );
 }

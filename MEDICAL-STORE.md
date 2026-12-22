@@ -56,7 +56,8 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 
 ### Stock Adjustments — `/medical-store/adjustments`
 - Search a medicine, pick the exact batch (shows remaining quantity + expiry), choose a reason — Damage, Expired, Return to Supplier, or Stock Correction — enter the quantity to remove, and a required free-text reason.
-- Adjustments only ever **reduce** stock; there is no "add stock" adjustment — stock only increases via Purchases or a restocked Sale Return.
+- A single adjustment only ever **reduces** stock; there is no "add stock" adjustment — stock only increases via Purchases, a restocked Sale Return, or a stock count that finds extra.
+- The **Stock count** tab on the same page (`?tab=count`; `/medical-store/stock-count` redirects there) is the full physical count: every batch in stock with the system quantity, the counted quantity typed where it differs, each difference saved as a STOCK_COUNT adjustment (shortages as store wastage at cost, surpluses added without income). Recent Adjustments shows both kinds, a stock-count gain with "+".
 
 ### Suppliers — `/medical-store/suppliers`
 - Add a supplier (Name, Contact Person, Phone, Address) and view the list.
@@ -64,8 +65,10 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 
 ### Day Closing — `/medical-store/day-closing`
 - Each store login has its own cash drawer, counted from their last closing (not by calendar day), like the front desk (`lib/store-drawer.ts`): opening cash (kept at the last closing) + cash taken (counter sales and in-patient bills marked paid) − cash handed back (sale returns, edited sales) − suppliers paid in cash + cash suppliers handed back for returned stock.
-- **Close my day**: count the drawer, hand the cash to management (or keep some as change for the next shift; it becomes the opening cash), with a note if the count differs. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
+- **Close my day**: hand the cash to management (or keep some as change for the next shift; it becomes the opening cash). There is no cash count: the amount handed over may not be more than the cash in hand, which the page and the server both check. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
 - The suppliers this login paid in the period are listed; only CASH ones come out of the drawer.
+- **My handovers**: each row shows what management received and has **Print slip**, which prints the handover slip again (marked COPY, with received by/at, or the cancel reason) if the paper one is lost.
+- The drawer never pays out more than it holds: a CASH supplier payment (Supplier Payments page shows the cash in hand) or a cash sale return above the cash in hand is refused.
 - Day closings made before this (one per day for the whole store) are listed below as history.
 
 ### Dashboard — `/medical-store`
@@ -81,6 +84,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - Find a past sale, see its line items with how much of each is still returnable.
 - Enter a return quantity per item, choose **Return to Sellable Stock** or **Quarantine/Damaged**, and a reason.
 - Refunds at the original sale price; only restocks the batch if "Return to Sellable Stock" was chosen.
+- Any store login can take a return, but a cash refund comes out of that login's own drawer. When it holds less than the refund, the return is refused and the customer goes to management, who opens the same page as **Medicine returns** (Finance menu) and hands the cash back from the admin wallet.
 
 ### Reports — `/medical-store/reports`
 - Date-range picker (Daily/Weekly/Monthly presets or custom range).
