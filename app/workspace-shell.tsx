@@ -53,7 +53,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Medicine catalog", icon: faPrescriptionBottleMedical, href: "/medical-store/catalog", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Stock adjustments", icon: faTriangleExclamation, href: "/medical-store/adjustments", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Stock count", icon: faClipboardCheck, href: "/medical-store/stock-count", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Stock history", icon: faClockRotateLeft, href: "/medical-store/stock-history", roles: ["MEDICAL_STORE"], group: "Stock" },
+  { label: "Stock", icon: faClockRotateLeft, href: "/medical-store/stock", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Expiry tracker", icon: faHourglassHalf, href: "/medical-store/expiry", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Reorder list", icon: faCartShopping, href: "/medical-store/reorder", roles: ["MEDICAL_STORE"], group: "Stock" },
   { label: "Purchase (stock in)", icon: faBoxesStacked, href: "/medical-store/purchase", roles: ["MEDICAL_STORE"], group: "Purchasing" },
