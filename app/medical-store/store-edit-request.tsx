@@ -22,7 +22,7 @@ type PurchaseSnapshot = {
   purchaseNumber: string;
   supplierName: string;
   totalCost: number;
-  lines: { batchId: number; medicineName: string; batchNumber: string | null; unit: string; levelName: string; unitsPerPack: number; packs: number; quantityReceived: number; quantityUsed: number; lineTotal: number; salePrice: number }[];
+  lines: { batchId: number; medicineName: string; batchNumber: string | null; unit: string; levelName: string; unitsPerPack: number; packs: number; quantityReceived: number; quantityUsed: number; lineTotal: number; salePrice: number; expiryDate: string }[];
 };
 type ReturnSnapshot = {
   returnNumber: string;
@@ -84,7 +84,7 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
   const [purchaseReturn, setPurchaseReturn] = useState<ReturnSnapshot | null>(null);
   const [payment, setPayment] = useState<PaymentSnapshot | null>(null);
   // Typed values, by batch / return item, as strings so a half-typed number is kept.
-  const [lineValues, setLineValues] = useState<Record<number, { packs: string; lineTotal: string; salePrice: string }>>({});
+  const [lineValues, setLineValues] = useState<Record<number, { packs: string; lineTotal: string; salePrice: string; expiryDate: string }>>({});
   const [itemValues, setItemValues] = useState<Record<number, { quantity: string; unitCost: string }>>({});
   const [paymentValues, setPaymentValues] = useState({ amount: "", method: "CASH", paidOn: "" });
   const [reason, setReason] = useState("");
@@ -115,7 +115,7 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
         if (kind === "PURCHASE_EDIT") {
           const snapshot = data.snapshot as PurchaseSnapshot;
           setPurchase(snapshot);
-          setLineValues(Object.fromEntries(snapshot.lines.map((l) => [l.batchId, { packs: String(l.packs), lineTotal: String(l.lineTotal), salePrice: String(l.salePrice) }])));
+          setLineValues(Object.fromEntries(snapshot.lines.map((l) => [l.batchId, { packs: String(l.packs), lineTotal: String(l.lineTotal), salePrice: String(l.salePrice), expiryDate: l.expiryDate }])));
         } else if (kind === "PURCHASE_RETURN_EDIT") {
           const snapshot = data.snapshot as ReturnSnapshot;
           setPurchaseReturn(snapshot);
@@ -186,7 +186,7 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
 
   return (
     <Flex position="fixed" inset="0" bg="rgba(15, 30, 28, 0.55)" backdropFilter="blur(3px)" zIndex="200" align="center" justify="center" p="4" onClick={onClose}>
-      <Box bg="white" borderRadius="16px" w="full" maxW="920px" maxH="92vh" display="flex" flexDirection="column" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <Box bg="white" borderRadius="16px" w="full" maxW="1080px" maxH="92vh" display="flex" flexDirection="column" boxShadow="0 20px 40px rgba(0,0,0,0.2)" overflow="hidden" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <Flex justify="space-between" align="center" px="24px" py="16px" bg="#123d3b" color="white" flexShrink="0">
           <Box>
             <Heading size="sm">{title}</Heading>
@@ -213,6 +213,7 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
                           <Table.ColumnHeader>Quantity received</Table.ColumnHeader>
                           <Table.ColumnHeader>Total cost (PKR)</Table.ColumnHeader>
                           <Table.ColumnHeader>Sale price per unit (PKR)</Table.ColumnHeader>
+                          <Table.ColumnHeader>Expiry date</Table.ColumnHeader>
                         </Table.Row>
                       </Table.Header>
                       <Table.Body>
@@ -241,6 +242,10 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
                               <Table.Cell w="170px">
                                 <Input size="sm" type="number" min="0" value={value?.salePrice ?? ""} onChange={(e) => setLineValues((prev) => ({ ...prev, [line.batchId]: { ...prev[line.batchId], salePrice: e.target.value } }))} />
                                 <Text fontSize="10px" color="#77908b">per {lower(line.unit)}</Text>
+                              </Table.Cell>
+                              <Table.Cell w="170px">
+                                <DateInput size="sm" minW="150px" value={value?.expiryDate ?? ""} onChange={(e) => setLineValues((prev) => ({ ...prev, [line.batchId]: { ...prev[line.batchId], expiryDate: e.target.value } }))} />
+                                {value?.expiryDate !== line.expiryDate && <Text fontSize="10px" color="#77908b">Was {line.expiryDate.split("-").reverse().join("/")}</Text>}
                               </Table.Cell>
                             </Table.Row>
                           );

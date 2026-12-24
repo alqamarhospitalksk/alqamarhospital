@@ -60,6 +60,8 @@ export type PurchaseSnapshot = {
     quantityUsed: number;
     lineTotal: number;
     salePrice: number;
+    // yyyy-mm-dd. Missing in requests made before the expiry date could be edited.
+    expiryDate?: string;
   }[];
 };
 
@@ -90,7 +92,7 @@ export type SupplierPaymentSnapshot = {
   note: string | null;
 };
 
-export type PurchaseChanges = { lines: { batchId: number; packs: number; lineTotal: number; salePrice: number }[] };
+export type PurchaseChanges = { lines: { batchId: number; packs: number; lineTotal: number; salePrice: number; expiryDate?: string }[] };
 export type PurchaseReturnChanges = { items: { itemId: number; quantity: number; unitCost: number }[] };
 export type SupplierPaymentChanges = { amount: number; method: string; paidOn: string };
 
@@ -122,6 +124,7 @@ export async function purchaseSnapshot(tx: Tx, purchaseId: number): Promise<Purc
         // Line totals are not stored: a one-line purchase's is the purchase total; otherwise cost per unit x units.
         lineTotal: single ? num(purchase.totalCost) : round2(num(b.purchasePrice) * quantityReceived),
         salePrice: b.salePriceOverride != null ? num(b.salePriceOverride) : num(b.medicineItem.salePrice),
+        expiryDate: ymd(b.expiryDate),
       };
     }),
   };
@@ -179,6 +182,13 @@ function readNumber(value: unknown) {
   return Number.isFinite(parsed) ? parsed : NaN;
 }
 
+// "yyyy-mm-dd" and a real calendar day (31 February is refused, not rolled over into March).
+function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && ymd(date) === value;
+}
+
 export function readPurchaseChanges(raw: unknown, before: PurchaseSnapshot): PurchaseChanges {
   const rows = Array.isArray((raw as { lines?: unknown })?.lines) ? (raw as { lines: Record<string, unknown>[] }).lines : [];
   const lines: PurchaseChanges["lines"] = [];
@@ -191,12 +201,16 @@ export function readPurchaseChanges(raw: unknown, before: PurchaseSnapshot): Pur
     if (!(packs > 0)) throw new ApprovalError(`${line.medicineName}: enter a quantity greater than zero.`);
     if (!(lineTotal >= 0)) throw new ApprovalError(`${line.medicineName}: enter a valid total cost.`);
     if (!(salePrice >= 0.01)) throw new ApprovalError(`${line.medicineName}: enter a sale price of at least PKR 0.01 per ${line.unit.toLowerCase()}.`);
-    const next = { batchId: line.batchId, packs: round2(packs), lineTotal: round2(lineTotal), salePrice: round2(salePrice) };
-    if (same(next.packs, line.packs) && same(next.lineTotal, line.lineTotal) && same(next.salePrice, line.salePrice)) continue;
+    // A date already past is allowed: the correct expiry of a wrongly typed batch may be one. A tab opened before
+    // this field existed sends none, which leaves the expiry as it is.
+    const expiryDate = row?.expiryDate === undefined ? line.expiryDate : typeof row.expiryDate === "string" ? row.expiryDate.trim() : "";
+    if (expiryDate !== undefined && !isCalendarDate(expiryDate)) throw new ApprovalError(`${line.medicineName}: enter a valid expiry date.`);
+    const next = { batchId: line.batchId, packs: round2(packs), lineTotal: round2(lineTotal), salePrice: round2(salePrice), expiryDate };
+    if (same(next.packs, line.packs) && same(next.lineTotal, line.lineTotal) && same(next.salePrice, line.salePrice) && next.expiryDate === line.expiryDate) continue;
     checkPurchaseLine(line, next.packs);
     lines.push(next);
   }
-  if (lines.length === 0) throw new ApprovalError("Nothing was changed. Change a quantity, cost or sale price first.");
+  if (lines.length === 0) throw new ApprovalError("Nothing was changed. Change a quantity, cost, sale price or expiry date first.");
   return { lines };
 }
 
@@ -266,7 +280,8 @@ function purchaseUnchanged(before: PurchaseSnapshot, now: PurchaseSnapshot, chan
   return changes.lines.every((change) => {
     const a = before.lines.find((l) => l.batchId === change.batchId);
     const b = now.lines.find((l) => l.batchId === change.batchId);
-    return a && b && same(a.packs, b.packs) && same(a.lineTotal, b.lineTotal) && same(a.salePrice, b.salePrice);
+    if (!a || !b || (a.expiryDate !== undefined && a.expiryDate !== b.expiryDate)) return false;
+    return same(a.packs, b.packs) && same(a.lineTotal, b.lineTotal) && same(a.salePrice, b.salePrice);
   });
 }
 
@@ -330,6 +345,7 @@ async function applyPurchaseEdit(tx: Tx, purchaseId: number, before: PurchaseSna
         // The batch's cost per unit follows the corrected total; sales already made keep the cost they were sold at.
         purchasePrice: quantityReceived > 0 ? change.lineTotal / quantityReceived : 0,
         salePriceOverride: change.salePrice,
+        ...(change.expiryDate ? { expiryDate: new Date(change.expiryDate) } : {}),
       },
     });
     if (delta !== 0) {
@@ -453,6 +469,7 @@ async function applySupplierPaymentEdit(tx: Tx, paymentId: number, before: Suppl
 export type ChangeRow = { what: string; from: string; to: string };
 
 const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+const dmy = (value: string) => value.split("-").reverse().join("/");
 const qty = (value: number) => value.toLocaleString("en-PK", { maximumFractionDigits: 2 });
 
 export function describeChanges(kind: string, beforeJson: string, changesJson: string): ChangeRow[] {
@@ -477,6 +494,7 @@ export function describeChanges(kind: string, beforeJson: string, changesJson: s
         }
         if (!same(change.lineTotal, line.lineTotal)) rows.push({ what: `${name}: total cost`, from: pkr(line.lineTotal), to: pkr(change.lineTotal) });
         if (!same(change.salePrice, line.salePrice)) rows.push({ what: `${name}: sale price per ${unit}`, from: pkr(line.salePrice), to: pkr(change.salePrice) });
+        if (change.expiryDate && line.expiryDate && change.expiryDate !== line.expiryDate) rows.push({ what: `${name}: expiry date`, from: dmy(line.expiryDate), to: dmy(change.expiryDate) });
         total = round2(total + change.lineTotal - line.lineTotal);
       }
       if (!same(total, before.totalCost)) rows.push({ what: "Purchase total", from: pkr(before.totalCost), to: pkr(total) });
@@ -505,7 +523,7 @@ export function describeChanges(kind: string, beforeJson: string, changesJson: s
       const changes = JSON.parse(changesJson) as SupplierPaymentChanges;
       if (!same(before.amount, changes.amount)) rows.push({ what: "Amount", from: pkr(before.amount), to: pkr(changes.amount) });
       if (before.method !== changes.method) rows.push({ what: "Method", from: before.method.replaceAll("_", " "), to: changes.method.replaceAll("_", " ") });
-      if (before.paidOn !== changes.paidOn) rows.push({ what: "Date paid", from: before.paidOn.split("-").reverse().join("/"), to: changes.paidOn.split("-").reverse().join("/") });
+      if (before.paidOn !== changes.paidOn) rows.push({ what: "Date paid", from: dmy(before.paidOn), to: dmy(changes.paidOn) });
       return rows;
     }
   } catch {
