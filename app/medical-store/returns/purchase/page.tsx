@@ -44,7 +44,7 @@ export default function PurchaseReturnPage() {
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [medicineSearch, setMedicineSearch] = useState("");
   const [reason, setReason] = useState("");
-  const [refundMode, setRefundMode] = useState<"CASH" | "CREDIT">("CASH");
+  const [refundMode, setRefundMode] = useState<"CASH" | "CREDIT">("CREDIT");
   const [saving, setSaving] = useState(false);
   // A return entered wrongly is corrected through management's approval, not changed here.
   const editRequests = useStoreEditRequests("PURCHASE_RETURN_EDIT");
@@ -162,7 +162,7 @@ export default function PurchaseReturnPage() {
         return;
       }
       toast.success(`Return ${data.return.returnNumber} recorded — PKR ${data.return.totalAmount}.`);
-      setSupplierId(""); setSupplierSearch(""); setQuantities({}); setMedicineSearch(""); setReason(""); setRefundMode("CASH");
+      setSupplierId(""); setSupplierSearch(""); setQuantities({}); setMedicineSearch(""); setReason(""); setRefundMode("CREDIT");
       await load();
     } catch {
       toast.error("Unable to reach the clinic server.");
@@ -345,11 +345,11 @@ export default function PurchaseReturnPage() {
               <Box mb="5">
                 <Text fontSize="sm" fontWeight="700" mb="2">How is the supplier paying you back?</Text>
                 <HStack gap="3" flexWrap="wrap">
-                  <Button size="sm" variant={refundMode === "CASH" ? "solid" : "outline"} bg={refundMode === "CASH" ? "#126b68" : undefined} color={refundMode === "CASH" ? "white" : "#126b68"} borderColor="#c8dad5" onClick={() => setRefundMode("CASH")}>
-                    Cash refund
-                  </Button>
                   <Button size="sm" variant={refundMode === "CREDIT" ? "solid" : "outline"} bg={refundMode === "CREDIT" ? "#126b68" : undefined} color={refundMode === "CREDIT" ? "white" : "#126b68"} borderColor="#c8dad5" onClick={() => setRefundMode("CREDIT")}>
                     Deduct from what I owe
+                  </Button>
+                  <Button size="sm" variant={refundMode === "CASH" ? "solid" : "outline"} bg={refundMode === "CASH" ? "#126b68" : undefined} color={refundMode === "CASH" ? "white" : "#126b68"} borderColor="#c8dad5" onClick={() => setRefundMode("CASH")}>
+                    Cash refund
                   </Button>
                 </HStack>
                 <Text fontSize="xs" color="#77908b" mt="2">
