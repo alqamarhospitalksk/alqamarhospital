@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { guardianLabel } from "../../../lib/guardian";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Table, Text, Textarea, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -12,6 +13,7 @@ import {
   faCircleXmark,
   faDoorOpen,
   faFileInvoice,
+  faFileLines,
   faMoneyBillWave,
   faPlus,
   faPrint,
@@ -27,6 +29,7 @@ import { DateTimeInput } from "../../date-input";
 import { useConfirm } from "../../confirm-dialog";
 import { formatDate } from "../../../lib/format-date";
 import { medicinePurposeLabels } from "../../../lib/admission";
+import { admissionForms, buildAdmissionForm, formOperations, type AdmissionFormKind, type FormHospital } from "../admission-forms";
 import { bedLabel, bedsFor, escapeHtml, formatDateTime, paymentMethodLabels, pkr, statusColors, statusLabels, type Bill, type BillLine, type Lookups } from "../shared";
 
 type Admission = {
@@ -42,7 +45,7 @@ type Admission = {
   notes: string | null;
   attendantName: string | null;
   attendantMobile: string | null;
-  patient: { id: number; name: string; mrNumber: string; fatherName: string; gender: string; dateOfBirth: string | null; mobile: string };
+  patient: { id: number; name: string; mrNumber: string; fatherName: string; guardianRelation: string; gender: string; dateOfBirth: string | null; mobile: string; address: string | null; city: string | null };
   doctor: { id: number; name: string; specialization: string };
   roomBedId: number | null;
   roomLabel: string;
@@ -87,7 +90,7 @@ const testModules = [
 ];
 const testModuleLabel = (value: string) => testModules.find((m) => m.value === value)?.label ?? value;
 
-type ModalKind = "collect" | "refund" | "charge" | "operation" | "stay" | "cancel" | "tests" | "cancelTest" | "invoice" | null;
+type ModalKind = "collect" | "refund" | "charge" | "operation" | "stay" | "cancel" | "tests" | "cancelTest" | "invoice" | "forms" | null;
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const plain = (value: number) => value.toLocaleString("en-PK", { maximumFractionDigits: 2 });
@@ -134,6 +137,76 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+// "Admission form": a button for each of the ward's paper forms; the chosen one is shown filled in, ready to print.
+function AdmissionFormsModal({ admission, hospital, onClose }: { admission: Admission; hospital: FormHospital; onClose: () => void }) {
+  const [kind, setKind] = useState<AdmissionFormKind | null>(null);
+  const [operationId, setOperationId] = useState<number | undefined>(undefined);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const operations = formOperations(admission.operations);
+  const html = useMemo(() => kind && buildAdmissionForm(kind, admission, hospital, {
+    fontUrl: new URL(new URL("../../fonts/NotoNastaliqUrdu-Regular.woff2", import.meta.url).href, window.location.href).href,
+    logoFallback: `${window.location.origin}/images/logo.jpg`,
+    operationId,
+  }), [kind, admission, hospital, operationId]);
+
+  async function print() {
+    const win = frame.current?.contentWindow;
+    if (!win) return;
+    // Give the Urdu font time to load so its text does not print in a fallback font, but never hold up the
+    // printing for long if the network stalls.
+    await Promise.race([win.document.fonts.ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
+    win.focus();
+    win.print();
+  }
+
+  return (
+    <Modal
+      title="Admission forms"
+      subtitle={`${admission.admissionNumber} · ${admission.patient.name}`}
+      onClose={onClose}
+      maxW={kind ? "1240px" : "620px"}
+      footer={<>
+        <Button variant="outline" borderColor="#c8dad5" onClick={onClose}>Close</Button>
+        {kind && <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} onClick={() => void print()}><FontAwesomeIcon icon={faPrint} />&nbsp; Print form</Button>}
+      </>}
+    >
+      <Flex gap="2" flexWrap="wrap">
+        {admissionForms.map((form) => (
+          <Button
+            key={form.kind}
+            size="sm"
+            variant={kind === form.kind ? "solid" : "outline"}
+            bg={kind === form.kind ? "#126b68" : undefined}
+            color={kind === form.kind ? "white" : "#126b68"}
+            borderColor="#c8dad5"
+            aria-pressed={kind === form.kind}
+            onClick={() => setKind(form.kind)}
+          >
+            <FontAwesomeIcon icon={faFileLines} />&nbsp; {form.label}
+          </Button>
+        ))}
+      </Flex>
+      {!kind && <Text fontSize="sm" color="#607d76" mt="3">Choose a form to see it filled in with this patient&apos;s details, then print it.</Text>}
+      {kind === "PERMISSION" && operations.length > 1 && (
+        <HStack mt="3" gap="3">
+          <Text fontSize="sm" fontWeight="700" whiteSpace="nowrap">Operation</Text>
+          <NativeSelect.Root size="sm" maxW="420px">
+            <NativeSelect.Field aria-label="Operation" value={operationId ?? operations[operations.length - 1].id} onChange={(e) => setOperationId(Number(e.target.value))}>
+              {operations.map((o) => <option key={o.id} value={o.id}>{o.caseNumber} · {o.procedureName ?? "Operation"} · {o.doctorName}</option>)}
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </HStack>
+      )}
+      {html && (
+        <Box mt="4" border="1px solid #e1e9e6" borderRadius="10px" overflow="hidden">
+          <iframe key={kind} ref={frame} srcDoc={html} title={admissionForms.find((f) => f.kind === kind)?.label} style={{ width: "100%", height: "max(320px, calc(92vh - 300px))", border: 0, display: "block" }} />
+        </Box>
+      )}
+    </Modal>
+  );
+}
+
 const methodOptions = (
   <>
     <option value="CASH">Cash</option>
@@ -147,7 +220,8 @@ export default function AdmissionProfilePage() {
   const id = useParams<{ id: string }>()?.id ?? "";
   const [admission, setAdmission] = useState<Admission | null>(null);
   const [lookups, setLookups] = useState<Lookups | null>(null);
-  const [clinicName, setClinicName] = useState("Al Qamar General Hospital");
+  // Name, address, phones and logo from Hospital settings, for the invoice and the ward's forms.
+  const [hospital, setHospital] = useState<FormHospital>({ name: "Al Qamar General Hospital" });
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<ModalKind>(null);
 
@@ -205,7 +279,8 @@ export default function AdmissionProfilePage() {
       await load(id);
       try {
         const res = await fetch("/api/hospital-settings");
-        if (res.ok) setClinicName((await res.json()).settings?.name || "Al Qamar General Hospital");
+        const settings = res.ok ? (await res.json()).settings : null;
+        if (settings) setHospital({ ...settings, name: settings.name || "Al Qamar General Hospital" });
       } catch { /* the default name is used on the invoice */ }
       try {
         const res = await fetch("/api/auth/me");
@@ -330,11 +405,12 @@ export default function AdmissionProfilePage() {
       table.lines td { padding: 0.6mm 0.4mm; vertical-align: top; }
       table.lines .num { text-align: right; white-space: nowrap; }
     </style></head><body><main class="receipt">
-      <div class="center clinic">${escapeHtml(clinicName.toUpperCase())}</div>
+      <div class="center clinic">${escapeHtml(hospital.name.toUpperCase())}</div>
       <div class="center subtitle">IN-PATIENT ${escapeHtml(status)}</div>
       <div class="meta">
         Admission #: ${escapeHtml(target.admissionNumber)}<br>
         Patient: ${escapeHtml(target.patient.name)} (MR #: ${escapeHtml(target.patient.mrNumber)})<br>
+        ${guardianLabel(target.patient)} Name: ${escapeHtml(target.patient.fatherName || "-")}<br>
         Type: ${escapeHtml(target.categoryLabel)} · Room: ${escapeHtml(target.roomLabel)}<br>
         Doctor: ${escapeHtml(target.doctor.name)}<br>
         Admitted: ${escapeHtml(formatDateTime(target.admittedAt))}<br>
@@ -427,6 +503,11 @@ export default function AdmissionProfilePage() {
           <Button size="sm" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => printInvoice()}>
             <FontAwesomeIcon icon={faPrint} />&nbsp; Print {isAdmitted ? "bill" : "invoice"}
           </Button>
+          {a.status !== "CANCELLED" && (
+            <Button size="sm" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setModal("forms")}>
+              <FontAwesomeIcon icon={faFileLines} />&nbsp; Admission form
+            </Button>
+          )}
           {canCancel && (
             <Button size="sm" variant="ghost" color="#a34258" onClick={() => { setCancelReason(""); setModal("cancel"); }}>
               <FontAwesomeIcon icon={faBan} />&nbsp; Cancel
@@ -440,7 +521,7 @@ export default function AdmissionProfilePage() {
           <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" p="5" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
             <VStack align="stretch" gap="3">
               <Fact label="Patient" value={`${a.patient.name} (${a.patient.gender})`} />
-              <Fact label="MR # · Father" value={`${a.patient.mrNumber} · ${a.patient.fatherName}`} />
+              <Fact label={`MR # · ${guardianLabel(a.patient)}`} value={`${a.patient.mrNumber} · ${a.patient.fatherName}`} />
               {a.patient.dateOfBirth && <Fact label="Date of birth" value={formatDate(a.patient.dateOfBirth)} />}
               {(a.attendantName || a.attendantMobile) && <Fact label="Attendant" value={[a.attendantName, a.attendantMobile].filter(Boolean).join(" · ")} />}
             </VStack>
@@ -1058,6 +1139,8 @@ export default function AdmissionProfilePage() {
           </Modal>
         );
       })()}
+
+      {modal === "forms" && <AdmissionFormsModal admission={a} hospital={hospital} onClose={() => setModal(null)} />}
 
       {modal === "cancel" && (
         <Modal

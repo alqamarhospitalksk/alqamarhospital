@@ -328,9 +328,13 @@ export function serializeAdmission(admission: AdmissionWithBill) {
       name: admission.patient.name,
       mrNumber: admission.patient.mrNumber,
       fatherName: admission.patient.fatherName,
+      guardianRelation: admission.patient.guardianRelation,
       gender: admission.patient.gender,
       dateOfBirth: admission.patient.dateOfBirth,
       mobile: admission.patient.mobile,
+      // Printed on the ward's treatment chart.
+      address: admission.patient.address,
+      city: admission.patient.city,
     },
     doctor: { id: admission.doctor.id, name: admission.doctor.name, specialization: admission.doctor.specialization },
     roomBedId: admission.roomBedId,

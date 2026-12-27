@@ -1,4 +1,5 @@
 "use client";
+import { PageNumbers } from "../../page-numbers";
 import { DateInput } from "../../date-input";
 
 import { useEffect, useRef, useState } from "react";
@@ -736,18 +737,7 @@ export default function PurchasePage() {
               <Button size="sm" variant="outline" disabled={historyPage === 1} onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: historyPageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === historyPage ? "solid" : "outline"}
-                  bg={p === historyPage ? "#123d3b" : undefined}
-                  color={p === historyPage ? "white" : undefined}
-                  onClick={() => setHistoryPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={historyPage} pageCount={historyPageCount} onPageChange={setHistoryPage} />
               <Button size="sm" variant="outline" disabled={historyPage === historyPageCount} onClick={() => setHistoryPage((p) => Math.min(historyPageCount, p + 1))}>
                 Next
               </Button>

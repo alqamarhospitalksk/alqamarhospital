@@ -6,7 +6,7 @@ import { toDateColumnBoundary } from "../../../lib/date-range";
 import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "../../../lib/doctor-share";
 import { STORE_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
 import { drawerSummary } from "../../../lib/operator-drawer";
-import { storeDrawerSummary } from "../../../lib/store-drawer";
+import { storeCashTotals, storeDrawerSummary } from "../../../lib/store-drawer";
 import { adminWallet } from "../../../lib/admin-wallet";
 import { storeProfitTotals } from "../../../lib/medical-store-report";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
@@ -126,7 +126,7 @@ export async function GET(request: Request) {
     db.admission.count({ where: { status: { in: ["ADMITTED", "INVOICED"] } } }),
   ]);
 
-  const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash, store, pendingHandovers, wallet] = await Promise.all([
+  const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash, store, pendingHandovers, wallet, storeCash] = await Promise.all([
     db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...STORE_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
     doctorShareByDay(yearAgo),
     // NICU babies in a bed right now (same statuses as admittedNow).
@@ -142,6 +142,7 @@ export async function GET(request: Request) {
       .then((operators) =>
         Promise.all(
           operators.map(async (op) => ({
+            store: op.role === "MEDICAL_STORE",
             operator: `${op.name || op.username}${op.role === "MEDICAL_STORE" ? " (store)" : ""}`,
             cash: op.role === "MEDICAL_STORE" ? (await storeDrawerSummary(op.id, today)).expectedCash : (await drawerSummary(op.id, today)).expectedCash,
           }))
@@ -154,6 +155,8 @@ export async function GET(request: Request) {
     // and only goes into the admin wallet once received on the Cash received page.
     db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } }),
     adminWallet(),
+    // What the store collected in the period and the cash left of it (Net balance).
+    storeCashTotals(start, end),
   ]);
 
   const totals: Record<string, number> = Object.fromEntries(serviceKeys.map((key) => [key, 0]));
@@ -331,6 +334,11 @@ export async function GET(request: Request) {
       grossProfit: store.grossProfit,
       profitMarginPercent: store.profitMarginPercent,
       linesWithoutCost: store.linesWithoutCost,
+      cash: {
+        ...storeCash,
+        // In the store's drawers right now; null when the period is over, as the net balance is then of an earlier time.
+        inHand: end > today ? operatorCash.filter((row) => row.store).reduce((sum, row) => sum + row.cash, 0) : null,
+      },
     },
     patientsSeen: uniquePatients,
     nicuNow,

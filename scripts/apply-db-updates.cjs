@@ -644,6 +644,109 @@ const updates = [
       ]);
     },
   },
+  // Same statements as prisma/migrations/20261227120000_lab_inventory_patient_family/migration.sql (first half).
+  // Whose name is on the patient's record (father, husband or guardian) and the family a shared mobile number links
+  // patients into. Existing patients become FATHER, the label their slips always had, with no family.
+  {
+    name: "patient guardian and family",
+    needed: async (conn) =>
+      !(await columnExists(conn, "patients", "guardian_relation")) || !(await columnExists(conn, "patients", "family_id")) || !(await indexExists(conn, "patients", "patients_family_id_idx")),
+    run: async (conn) => {
+      if (!(await columnExists(conn, "patients", "guardian_relation"))) await conn.query("ALTER TABLE `patients` ADD COLUMN `guardian_relation` VARCHAR(10) NOT NULL DEFAULT 'FATHER'");
+      if (!(await columnExists(conn, "patients", "family_id"))) await conn.query("ALTER TABLE `patients` ADD COLUMN `family_id` INTEGER NULL");
+      if (!(await indexExists(conn, "patients", "patients_family_id_idx"))) await conn.query("CREATE INDEX `patients_family_id_idx` ON `patients`(`family_id`)");
+    },
+  },
+  // Same statements as prisma/migrations/20261227120000_lab_inventory_patient_family/migration.sql (second half).
+  // The laboratory's own stock: its items, what management sends, every movement, and what each test uses. New tables only.
+  {
+    name: "lab inventory",
+    needed: async (conn) => {
+      for (const table of ["lab_inventory_items", "lab_inventory_supplies", "lab_inventory_movements", "lab_test_inventory"]) {
+        if (!(await tableExists(conn, table))) return true;
+      }
+      return false;
+    },
+    run: async (conn) => {
+      if (!(await tableExists(conn, "lab_inventory_items"))) {
+        await conn.query(`CREATE TABLE \`lab_inventory_items\` (
+          \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+          \`name\` VARCHAR(150) NOT NULL,
+          \`type\` VARCHAR(30) NOT NULL,
+          \`unit\` VARCHAR(30) NOT NULL,
+          \`usage_note\` VARCHAR(255) NULL,
+          \`quantity\` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+          \`low_stock_at\` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+          \`active\` BOOLEAN NOT NULL DEFAULT true,
+          \`created_by_id\` INTEGER NOT NULL,
+          \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          \`updated_at\` DATETIME(3) NOT NULL,
+          UNIQUE INDEX \`lab_inventory_items_name_key\`(\`name\`),
+          INDEX \`lab_inventory_items_created_by_id_idx\`(\`created_by_id\`),
+          PRIMARY KEY (\`id\`)
+        ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      }
+      if (!(await tableExists(conn, "lab_inventory_supplies"))) {
+        await conn.query(`CREATE TABLE \`lab_inventory_supplies\` (
+          \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+          \`item_id\` INTEGER NOT NULL,
+          \`quantity\` DECIMAL(12, 2) NOT NULL,
+          \`cost\` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+          \`note\` VARCHAR(255) NULL,
+          \`status\` VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+          \`received_quantity\` DECIMAL(12, 2) NULL,
+          \`close_note\` VARCHAR(255) NULL,
+          \`sent_by_id\` INTEGER NOT NULL,
+          \`sent_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          \`closed_by_id\` INTEGER NULL,
+          \`closed_at\` DATETIME(3) NULL,
+          INDEX \`lab_inventory_supplies_item_id_idx\`(\`item_id\`),
+          INDEX \`lab_inventory_supplies_status_idx\`(\`status\`),
+          INDEX \`lab_inventory_supplies_sent_by_id_idx\`(\`sent_by_id\`),
+          INDEX \`lab_inventory_supplies_closed_by_id_idx\`(\`closed_by_id\`),
+          PRIMARY KEY (\`id\`)
+        ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      }
+      if (!(await tableExists(conn, "lab_inventory_movements"))) {
+        await conn.query(`CREATE TABLE \`lab_inventory_movements\` (
+          \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+          \`item_id\` INTEGER NOT NULL,
+          \`type\` VARCHAR(12) NOT NULL,
+          \`quantity\` DECIMAL(12, 2) NOT NULL,
+          \`receipt_item_id\` INTEGER NULL,
+          \`note\` VARCHAR(255) NULL,
+          \`user_id\` INTEGER NOT NULL,
+          \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          INDEX \`lab_inventory_movements_item_id_created_at_idx\`(\`item_id\`, \`created_at\`),
+          INDEX \`lab_inventory_movements_receipt_item_id_idx\`(\`receipt_item_id\`),
+          INDEX \`lab_inventory_movements_user_id_idx\`(\`user_id\`),
+          PRIMARY KEY (\`id\`)
+        ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      }
+      if (!(await tableExists(conn, "lab_test_inventory"))) {
+        await conn.query(`CREATE TABLE \`lab_test_inventory\` (
+          \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+          \`catalog_item_id\` INTEGER NOT NULL,
+          \`item_id\` INTEGER NOT NULL,
+          \`quantity\` DECIMAL(12, 2) NOT NULL,
+          INDEX \`lab_test_inventory_item_id_idx\`(\`item_id\`),
+          UNIQUE INDEX \`lab_test_inventory_catalog_item_id_item_id_key\`(\`catalog_item_id\`, \`item_id\`),
+          PRIMARY KEY (\`id\`)
+        ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      }
+      await addLinks(conn, [
+        ["lab_inventory_items", "lab_inventory_items_created_by_id_fkey", "FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["lab_inventory_supplies", "lab_inventory_supplies_item_id_fkey", "FOREIGN KEY (`item_id`) REFERENCES `lab_inventory_items`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["lab_inventory_supplies", "lab_inventory_supplies_sent_by_id_fkey", "FOREIGN KEY (`sent_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["lab_inventory_supplies", "lab_inventory_supplies_closed_by_id_fkey", "FOREIGN KEY (`closed_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
+        ["lab_inventory_movements", "lab_inventory_movements_item_id_fkey", "FOREIGN KEY (`item_id`) REFERENCES `lab_inventory_items`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["lab_inventory_movements", "lab_inventory_movements_receipt_item_id_fkey", "FOREIGN KEY (`receipt_item_id`) REFERENCES `diagnostic_receipt_items`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
+        ["lab_inventory_movements", "lab_inventory_movements_user_id_fkey", "FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["lab_test_inventory", "lab_test_inventory_catalog_item_id_fkey", "FOREIGN KEY (`catalog_item_id`) REFERENCES `diagnostic_catalog_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE"],
+        ["lab_test_inventory", "lab_test_inventory_item_id_fkey", "FOREIGN KEY (`item_id`) REFERENCES `lab_inventory_items`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+      ]);
+    },
+  },
 ];
 
 async function connect(ssl) {

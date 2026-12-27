@@ -89,7 +89,7 @@ const fromAdmission = (a: AdmissionRow) => ({
   category: admissionCategoryLabels[a.category] ?? a.category,
   admittedAt: a.admittedAt,
   roomLabel: a.roomLabel,
-  patient: { id: a.patient.id, name: a.patient.name, mrNumber: a.patient.mrNumber },
+  patient: { id: a.patient.id, name: a.patient.name, mrNumber: a.patient.mrNumber, fatherName: a.patient.fatherName, guardianRelation: a.patient.guardianRelation },
   medicines: summarize(a.medicineSales),
   sales: serializeSales(a.medicineSales),
 });
@@ -105,7 +105,7 @@ const fromOtCase = (c: OtRow) => ({
   category: `Operation theater${c.procedureName ? ` · ${c.procedureName}` : ""}`,
   admittedAt: c.admissionDate,
   roomLabel: c.roomLabel ?? "—",
-  patient: { id: c.patient.id, name: c.patient.name, mrNumber: c.patient.mrNumber },
+  patient: { id: c.patient.id, name: c.patient.name, mrNumber: c.patient.mrNumber, fatherName: c.patient.fatherName, guardianRelation: c.patient.guardianRelation },
   medicines: summarize(c.medicineSales),
   sales: serializeSales(c.medicineSales),
 });

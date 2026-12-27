@@ -1,11 +1,13 @@
 "use client";
+import { LabResultsModal, printLabReport, type HospitalSettings, type ReportReceipt } from "../../lab-report";
+import { PageNumbers } from "../../page-numbers";
 import { DateInput } from "../../date-input";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useResultsPolling } from "../../use-results-polling";
 import { Badge, Box, Button, Flex, Heading, HStack, Input, NativeSelect, Table, Text, Textarea, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faClipboardCheck, faPenToSquare, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faClipboardCheck, faEye, faPenToSquare, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
 import { ResultsRefreshSelect } from "../../results-refresh-interval";
@@ -14,21 +16,14 @@ import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../../lib
 import { formatDate, formatTime } from "../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfDates, pdfFilter } from "../../table-pdf";
 
-type ResultItem = { id: number; name: string; done: boolean };
-type ResultReceipt = {
+type ResultReceipt = ReportReceipt & {
   id: number;
-  receiptNumber: string;
-  module: string;
-  moduleToken: number;
-  resultStatus: "PENDING" | "DONE";
   createdAt: string;
   opdNumber: string | null;
   // Set when the test was ordered for an admitted patient.
   admissionNumber?: string | null;
   roomLabel?: string | null;
-  patient: { name: string; mrNumber: string };
-  doctor: { name: string };
-  items: ResultItem[];
+  printedAt: string | null;
 };
 type TemplateRow = {
   id: number;
@@ -65,9 +60,12 @@ type Period = "today" | "yesterday" | "weekly" | "monthly" | "custom";
 export default function LabUploadPage() {
   const [receipts, setReceipts] = useState<ResultReceipt[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("PENDING");
+  const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchFilter, setSearchFilter] = useState("");
   const [entryReceipt, setEntryReceipt] = useState<EntryReceipt | null>(null);
+  const [viewReceipt, setViewReceipt] = useState<ResultReceipt | null>(null);
+  const [printingId, setPrintingId] = useState<number | null>(null);
+  const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [draftResults, setDraftResults] = useState<Record<number, Draft>>({});
   const [saving, setSaving] = useState(false);
@@ -91,13 +89,23 @@ export default function LabUploadPage() {
 
   // silent=true is used for the background auto-refresh poll — no loading spinner,
   // no error toast spam, just quietly keep the queue current as new receipts come in.
+  // The server is asked for the chosen days only, so finished tests of a busy week or month are all listed.
   async function load(silent = false) {
+    // A half-typed custom date is "", so wait until both ends are real dates.
+    if (!rangeStart || !rangeEnd) return;
+    const range = `${rangeStart}|${rangeEnd}`;
     if (!silent) setLoading(true);
     try {
-      const res = await fetch("/api/diagnostics/results?module=LABORATORY");
+      const query = new URLSearchParams({ module: "LABORATORY", from: rangeStart, to: rangeEnd });
+      const res = await fetch(`/api/diagnostics/results?${query}`);
       const data = await res.json();
-      if (res.ok) setReceipts(data.receipts ?? []);
-      else if (!silent) toast.error(data.error ?? "Unable to load the laboratory queue.");
+      // The days may have been changed while this was on its way: drop the old answer.
+      if (currentRange.current !== range) return;
+      if (res.ok) {
+        const next: ResultReceipt[] = data.receipts ?? [];
+        setReceipts(next);
+        setViewReceipt((open) => (open ? next.find((r) => r.id === open.id) ?? open : open));
+      } else if (!silent) toast.error(data.error ?? "Unable to load the laboratory queue.");
     } catch {
       if (!silent) toast.error("Unable to reach the clinic server.");
     } finally {
@@ -105,9 +113,39 @@ export default function LabUploadPage() {
     }
   }
 
+  const currentRange = useRef("");
   useEffect(() => {
+    currentRange.current = `${rangeStart}|${rangeEnd}`;
     void load();
+    // Reloads when the chosen days change (also at midnight, when "today" moves on).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeStart, rangeEnd]);
+
+  // The hospital's name and logo for the printed report.
+  useEffect(() => {
+    fetch("/api/hospital-settings")
+      .then(async (res) => {
+        if (res.ok) setHospitalSettings((await res.json()).settings);
+      })
+      .catch(() => undefined);
   }, []);
+
+  async function handlePrint(r: ResultReceipt) {
+    printLabReport(r, hospitalSettings);
+    if (r.printedAt) return;
+    setPrintingId(r.id);
+    try {
+      const res = await fetch(`/api/diagnostics/${r.id}/print`, { method: "PATCH" });
+      if (res.ok) {
+        const data = await res.json();
+        setReceipts((list) => list.map((item) => (item.id === r.id ? { ...item, printedAt: data.receipt.printedAt } : item)));
+      }
+    } catch {
+      /* non-critical: the printed marker is best-effort */
+    } finally {
+      setPrintingId(null);
+    }
+  }
 
   // Checks every 15s whether any result changed and only then reloads the list; pauses while the tab is hidden.
   useResultsPolling(() => load(true));
@@ -186,6 +224,8 @@ export default function LabUploadPage() {
         return;
       }
       toast.success(`${data.updatedTests.join(", ")} saved for ${entryReceipt.patient.name} (${entryReceipt.patient.mrNumber || "walk-in"}).`);
+      // What the tests used came off the lab stock; say what is running out.
+      if (data.stockWarnings?.length) toast.warning(`Lab stock is low. ${data.stockWarnings.join("; ")}.`);
       setEntryReceipt(null);
       setDraftResults({});
       await load();
@@ -397,15 +437,26 @@ value={rangeEnd}
                       </Table.Cell>
                       <Table.Cell>
                         <Badge colorPalette={r.resultStatus === "DONE" ? "green" : "orange"} borderRadius="full">
-                          {r.resultStatus === "DONE" ? "Done" : "Pending"}
+                          {r.resultStatus === "DONE" ? "Done" : r.items.some((i) => i.done) ? `${r.items.filter((i) => i.done).length} of ${r.items.length} done` : "Pending"}
                         </Badge>
+                        {r.printedAt && <Badge colorPalette="blue" borderRadius="full" ml="1">Printed</Badge>}
                       </Table.Cell>
                       <Table.Cell fontSize="xs">{new Date(r.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi", hour12: true })}</Table.Cell>
                       <Table.Cell textAlign="right">
-                        <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={openingId === r.id} onClick={() => void openEntryModal(r)}>
-                          <FontAwesomeIcon icon={faPenToSquare} />
-                          &nbsp; Enter Results
-                        </Button>
+                        <HStack justify="flex-end" gap="2">
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" disabled={!r.items.some((i) => i.done)} onClick={() => setViewReceipt(r)}>
+                            <FontAwesomeIcon icon={faEye} />
+                            &nbsp; View
+                          </Button>
+                          <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" loading={printingId === r.id} disabled={r.resultStatus !== "DONE"} title={r.resultStatus !== "DONE" ? "Enter all results first." : undefined} onClick={() => void handlePrint(r)}>
+                            <FontAwesomeIcon icon={faPrint} />
+                            &nbsp; Print
+                          </Button>
+                          <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={openingId === r.id} onClick={() => void openEntryModal(r)}>
+                            <FontAwesomeIcon icon={faPenToSquare} />
+                            &nbsp; {r.resultStatus === "DONE" ? "Edit Results" : "Enter Results"}
+                          </Button>
+                        </HStack>
                       </Table.Cell>
                     </Table.Row>
                   ))
@@ -444,18 +495,7 @@ value={rangeEnd}
               <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={page} pageCount={pageCount} onPageChange={setPage} />
               <Button size="sm" variant="outline" disabled={page === pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>
                 Next
               </Button>
@@ -463,6 +503,8 @@ value={rangeEnd}
           </Flex>
         </Box>
       </Box>
+
+      {viewReceipt && <LabResultsModal receipt={viewReceipt} printing={printingId === viewReceipt.id} onPrint={() => void handlePrint(viewReceipt)} onClose={() => setViewReceipt(null)} />}
 
       {/* Result Entry Modal */}
       {entryReceipt && (

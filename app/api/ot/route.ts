@@ -36,7 +36,7 @@ export async function GET() {
         caseNumber: item.caseNumber,
         status: item.status,
         admissionDate: item.admissionDate,
-        patient: { name: item.patient.name, mrNumber: item.patient.mrNumber },
+        patient: { name: item.patient.name, mrNumber: item.patient.mrNumber, fatherName: item.patient.fatherName, guardianRelation: item.patient.guardianRelation },
         doctor: { name: item.doctor.name },
         roomBed: { name: item.roomLabel ?? item.roomBed?.name ?? "—" },
         total: item.total.toString(),

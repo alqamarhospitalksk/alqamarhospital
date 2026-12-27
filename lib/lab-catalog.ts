@@ -4,12 +4,14 @@ type Decimalish = { toString(): string } | null;
 
 // Catalog items go to the browser with Decimal columns turned into plain strings.
 export const serializeCatalogItem = <
-  T extends { price: { toString(): string }; parameters?: { altFactor: Decimalish; refLow: Decimalish; refHigh: Decimalish }[] },
+  T extends { price: { toString(): string }; parameters?: { altFactor: Decimalish; refLow: Decimalish; refHigh: Decimalish }[]; labInventory?: { itemId: number; quantity: { toString(): string } }[] },
 >(
   item: T,
 ) => ({
   ...item,
   price: item.price.toString(),
+  // What one test uses up of the lab's stock.
+  labInventory: (item.labInventory ?? []).map((row) => ({ itemId: row.itemId, quantity: row.quantity.toString() })),
   parameters: (item.parameters ?? []).map((p) => ({
     ...p,
     altFactor: p.altFactor?.toString() ?? null,

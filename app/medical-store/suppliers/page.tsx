@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNumbers } from "../../page-numbers";
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -229,18 +230,7 @@ export default function SuppliersPage() {
               <Button size="sm" variant="outline" disabled={currentPage === 1} onClick={() => setPage(Math.max(1, currentPage - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === currentPage ? "solid" : "outline"}
-                  bg={p === currentPage ? "#123d3b" : undefined}
-                  color={p === currentPage ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={currentPage} pageCount={pageCount} onPageChange={setPage} />
               <Button size="sm" variant="outline" disabled={currentPage === pageCount} onClick={() => setPage(Math.min(pageCount, currentPage + 1))}>
                 Next
               </Button>

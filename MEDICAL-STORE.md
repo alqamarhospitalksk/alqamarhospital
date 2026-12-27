@@ -74,7 +74,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 ### Dashboard — `/medical-store`
 - The four cards on top are the store login's own, for a period (this shift, today, yesterday, this week, custom up to 31 days): gross collected, paid to suppliers, discount given, and cash in hand right now. Management sees the whole store there.
 - The next four cards (in-patients pending, low stock, expiring, expired) and the charts are the same for everyone.
-- The store's profit (gross collected, cost of medicines sold, profit, margin) is on the management dashboard, and the store's revenue and profit are part of the hospital's gross collected and net revenue there.
+- The store's profit (gross collected before returns, net balance = the cash left after sale returns and suppliers, cost of medicines sold, profit, margin) is on the management dashboard, and the store's revenue and profit are part of the hospital's gross collected and net revenue there.
 
 ### Purchase Returns — `/medical-store/returns/purchase`
 - Pick a supplier, see every batch with remaining stock from that supplier's purchases, enter a return quantity per batch and a reason.

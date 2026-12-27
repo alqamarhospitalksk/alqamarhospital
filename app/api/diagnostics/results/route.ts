@@ -25,10 +25,12 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams;
   const moduleFilter = params.get("module")?.trim().toUpperCase();
-  // walkIn=true: the walk-in record (no OPD visit, no admission) for the days from..to (YYYY-MM-DD, clinic time).
+  // from..to (YYYY-MM-DD, clinic time): only the receipts of those days. walkIn=true: the walk-in record
+  // (no OPD visit, no admission), which always needs a range.
   const walkInOnly = params.get("walkIn") === "true";
+  const ranged = walkInOnly || params.has("from") || params.has("to");
   let createdAt: { gte: Date; lt: Date } | undefined;
-  if (walkInOnly) {
+  if (ranged) {
     const from = parseDay(params.get("from"));
     const to = parseDay(params.get("to"));
     if (!from || !to || to < from) {
@@ -41,11 +43,12 @@ export async function GET(request: Request) {
     where: {
       status: { not: "CANCELLED" },
       ...(moduleFilter ? { module: moduleFilter } : {}),
-      ...(walkInOnly ? { opdVisitId: null, admissionId: null, createdAt } : {}),
+      ...(ranged ? { createdAt } : {}),
+      ...(walkInOnly ? { opdVisitId: null, admissionId: null } : {}),
     },
     orderBy: { id: "desc" },
-    // The working list only needs recent receipts; the walk-in record covers a whole chosen range.
-    take: walkInOnly ? 2000 : 200,
+    // Without a range the list only needs recent receipts; a chosen range is covered whole.
+    take: ranged ? 2000 : 200,
     include: {
       patient: true,
       doctor: true,

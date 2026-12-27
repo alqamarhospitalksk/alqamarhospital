@@ -1,5 +1,6 @@
 "use client";
 
+import { guardianText } from "../../lib/guardian";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text, Textarea, VStack } from "@chakra-ui/react";
@@ -13,7 +14,7 @@ import { TablePagination } from "../table-pagination";
 import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../table-pdf";
 import { bedLabel, bedsFor, formatDateTime, pkr, statusColors, statusLabels, type Bill, type Lookups } from "./shared";
 
-type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
+type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; guardianRelation?: string; cnic?: string | null };
 type AdmissionRow = {
   id: number;
   admissionNumber: string;
@@ -452,7 +453,7 @@ export default function AdmissionsPage() {
                             <Box key={p.id} px="4" py="2.5" cursor="pointer" _hover={{ bg: "#f0faf7" }} borderBottom="1px solid #f0f4f3"
                               onClick={() => { setSelectedPatient(p); setPatientSearch(`${p.mrNumber} · ${p.name}`); setShowPatientDropdown(false); }}>
                               <Text fontSize="sm" fontWeight="700" color="#123d3b">{p.mrNumber}</Text>
-                              <Text fontSize="xs" color="#506c65">{p.name} · S/O {p.fatherName}{p.cnic ? ` · ${p.cnic}` : ""}</Text>
+                              <Text fontSize="xs" color="#506c65">{p.name} · {guardianText(p)}{p.cnic ? ` · ${p.cnic}` : ""}</Text>
                             </Box>
                           ))
                         )}

@@ -1,8 +1,10 @@
 "use client";
+import { GUARDIAN_RELATIONS, guardianLabel, guardianText } from "../../lib/guardian";
+import { PageNumbers } from "../page-numbers";
 import { DateInput } from "../date-input";
 import { formatDate } from "../../lib/format-date";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Box,
@@ -40,6 +42,8 @@ type Patient = {
   mrNumber: string;
   name: string;
   fatherName: string;
+  guardianRelation: string;
+  familyId: number | null;
   cnic: string | null;
   mobile: string | null;
   dateOfBirth: string | null;
@@ -69,8 +73,12 @@ type TestReportHistory = {
   items: { nameAtSale: string; result: string | null; resultUploadedAt: string | null }[];
 };
 
+// Someone already registered with the typed mobile number (or in the viewed patient's family).
+type FamilyMember = { id: number; mrNumber: string; name: string; fatherName: string; guardianRelation: string; gender: string; dateOfBirth: string | null };
+
 const emptyForm = {
   name: "",
+  guardianRelation: "FATHER",
   fatherName: "",
   cnic: "",
   mobile: "",
@@ -103,12 +111,22 @@ export default function PatientsPage() {
   const [showModal, setShowModal] = useState(false);
   const [cnicDuplicate, setCnicDuplicate] = useState<string | null>(null);
 
+  // The patients who already have the typed mobile number, and the one whose family was picked for this patient.
+  const [mobileMatches, setMobileMatches] = useState<FamilyMember[]>([]);
+  const [familyPick, setFamilyPick] = useState<FamilyMember | null>(null);
+  const [askNewMobile, setAskNewMobile] = useState(false);
+  // The number the edited patient already had: it is theirs, so it is not questioned again.
+  const [savedMobile, setSavedMobile] = useState("");
+  const mobileInput = useRef<HTMLInputElement>(null);
+  const latestMobile = useRef("");
+
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [page, setPage] = useState(1);
   const [historyPatient, setHistoryPatient] = useState<Patient | null>(null);
   const [historyOpdVisits, setHistoryOpdVisits] = useState<OpdVisitHistory[]>([]);
   const [historyTestReports, setHistoryTestReports] = useState<TestReportHistory[]>([]);
+  const [historyFamily, setHistoryFamily] = useState<FamilyMember[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [pageSize, setPageSize] = useState(10);
 
@@ -130,6 +148,43 @@ export default function PatientsPage() {
     } else {
       setCnicDuplicate(null);
     }
+  }
+
+  function resetFamily(mobile = "") {
+    setMobileMatches([]);
+    setFamilyPick(null);
+    setAskNewMobile(false);
+    setSavedMobile(mobile);
+    latestMobile.current = mobile;
+  }
+
+  async function handleMobileChange(raw: string) {
+    const formatted = formatMobileInput(raw);
+    latestMobile.current = formatted;
+    setForm((prev) => ({ ...prev, mobile: formatted }));
+    setMobileMatches([]);
+    setFamilyPick(null);
+    if (formatted.length !== 12) return;
+    setAskNewMobile(false);
+    if (formatted === savedMobile) return;
+    try {
+      const res = await fetch(`/api/patients?checkMobile=${encodeURIComponent(formatted)}&excludeId=${editingPatientId ?? 0}`);
+      const data = await res.json();
+      // The number may have been changed again while this was on its way.
+      if (res.ok && latestMobile.current === formatted) setMobileMatches(data.matches ?? []);
+    } catch {
+      // The server checks again when the patient is saved.
+    }
+  }
+
+  // "Not this family": the number belongs to someone else, so another one is needed.
+  function rejectFamily() {
+    latestMobile.current = "";
+    setForm((prev) => ({ ...prev, mobile: "" }));
+    setMobileMatches([]);
+    setFamilyPick(null);
+    setAskNewMobile(true);
+    mobileInput.current?.focus();
   }
 
   async function loadPatients(search = query) {
@@ -157,12 +212,14 @@ export default function PatientsPage() {
     setForm(emptyForm);
     setEditingPatientId(null);
     setCnicDuplicate(null);
+    resetFamily();
     setShowModal(true);
   }
 
   function openEditModal(patient: Patient) {
     setForm({
       name: patient.name,
+      guardianRelation: patient.guardianRelation,
       fatherName: patient.fatherName,
       cnic: patient.cnic ?? "",
       mobile: patient.mobile ?? "",
@@ -173,6 +230,7 @@ export default function PatientsPage() {
     });
     setEditingPatientId(patient.id);
     setCnicDuplicate(null);
+    resetFamily(patient.mobile ?? "");
     setShowModal(true);
   }
 
@@ -180,6 +238,7 @@ export default function PatientsPage() {
     setHistoryPatient(patient);
     setHistoryOpdVisits([]);
     setHistoryTestReports([]);
+    setHistoryFamily([]);
     setLoadingHistory(true);
     try {
       const response = await fetch(`/api/patients/${patient.id}`);
@@ -190,6 +249,7 @@ export default function PatientsPage() {
       }
       setHistoryOpdVisits(result.opdVisits ?? []);
       setHistoryTestReports(result.testReports ?? []);
+      setHistoryFamily(result.family ?? []);
     } catch {
       toast.error("Unable to reach the clinic server.");
     } finally {
@@ -203,6 +263,10 @@ export default function PatientsPage() {
       toast.error(cnicDuplicate);
       return;
     }
+    if (mobileMatches.length > 0 && !familyPick) {
+      toast.error("This mobile number is already registered. Select the family, or enter another mobile number.");
+      return;
+    }
     setIsSaving(true);
 
     try {
@@ -212,11 +276,13 @@ export default function PatientsPage() {
       const response = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, familyPatientId: familyPick?.id }),
       });
       const result = await response.json();
 
       if (!response.ok) {
+        // Someone registered the number after it was checked: show the choice now.
+        if (result.code === "MOBILE_IN_USE") setMobileMatches(result.matches ?? []);
         toast.error(result.error ?? "Unable to save patient details.");
         return;
       }
@@ -319,7 +385,7 @@ export default function PatientsPage() {
                 <Table.Row bg="#fafcfb">
                   <Table.ColumnHeader>MR Number</Table.ColumnHeader>
                   <Table.ColumnHeader>Patient Name</Table.ColumnHeader>
-                  <Table.ColumnHeader>Father Name</Table.ColumnHeader>
+                  <Table.ColumnHeader>Father / Husband / Guardian</Table.ColumnHeader>
                   <Table.ColumnHeader>Contact</Table.ColumnHeader>
                   <Table.ColumnHeader>CNIC</Table.ColumnHeader>
                   <Table.ColumnHeader>Gender</Table.ColumnHeader>
@@ -357,7 +423,7 @@ export default function PatientsPage() {
                         </Text>
                       </Table.Cell>
                       <Table.Cell fontSize="sm" color="#506c65">
-                        {patient.fatherName}
+                        {guardianText(patient)}
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{patient.mobile || "—"}</Table.Cell>
                       <Table.Cell fontSize="sm" color="#506c65">
@@ -432,18 +498,7 @@ export default function PatientsPage() {
               >
                 Previous
               </Button>
-              {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={page} pageCount={pageCount} onPageChange={setPage} />
               <Button
                 size="sm"
                 variant="outline"
@@ -520,12 +575,26 @@ export default function PatientsPage() {
                   </Field.Root>
 
                   <Field.Root required>
-                    <Field.Label fontWeight="700">Father / Guardian Name</Field.Label>
-                    <Input
-                      placeholder="e.g. Tariq Mahmood"
-                      value={form.fatherName}
-                      onChange={(event) => setForm({ ...form, fatherName: event.target.value })}
-                    />
+                    <Field.Label fontWeight="700">{guardianLabel(form)} Name</Field.Label>
+                    <HStack gap="2" w="full" align="stretch">
+                      <NativeSelect.Root w="130px" flexShrink="0">
+                        <NativeSelect.Field
+                          aria-label="Father, husband or guardian"
+                          value={form.guardianRelation}
+                          onChange={(event) => setForm({ ...form, guardianRelation: event.target.value })}
+                        >
+                          {GUARDIAN_RELATIONS.map(([value, label]) => (
+                            <option key={value} value={value}>{label}</option>
+                          ))}
+                        </NativeSelect.Field>
+                      </NativeSelect.Root>
+                      <Input
+                        placeholder="e.g. Tariq Mahmood"
+                        value={form.fatherName}
+                        onChange={(event) => setForm({ ...form, fatherName: event.target.value })}
+                      />
+                    </HStack>
+                    <Text fontSize="10px" color="#77908b" mt="1">Printed on the slips as &quot;{guardianLabel(form)} Name&quot;</Text>
                   </Field.Root>
 
                   <Field.Root invalid={Boolean(cnicDuplicate)}>
@@ -548,12 +617,57 @@ export default function PatientsPage() {
                   <Field.Root>
                     <Field.Label fontWeight="700">Mobile Number (Optional)</Field.Label>
                     <Input
+                      ref={mobileInput}
                       placeholder="0300-5676121 (Optional)"
                       value={form.mobile}
-                      onChange={(event) => setForm({ ...form, mobile: formatMobileInput(event.target.value) })}
+                      borderColor={askNewMobile || (mobileMatches.length > 0 && !familyPick) ? "#d97706" : undefined}
+                      onChange={(event) => void handleMobileChange(event.target.value)}
                     />
-                    <Text fontSize="10px" color="#77908b" mt="1">Optional — Pakistani mobile (e.g. 0300-5676121)</Text>
+                    {askNewMobile ? (
+                      <Text fontSize="xs" color="#b45309" fontWeight="600" mt="1">That number belongs to another family. Enter a different mobile number.</Text>
+                    ) : (
+                      <Text fontSize="10px" color="#77908b" mt="1">Optional — Pakistani mobile (e.g. 0300-5676121)</Text>
+                    )}
                   </Field.Root>
+
+                  {mobileMatches.length > 0 && (
+                    <Box gridColumn={{ md: "span 2" }} border="1px solid" borderColor={familyPick ? "#bfe0cb" : "#f0d3b0"} bg={familyPick ? "#f3faf5" : "#fffaf3"} borderRadius="10px" p="4">
+                      <Flex justify="space-between" align="center" gap="3" flexWrap="wrap" mb="3">
+                        <Box>
+                          <Text fontSize="sm" fontWeight="800">
+                            {familyPick ? `Will be linked to the family of ${familyPick.name}` : "This mobile number is already registered"}
+                          </Text>
+                          <Text fontSize="xs" color="#556e68">
+                            {familyPick ? "The patients share this number as one family." : "Is the new patient from this family? Select the family member to link them."}
+                          </Text>
+                        </Box>
+                        <Button size="xs" variant="outline" borderColor="#efc4cc" color="#a34258" onClick={rejectFamily}>
+                          Not this family, use another number
+                        </Button>
+                      </Flex>
+                      <Box maxH="180px" overflowY="auto">
+                        {mobileMatches.map((member) => (
+                          <Flex key={member.id} justify="space-between" align="center" gap="3" py="2" borderTop="1px solid #eef2f0">
+                            <Box minW="0">
+                              <Text fontSize="sm" fontWeight="700">{member.name} <Text as="span" color="#126b68">{member.mrNumber}</Text></Text>
+                              <Text fontSize="xs" color="#556e68">{[guardianText(member), member.gender, member.dateOfBirth && `Born ${formatDate(member.dateOfBirth)}`].filter(Boolean).join(" · ")}</Text>
+                            </Box>
+                            <Button
+                              size="xs"
+                              flexShrink="0"
+                              variant={familyPick?.id === member.id ? "solid" : "outline"}
+                              bg={familyPick?.id === member.id ? "#11695e" : undefined}
+                              color={familyPick?.id === member.id ? "white" : "#126b68"}
+                              borderColor="#c8dad5"
+                              onClick={() => setFamilyPick(member)}
+                            >
+                              {familyPick?.id === member.id ? "Selected" : "Same family"}
+                            </Button>
+                          </Flex>
+                        ))}
+                      </Box>
+                    </Box>
+                  )}
 
                   <Field.Root>
                     <Field.Label fontWeight="700">Date of Birth</Field.Label>
@@ -655,6 +769,17 @@ value={form.dateOfBirth}
                 <Text py="10" textAlign="center" color="#77908b">Loading history...</Text>
               ) : (
                 <>
+                  {historyFamily.length > 0 && (
+                    <Box border="1px solid #e1e9e6" borderRadius="10px" p="4" mb="6" bg="#fafcfb">
+                      <Heading size="sm" mb="2">Family ({historyFamily.length + 1} patients)</Heading>
+                      {historyFamily.map((member) => (
+                        <Text key={member.id} fontSize="sm" py="0.5">
+                          <Text as="span" fontWeight="700">{member.name}</Text> <Text as="span" color="#126b68">{member.mrNumber}</Text>
+                          <Text as="span" color="#556e68"> · {guardianText(member)} · {member.gender}</Text>
+                        </Text>
+                      ))}
+                    </Box>
+                  )}
                   <HStack gap="3" mb="3">
                     <FontAwesomeIcon icon={faNotesMedical} color="#126b68" />
                     <Heading size="sm">OPD Visits</Heading>

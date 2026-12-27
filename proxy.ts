@@ -19,6 +19,7 @@ export const config = {
     "/ot/:path*",
     "/admissions/:path*",
     "/configuration/:path*",
+    "/lab/:path*",
     "/inventory/:path*",
     "/finance/:path*",
     "/reports/:path*",

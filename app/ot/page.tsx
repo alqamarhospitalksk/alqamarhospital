@@ -1,4 +1,6 @@
 "use client";
+import { guardianText } from "../../lib/guardian";
+import { PageNumbers } from "../page-numbers";
 import { DateInput, DateTimeInput } from "../date-input";
 import { useClinicToday } from "../clinic-clock";
 import { clinicDateOf, clinicPeriodRange, type PresetPeriod } from "../../lib/clinic-date";
@@ -37,7 +39,7 @@ import {
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 
-type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; cnic?: string | null };
+type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; guardianRelation?: string; cnic?: string | null };
 type Doctor = { id: number; name: string; specialization: string; consultationFee: string; availability: string | null; availabilityDays: number[]; availabilityFrom: string | null; availabilityTo: string | null };
 type BedSuggestion = { id: number; name: string; roomType: string; dailyRate: string };
 type OtCase = {
@@ -45,7 +47,7 @@ type OtCase = {
   caseNumber: string;
   status: string;
   admissionDate?: string;
-  patient: { name: string; mrNumber: string; fatherName?: string };
+  patient: { name: string; mrNumber: string; fatherName?: string; guardianRelation?: string };
   doctor: { name: string; specialization?: string };
   roomBed: { name: string; roomType?: string; dailyRate?: string };
   doctorFee?: string;
@@ -630,7 +632,7 @@ export default function OtPage() {
                             {p.mrNumber}
                           </Text>
                           <Text fontSize="xs" color="#506c65">
-                            {p.name} &nbsp;·&nbsp; S/O {p.fatherName}
+                            {p.name} &nbsp;·&nbsp; {guardianText(p)}
                             {p.cnic ? <> &nbsp;·&nbsp; {p.cnic}</> : null}
                           </Text>
                         </Box>
@@ -1238,18 +1240,7 @@ value={rangeEnd}
               >
                 Previous
               </Button>
-              {Array.from({ length: casesPageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === casesPage ? "solid" : "outline"}
-                  bg={p === casesPage ? "#123d3b" : undefined}
-                  color={p === casesPage ? "white" : undefined}
-                  onClick={() => setCasesPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={casesPage} pageCount={casesPageCount} onPageChange={setCasesPage} />
               <Button
                 size="sm"
                 variant="outline"
@@ -1484,6 +1475,7 @@ value={rangeEnd}
                     <Text color="#77908b">Patient Name:</Text>
                     <Text fontWeight="800" fontSize="sm">{dischargeBillCase.patient.name}</Text>
                     <Text color="#556e68">MR #: {dischargeBillCase.patient.mrNumber}</Text>
+                    {dischargeBillCase.patient.fatherName && <Text color="#556e68">{guardianText(dischargeBillCase.patient)}</Text>}
                   </Box>
                   <Box textAlign="right">
                     <Text color="#77908b">Operating Doctor:</Text>

@@ -102,6 +102,10 @@ model User {
   billDiscounts            BillDiscount[]
   approvalRequests         ApprovalRequest[]         @relation("ApprovalRequestedBy")
   approvalReviews          ApprovalRequest[]         @relation("ApprovalReviewedBy")
+  labInventoryItems        LabInventoryItem[]
+  labSuppliesSent          LabInventorySupply[]      @relation("LabSupplySentBy")
+  labSuppliesClosed        LabInventorySupply[]      @relation("LabSupplyClosedBy")
+  labInventoryMovements    LabInventoryMovement[]
 
   @@map("users")
 }
@@ -110,7 +114,13 @@ model Patient {
   id              Int                 @id @default(autoincrement())
   mrNumber        String              @unique @map("mr_number") @db.VarChar(30)
   name            String              @db.VarChar(150)
+  // The name of the father, husband or guardian; guardianRelation says which, and is the label printed before it
+  // on slips and receipts (lib/guardian.ts). Patients registered before it existed are FATHER.
   fatherName      String              @map("father_name") @db.VarChar(150)
+  guardianRelation String             @default("FATHER") @map("guardian_relation") @db.VarChar(10)
+  // Patients who share a mobile number as one family carry the same number here: the id of the patient the family
+  // started from (lib/patient-family.ts). NULL = not linked to a family.
+  familyId        Int?                @map("family_id")
   cnic            String?             @db.VarChar(20)
   mobile          String              @db.VarChar(30)
   dateOfBirth     DateTime?           @map("date_of_birth") @db.Date
@@ -131,6 +141,7 @@ model Patient {
 
   @@index([cnic])
   @@index([mobile])
+  @@index([familyId])
   @@map("patients")
 }
 
@@ -246,6 +257,7 @@ model DiagnosticCatalogItem {
   updatedAt DateTime                @updatedAt @map("updated_at")
   items     DiagnosticReceiptItem[]
   parameters DiagnosticTestParameter[]
+  labInventory LabTestInventory[]
 
   @@unique([module, name])
   @@map("diagnostic_catalog_items")
@@ -333,6 +345,7 @@ model DiagnosticReceiptItem {
   catalogItem        DiagnosticCatalogItem @relation(fields: [catalogItemId], references: [id])
   resultUploadedBy   User?                 @relation(fields: [resultUploadedById], references: [id])
   resultValues       DiagnosticResultValue[]
+  labInventoryUsed   LabInventoryMovement[]
 
   @@map("diagnostic_receipt_items")
 }
@@ -1183,4 +1196,91 @@ model ApprovalRequest {
   @@index([requestedById])
   @@index([reviewedById])
   @@map("approval_requests")
+}
+
+// The laboratory's own stock (reagents, kits, tubes ...), kept apart from the hospital's InventoryItem. The lab names
+// the items; management buys them (LabInventorySupply); the quantity only goes up when the lab confirms it received
+// them, and goes down by itself when a test that uses them gets its result (lib/lab-inventory.ts).
+model LabInventoryItem {
+  id          Int                    @id @default(autoincrement())
+  name        String                 @unique @db.VarChar(150)
+  type        String                 @db.VarChar(30)
+  unit        String                 @db.VarChar(30)
+  // What the item is used for, in the lab's own words.
+  usage       String?                @map("usage_note") @db.VarChar(255)
+  // Can go below 0: tests were done with stock the lab has not confirmed receiving yet.
+  quantity    Decimal                @default(0) @db.Decimal(12, 2)
+  lowStockAt  Decimal                @default(0) @map("low_stock_at") @db.Decimal(12, 2)
+  active      Boolean                @default(true)
+  createdById Int                    @map("created_by_id")
+  createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @updatedAt @map("updated_at")
+  createdBy   User                   @relation(fields: [createdById], references: [id])
+  supplies    LabInventorySupply[]
+  movements   LabInventoryMovement[]
+  tests       LabTestInventory[]
+
+  @@index([createdById])
+  @@map("lab_inventory_items")
+}
+
+// Stock management bought for the lab. status: PENDING (waiting for the lab to confirm) | RECEIVED | CANCELLED.
+// The cost left the admin wallet when it was sent; cancelling puts it back.
+model LabInventorySupply {
+  id               Int              @id @default(autoincrement())
+  itemId           Int              @map("item_id")
+  quantity         Decimal          @db.Decimal(12, 2)
+  cost             Decimal          @default(0) @db.Decimal(12, 2)
+  note             String?          @db.VarChar(255)
+  status           String           @default("PENDING") @db.VarChar(12)
+  // What the lab counted on arrival; less than quantity needs a note.
+  receivedQuantity Decimal?         @map("received_quantity") @db.Decimal(12, 2)
+  closeNote        String?          @map("close_note") @db.VarChar(255)
+  sentById         Int              @map("sent_by_id")
+  sentAt           DateTime         @default(now()) @map("sent_at")
+  closedById       Int?             @map("closed_by_id")
+  closedAt         DateTime?        @map("closed_at")
+  item             LabInventoryItem @relation(fields: [itemId], references: [id])
+  sentBy           User             @relation("LabSupplySentBy", fields: [sentById], references: [id])
+  closedBy         User?            @relation("LabSupplyClosedBy", fields: [closedById], references: [id])
+
+  @@index([itemId])
+  @@index([status])
+  @@index([sentById])
+  @@index([closedById])
+  @@map("lab_inventory_supplies")
+}
+
+// Every change of a lab item's quantity, signed. type: RECEIVED | TEST (receiptItemId says which) | USED (by hand).
+model LabInventoryMovement {
+  id            Int                    @id @default(autoincrement())
+  itemId        Int                    @map("item_id")
+  type          String                 @db.VarChar(12)
+  quantity      Decimal                @db.Decimal(12, 2)
+  receiptItemId Int?                   @map("receipt_item_id")
+  note          String?                @db.VarChar(255)
+  userId        Int                    @map("user_id")
+  createdAt     DateTime               @default(now()) @map("created_at")
+  item          LabInventoryItem       @relation(fields: [itemId], references: [id])
+  receiptItem   DiagnosticReceiptItem? @relation(fields: [receiptItemId], references: [id])
+  user          User                   @relation(fields: [userId], references: [id])
+
+  @@index([itemId, createdAt])
+  @@index([receiptItemId])
+  @@index([userId])
+  @@map("lab_inventory_movements")
+}
+
+// What one test of the catalog uses up each time it is done.
+model LabTestInventory {
+  id            Int                   @id @default(autoincrement())
+  catalogItemId Int                   @map("catalog_item_id")
+  itemId        Int                   @map("item_id")
+  quantity      Decimal               @db.Decimal(12, 2)
+  catalogItem   DiagnosticCatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Cascade)
+  item          LabInventoryItem      @relation(fields: [itemId], references: [id])
+
+  @@unique([catalogItemId, itemId])
+  @@index([itemId])
+  @@map("lab_test_inventory")
 }

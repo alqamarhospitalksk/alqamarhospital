@@ -72,4 +72,63 @@ export async function storeCashInHand(userId: number) {
   return Math.max(0, drawer.expectedCash);
 }
 
+// The whole store's money for a period, for the management dashboard's "Gross collected" and "Net balance" cards.
+//
+//   gross collected = every medicine payment taken, by any method, before anything is given back
+//   net balance     = cash taken - cash given back for returned/edited sales - cash paid to suppliers
+//                     + cash suppliers gave back for returned stock
+//
+// The net balance follows the drawer's own rules (storeDrawerSummary above) for all store logins together, so it is
+// the cash they hold or have handed over. The sums come from the database instead of counterCashEvents, because
+// "All time" would otherwise load every sale ever made; keep the two in step.
+export type StoreCashTotals = {
+  collected: number;
+  nonCash: number;
+  cashTaken: number;
+  cashReturned: number;
+  supplierPaid: number;
+  supplierBack: number;
+  netBalance: number;
+  // Handed over at the closings made in the period (received or still to be confirmed).
+  handedOver: number;
+};
+
+export async function storeCashTotals(from: Date, to: Date): Promise<StoreCashTotals> {
+  const period = { gte: from, lt: to };
+  // Everyone who works the store counter, also logins switched off since. Management's own counter work goes into the
+  // admin wallet, not into a drawer.
+  const users = await db.user.findMany({ where: { role: "MEDICAL_STORE" }, select: { id: true } });
+  const by = { in: users.map((user) => user.id) };
+
+  const [paid, taken, returned, edited, supplierPaid, supplierBack, closings] = await Promise.all([
+    db.payment.groupBy({ by: ["method"], where: { medicineSaleId: { not: null }, createdAt: period, status: "PAID" }, _sum: { amount: true } }),
+    // As in the drawer: the payment of a sale edited later was still taken, and its cash is handed back by the edit.
+    db.payment.aggregate({ where: { medicineSaleId: { not: null }, createdById: by, createdAt: period, method: "CASH", status: { in: ["PAID", "CANCELLED"] } }, _sum: { amount: true } }),
+    db.medicineSaleReturn.aggregate({ where: { createdById: by, createdAt: period, refundMode: "CASH" }, _sum: { totalRefund: true } }),
+    db.payment.aggregate({ where: { method: "CASH", medicineSale: { is: { replacedBy: { some: { createdById: by, createdAt: period } } } } }, _sum: { amount: true } }),
+    db.supplierPayment.aggregate({ where: { createdById: by, createdAt: period, method: "CASH" }, _sum: { amount: true } }),
+    db.medicinePurchaseReturn.aggregate({ where: { createdById: by, createdAt: period, refundMode: "CASH" }, _sum: { totalAmount: true } }),
+    db.operatorDayClosing.aggregate({ where: { operatorId: by, closedAt: period, status: { not: "CANCELLED" } }, _sum: { countedCash: true, keptCash: true } }),
+  ]);
+
+  const collected = round2(paid.reduce((sum, row) => sum + amount(row._sum.amount), 0));
+  const nonCash = round2(paid.filter((row) => row.method !== "CASH").reduce((sum, row) => sum + amount(row._sum.amount), 0));
+  const editedBack = amount(edited._sum.amount);
+  // An edit puts the old amount in both, so it is left out of both: only real money taken and given back is shown.
+  const cashTaken = round2(amount(taken._sum.amount) - editedBack);
+  const cashReturned = round2(amount(returned._sum.totalRefund));
+  const paidOut = round2(amount(supplierPaid._sum.amount));
+  const cameBack = round2(amount(supplierBack._sum.totalAmount));
+  return {
+    collected,
+    nonCash,
+    cashTaken,
+    cashReturned,
+    supplierPaid: paidOut,
+    supplierBack: cameBack,
+    netBalance: round2(cashTaken - cashReturned - paidOut + cameBack),
+    handedOver: round2(amount(closings._sum.countedCash) - amount(closings._sum.keptCash)),
+  };
+}
+
 export const pkr = (value: number) => `PKR ${value.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;

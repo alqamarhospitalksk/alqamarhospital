@@ -1,5 +1,6 @@
 "use client";
 
+import { guardianLabel } from "../../../lib/guardian";
 import { useEffect, useState } from "react";
 import { Badge, Box, Button, Flex, Grid, Heading, Input, Link, NativeSelect, Table, Text, Textarea, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -21,7 +22,7 @@ type PatientBill = {
   category: string;
   admittedAt: string;
   roomLabel: string;
-  patient: { name: string; mrNumber: string };
+  patient: { name: string; mrNumber: string; fatherName?: string; guardianRelation?: string };
   medicines: Summary;
   sales: Sale[];
 };
@@ -196,6 +197,7 @@ export default function InPatientsPage() {
       <div class="meta">
         ${b.kind === "OT" ? "OT case" : "Admission"} #: ${escapeHtml(b.number)}<br>
         Patient: ${escapeHtml(b.patient.name)} (MR #: ${escapeHtml(b.patient.mrNumber)})<br>
+        ${b.patient.fatherName ? `${guardianLabel(b.patient)} Name: ${escapeHtml(b.patient.fatherName)}<br>` : ""}
         Room: ${escapeHtml(b.roomLabel)} · ${escapeHtml(b.category)}<br>
         Since: ${escapeHtml(formatDateTime(b.admittedAt))}
       </div>

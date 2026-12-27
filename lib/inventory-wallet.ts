@@ -37,3 +37,12 @@ export async function receiveIntoWallet(transaction: Transaction, amountPaisa: n
     data: { category: "INVENTORY_SALE", amount: -fromPaisa(amountPaisa), method: "CASH", note, expenseDate: toDateColumnBoundary(new Date()), fromAdminWallet: true, createdById: userId },
   });
 }
+
+// A purchase taken back (a lab supply cancelled before the lab received it): the same amount as a negative INVENTORY
+// expense, so the wallet and the expense total are as if it was never bought, and both rows stay on record.
+export async function returnToWallet(transaction: Transaction, amountPaisa: number, note: string, userId: number) {
+  if (amountPaisa <= 0) return;
+  await transaction.expense.create({
+    data: { category: "INVENTORY", amount: -fromPaisa(amountPaisa), method: "CASH", note: note.slice(0, 500), expenseDate: toDateColumnBoundary(new Date()), fromAdminWallet: true, createdById: userId },
+  });
+}

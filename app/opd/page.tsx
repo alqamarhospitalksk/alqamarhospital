@@ -1,5 +1,7 @@
 "use client";
 
+import { guardianLabel, guardianText } from "../../lib/guardian";
+import { PageNumbers } from "../page-numbers";
 import { useEffect, useRef, useState } from "react";
 import {
   Badge,
@@ -44,6 +46,7 @@ type Patient = {
   mrNumber: string;
   name: string;
   fatherName: string;
+  guardianRelation?: string;
   mobile?: string | null;
   gender?: string;
   cnic?: string | null;
@@ -101,6 +104,7 @@ type Visit = {
     name: string;
     mrNumber: string;
     fatherName?: string;
+    guardianRelation?: string;
     gender?: string;
     cnic?: string | null;
     dateOfBirth?: string | null;
@@ -423,7 +427,7 @@ export default function OpdPage() {
       <div class="meta">OPD No: ${escapeHtml(visit.opdNumber)}<br>Date: ${escapeHtml(slipDate)}<br>Time: ${escapeHtml(slipTime)}</div>
       <div class="rule"></div>
       <div class="token">TOKEN #${escapeHtml(String(visit.dailyToken))}</div>
-      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>Father Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}</div>
+      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>${guardianLabel(visit.patient)} Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}</div>
       <div class="rule"></div>
       <div class="patient"><strong>Doctor:</strong> ${escapeHtml(visit.doctor.name)}<br><strong>Specialization:</strong> ${escapeHtml(visit.doctor.specialization)}${availabilityLine}</div>
       ${feeRow}
@@ -681,7 +685,7 @@ export default function OpdPage() {
                           {p.mrNumber}
                         </Text>
                         <Text fontSize="xs" color="#506c65">
-                          {p.name} &nbsp;·&nbsp; S/O {p.fatherName}
+                          {p.name} &nbsp;·&nbsp; {guardianText(p)}
                           {p.cnic ? <> &nbsp;·&nbsp; {p.cnic}</> : null}
                         </Text>
                       </Box>
@@ -1200,18 +1204,7 @@ export default function OpdPage() {
               >
                 Previous
               </Button>
-              {Array.from({ length: historyPageCount }, (_, index) => index + 1).map((page) => (
-                <Button
-                  key={page}
-                  size="sm"
-                  variant={page === historyPage ? "solid" : "outline"}
-                  bg={page === historyPage ? "#123d3b" : undefined}
-                  color={page === historyPage ? "white" : undefined}
-                  onClick={() => setHistoryPage(page)}
-                >
-                  {page}
-                </Button>
-              ))}
+              <PageNumbers page={historyPage} pageCount={historyPageCount} onPageChange={setHistoryPage} />
               <Button
                 size="sm"
                 variant="outline"
@@ -1369,13 +1362,14 @@ export default function OpdPage() {
                   className="slip-patient-grid"
                 >
                   <Text>Name: <Box as="span" fontWeight="800">{visit.patient.name}</Box></Text>
+                  <Text>{guardianLabel(visit.patient)} Name: <Box as="span" fontWeight="800">{visit.patient.fatherName || "—"}</Box></Text>
                   <Text>MR No: <Box as="span" fontWeight="800">{visit.patient.mrNumber}</Box></Text>
                   <Text>OPD No: <Box as="span" fontWeight="800" whiteSpace="nowrap">{visit.opdNumber}</Box></Text>
                   <Text>Age / Gender: <Box as="span" fontWeight="800">{computeAge(visit.patient.dateOfBirth) || "—"} / {visit.patient.gender || "—"}</Box></Text>
                   <Text>CNIC: <Box as="span" fontWeight="800">{visit.patient.cnic || "—"}</Box></Text>
-                  <Text>Token No: <Box as="span" fontWeight="800">{visit.dailyToken}</Box></Text>
                   <Text>Address: <Box as="span" fontWeight="800">{[visit.patient.address, visit.patient.city].filter((part) => part?.trim()).join(", ") || "—"}</Box></Text>
-                  <Text gridColumn="span 2">Date/Time: <Box as="span" fontWeight="800">{formatSlipDateTime(visit.createdAt)}</Box></Text>
+                  <Text>Token No: <Box as="span" fontWeight="800">{visit.dailyToken}</Box></Text>
+                  <Text>Date/Time: <Box as="span" fontWeight="800">{formatSlipDateTime(visit.createdAt)}</Box></Text>
                 </Grid>
 
                 {/* Writing area: narrow clinical records column + wide prescription area */}

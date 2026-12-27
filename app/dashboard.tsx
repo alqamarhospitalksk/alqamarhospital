@@ -24,6 +24,7 @@ import {
   faWallet,
   faUserDoctor,
   faUserGroup,
+  faVault,
 } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { DateInput } from "./date-input";
@@ -64,6 +65,9 @@ const serviceLabels: Record<string, string> = {
   OTHER: "Other / unlinked",
 };
 
+// The store's money in the period (lib/store-drawer.ts storeCashTotals).
+type StoreCash = { collected: number; nonCash: number; cashTaken: number; cashReturned: number; supplierPaid: number; supplierBack: number; netBalance: number; handedOver: number; inHand: number | null };
+
 type Summary = {
   totals: Record<string, number>;
   collected: number;
@@ -75,7 +79,7 @@ type Summary = {
   totalExpenses: number;
   medicineCost: number;
   netRevenue: number;
-  store: { grossCollected: number; costOfGoodsSold: number; grossProfit: number; profitMarginPercent: number; linesWithoutCost: number };
+  store: { grossCollected: number; costOfGoodsSold: number; grossProfit: number; profitMarginPercent: number; linesWithoutCost: number; cash: StoreCash };
   pendingHandover: { count: number; amount: number };
   patientsSeen: number;
   nicuNow: number;
@@ -107,7 +111,7 @@ const emptySummary: Summary = {
   totalExpenses: 0,
   medicineCost: 0,
   netRevenue: 0,
-  store: { grossCollected: 0, costOfGoodsSold: 0, grossProfit: 0, profitMarginPercent: 0, linesWithoutCost: 0 },
+  store: { grossCollected: 0, costOfGoodsSold: 0, grossProfit: 0, profitMarginPercent: 0, linesWithoutCost: 0, cash: { collected: 0, nonCash: 0, cashTaken: 0, cashReturned: 0, supplierPaid: 0, supplierBack: 0, netBalance: 0, handedOver: 0, inHand: null } },
   pendingHandover: { count: 0, amount: 0 },
   patientsSeen: 0,
   nicuNow: 0,
@@ -239,6 +243,10 @@ export default function Dashboard() {
     // What the medicines the store sold had cost it: the store's revenue less this is its profit, which is in the net.
     { key: "medicine", label: "Medicine cost", value: summary.medicineCost, color: "#7fb8f0" },
   ];
+  const storeCash = summary.store.cash;
+  // Where the net balance is: with the store now, or handed over. What the store held before the period began (or cash
+  // of days it never closed) is the difference, named so that the figures always add up.
+  const storeCarried = storeCash.inHand === null ? 0 : Math.round((storeCash.inHand + storeCash.handedOver - storeCash.netBalance) * 100) / 100;
   const storeLoss = summary.store.grossProfit < 0;
   const showSplit = summary.collected > 0 && split.every((part) => part.value >= 0);
 
@@ -372,8 +380,29 @@ export default function Dashboard() {
 
         {/* Row 2: the medical store for the selected period, by the same rules as the store's Reports page. Its
             revenue is inside Gross collected above, and its profit inside Net revenue. */}
-        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
-          <KpiTile label="Medical store gross collected" value={<Money value={summary.store.grossCollected} size="inherit" />} icon={faCapsules} color="#0e7490" hint="Sold for, less discounts and returns" />
+        <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap={{ base: "3", md: "4" }} opacity={loading ? 0.65 : 1} transition="opacity 0.2s ease">
+          <KpiTile
+            label="Medical store gross collected"
+            value={<Money value={storeCash.collected} size="inherit" />}
+            icon={faCapsules}
+            color="#0e7490"
+            hint={storeCash.nonCash > 0 ? `All money taken, before returns. ${money(storeCash.nonCash)} of it by card, bank or online` : "All money taken, before returns"}
+          />
+          <KpiTile
+            label="Medical store net balance"
+            value={<Money value={storeCash.netBalance} size="inherit" color={storeCash.netBalance < 0 ? status.critical : undefined} />}
+            icon={faVault}
+            color={storeCash.netBalance < 0 ? status.critical : status.good}
+            hint={
+              storeCash.inHand !== null ? (
+                <>
+                  With store now {money(storeCash.inHand)} · handed over {money(storeCash.handedOver)}
+                  {storeCarried > 0 && <> · {money(storeCarried)} of it from before</>}
+                  {storeCarried < 0 && <> · {money(-storeCarried)} from days without a day closing</>}
+                </>
+              ) : undefined
+            }
+          />
           <KpiTile label="Cost of medicines sold" value={<Money value={summary.store.costOfGoodsSold} size="inherit" />} icon={faCoins} color={series.orange} />
           <KpiTile
             label="Medical store profit"

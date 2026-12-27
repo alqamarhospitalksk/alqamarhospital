@@ -1,5 +1,7 @@
 "use client";
 
+import { guardianLabel, guardianText } from "../../lib/guardian";
+import { PageNumbers } from "../page-numbers";
 import { useEffect, useRef, useState } from "react";
 import {
   Badge,
@@ -38,6 +40,7 @@ type Patient = {
   mrNumber: string;
   name: string;
   fatherName?: string;
+  guardianRelation?: string;
   mobile?: string | null;
   gender?: string;
   cnic?: string | null;
@@ -55,6 +58,7 @@ type Visit = {
     name: string;
     mrNumber: string;
     fatherName?: string;
+    guardianRelation?: string;
     gender?: string;
     cnic?: string | null;
     dateOfBirth?: string | null;
@@ -256,7 +260,7 @@ export default function EmergencyPage() {
       <div class="meta">Visit #: ${escapeHtml(visit.visitNumber)}<br>Date: ${escapeHtml(date)}</div>
       <div class="rule"></div>
       <div class="token">TOKEN #${escapeHtml(String(visit.dailyToken))}</div>
-      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}${isWalkIn ? "" : `<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>Father Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}`}</div>
+      <div class="patient"><strong>Patient:</strong> ${escapeHtml(visit.patient.name)}${isWalkIn ? "" : `<br><strong>MR #:</strong> ${escapeHtml(visit.patient.mrNumber)}<br><strong>${guardianLabel(visit.patient)} Name:</strong> ${escapeHtml(visit.patient.fatherName || "-")}<br><strong>Age:</strong> ${escapeHtml(age || "-")} &nbsp; <strong>Gender:</strong> ${escapeHtml(visit.patient.gender || "-")}`}</div>
       <div class="rule"></div>
       <div class="patient"><strong>Reason:</strong> ${escapeHtml(visit.reason)}</div>
       <div class="rule"></div>
@@ -417,7 +421,7 @@ export default function EmergencyPage() {
                           {p.mrNumber}
                         </Text>
                         <Text fontSize="xs" color="#506c65">
-                          {p.name} &nbsp;·&nbsp; S/O {p.fatherName}
+                          {p.name} &nbsp;·&nbsp; {guardianText(p)}
                           {p.cnic ? <> &nbsp;·&nbsp; {p.cnic}</> : null}
                         </Text>
                       </Box>
@@ -649,18 +653,7 @@ export default function EmergencyPage() {
               >
                 Previous
               </Button>
-              {Array.from({ length: historyPageCount }, (_, index) => index + 1).map((page) => (
-                <Button
-                  key={page}
-                  size="sm"
-                  variant={page === historyPage ? "solid" : "outline"}
-                  bg={page === historyPage ? "#123d3b" : undefined}
-                  color={page === historyPage ? "white" : undefined}
-                  onClick={() => setHistoryPage(page)}
-                >
-                  {page}
-                </Button>
-              ))}
+              <PageNumbers page={historyPage} pageCount={historyPageCount} onPageChange={setHistoryPage} />
               <Button
                 size="sm"
                 variant="outline"
@@ -795,7 +788,7 @@ export default function EmergencyPage() {
                         {visit.patient.mrNumber && (
                           <>
                             <Text>
-                              Father Name: <Box as="span" fontWeight="800">{visit.patient.fatherName || "—"}</Box>
+                              {guardianLabel(visit.patient)} Name: <Box as="span" fontWeight="800">{visit.patient.fatherName || "—"}</Box>
                             </Text>
                             <Text>
                               Age: <Box as="span" fontWeight="800">{computeAge(visit.patient.dateOfBirth)}</Box>

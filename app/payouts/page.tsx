@@ -1,4 +1,5 @@
 "use client";
+import { PageNumbers } from "../page-numbers";
 import { DateInput } from "../date-input";
 import { formatDate } from "../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfDates, pdfMoney, pdfNum } from "../table-pdf";
@@ -609,18 +610,7 @@ value={customEnd}
               <Button size="sm" variant="outline" disabled={ledgerPage === 1} onClick={() => setLedgerPage((p) => Math.max(1, p - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: ledgerPageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === ledgerPage ? "solid" : "outline"}
-                  bg={p === ledgerPage ? "#123d3b" : undefined}
-                  color={p === ledgerPage ? "white" : undefined}
-                  onClick={() => setLedgerPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={ledgerPage} pageCount={ledgerPageCount} onPageChange={setLedgerPage} />
               <Button size="sm" variant="outline" disabled={ledgerPage === ledgerPageCount} onClick={() => setLedgerPage((p) => Math.min(ledgerPageCount, p + 1))}>
                 Next
               </Button>

@@ -11,7 +11,7 @@ const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
 
 type VisitPatientSource = {
   walkInName: string | null;
-  patient: { name: string; mrNumber: string; fatherName: string; gender: string; cnic: string | null; dateOfBirth: Date | null } | null;
+  patient: { name: string; mrNumber: string; fatherName: string; guardianRelation: string; gender: string; cnic: string | null; dateOfBirth: Date | null } | null;
 };
 
 // A walk-in has no patient record, so it has no MR number, father name, gender or age: those come back
@@ -22,12 +22,13 @@ function emergencyPatient(visit: VisitPatientSource) {
       name: visit.patient.name,
       mrNumber: visit.patient.mrNumber,
       fatherName: visit.patient.fatherName,
+      guardianRelation: visit.patient.guardianRelation,
       gender: visit.patient.gender,
       cnic: visit.patient.cnic,
       dateOfBirth: visit.patient.dateOfBirth,
     };
   }
-  return { name: visit.walkInName || "Walk-in", mrNumber: "", fatherName: "", gender: "", cnic: null, dateOfBirth: null };
+  return { name: visit.walkInName || "Walk-in", mrNumber: "", fatherName: "", guardianRelation: "FATHER", gender: "", cnic: null, dateOfBirth: null };
 }
 
 export async function GET() {

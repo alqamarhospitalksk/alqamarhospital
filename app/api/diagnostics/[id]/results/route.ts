@@ -1,3 +1,5 @@
+import { runTransaction } from "../../../../../lib/transaction";
+import { takeTestInventory } from "../../../../../lib/lab-inventory";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { db } from "../../../../../lib/db";
@@ -161,7 +163,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   const now = new Date();
-  await db.$transaction(async (tx) => {
+  // What the tests use comes off the lab's stock in the same transaction, once per test (lib/lab-inventory.ts).
+  const stockWarnings = await runTransaction(async (tx) => {
+    const lowItems = await takeTestInventory(tx, plans.map((plan) => plan.itemId), user.id);
     for (const plan of plans) {
       // Saving again replaces that test's earlier values, so corrections never leave stale rows.
       await tx.diagnosticResultValue.deleteMany({ where: { receiptItemId: plan.itemId } });
@@ -178,6 +182,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         },
       });
     }
+    return lowItems;
   });
 
   await db.auditLog.create({
@@ -191,5 +196,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   });
 
   const refreshed = await loadReceipt(receipt.id);
-  return NextResponse.json({ ...describe(refreshed!), updatedTests: plans.map((p) => p.name) });
+  return NextResponse.json({ ...describe(refreshed!), updatedTests: plans.map((p) => p.name), stockWarnings });
 }

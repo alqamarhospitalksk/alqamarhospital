@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNumbers } from "../../page-numbers";
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, NativeSelect, Table, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -494,18 +495,7 @@ export default function MedicineCatalogPage() {
               <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={page} pageCount={pageCount} onPageChange={setPage} />
               <Button size="sm" variant="outline" disabled={page === pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>
                 Next
               </Button>

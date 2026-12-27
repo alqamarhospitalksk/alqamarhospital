@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNumbers } from "./page-numbers";
 import { Button, Flex, HStack, NativeSelect, Text } from "@chakra-ui/react";
 
 // Same footer markup the other list pages use inline (Sell, Suppliers, Catalog, …).
@@ -52,18 +53,7 @@ export function TablePagination({
         <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPageChange(Math.max(1, page - 1))}>
           Previous
         </Button>
-        {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-          <Button
-            key={p}
-            size="sm"
-            variant={p === page ? "solid" : "outline"}
-            bg={p === page ? "#123d3b" : undefined}
-            color={p === page ? "white" : undefined}
-            onClick={() => onPageChange(p)}
-          >
-            {p}
-          </Button>
-        ))}
+        <PageNumbers page={page} pageCount={pageCount} onPageChange={onPageChange} />
         <Button size="sm" variant="outline" disabled={page >= pageCount} onClick={() => onPageChange(Math.min(pageCount, page + 1))}>
           Next
         </Button>

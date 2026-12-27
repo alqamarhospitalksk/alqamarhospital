@@ -1,3 +1,5 @@
+import { joinFamily, mobileInUse, patientsWithMobile } from "../../../lib/patient-family";
+import { isGuardianRelation } from "../../../lib/guardian";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../lib/auth";
 import { roleError } from "../../../lib/roles";
@@ -44,6 +46,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ exists: Boolean(existing), patient: existing });
   }
 
+  // Everyone already registered with a mobile number, so the form can offer their family (lib/patient-family.ts).
+  const checkMobile = url.searchParams.get("checkMobile")?.trim();
+  if (checkMobile) {
+    return NextResponse.json({ matches: await patientsWithMobile(normalizeMobile(checkMobile), excludeId) });
+  }
+
   const query = url.searchParams.get("q")?.trim() ?? "";
   // MR numbers are stored zero-padded (MR-2026-000045), but the desk often types "MR-2026-45" or
   // "2026 45", which a plain "contains" never finds. Rebuild the stored form for those.
@@ -69,6 +77,8 @@ export async function GET(request: Request) {
       mrNumber: true,
       name: true,
       fatherName: true,
+      guardianRelation: true,
+      familyId: true,
       cnic: true,
       mobile: true,
       dateOfBirth: true,
@@ -112,6 +122,9 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const name = clean(body?.name);
   const fatherName = clean(body?.fatherName);
+  const familyPatientId = Number(body?.familyPatientId ?? 0);
+  // Father unless the form says otherwise (a screen opened before the choice existed sends nothing).
+  const guardianRelation = clean(body?.guardianRelation).toUpperCase() || "FATHER";
   const cnic = normalizeCnic(clean(body?.cnic));
   const rawMobile = clean(body?.mobile);
   const mobile = rawMobile ? normalizeMobile(rawMobile) : "";
@@ -121,7 +134,10 @@ export async function POST(request: Request) {
   const dateOfBirth = clean(body?.dateOfBirth);
 
   if (!name || !fatherName || !gender) {
-    return NextResponse.json({ error: "Name, father name, and gender are required." }, { status: 400 });
+    return NextResponse.json({ error: "Name, father/husband/guardian name, and gender are required." }, { status: 400 });
+  }
+  if (!isGuardianRelation(guardianRelation)) {
+    return NextResponse.json({ error: "Select father, husband or guardian." }, { status: 400 });
   }
   if (!city) {
     return NextResponse.json({ error: "Enter the patient's city." }, { status: 400 });
@@ -152,33 +168,25 @@ export async function POST(request: Request) {
   }
 
   try {
-    const duplicateConditions = [];
-    if (cnic) duplicateConditions.push({ cnic });
-    if (mobile) duplicateConditions.push({ mobile });
-
-    if (duplicateConditions.length > 0) {
-      const duplicate = await db.patient.findFirst({
-        where: {
-          OR: duplicateConditions,
-        },
-        select: { mrNumber: true, name: true, mobile: true, cnic: true },
-      });
-
-      if (duplicate) {
-        return NextResponse.json(
-          { error: `A patient with this ${duplicate.cnic === cnic && cnic ? "CNIC" : "mobile number"} already exists (${duplicate.mrNumber}).` },
-          { status: 409 },
-        );
-      }
+    // A CNIC is one person's; a mobile number may be shared inside a family, once the desk has picked that family.
+    const duplicate = cnic ? await db.patient.findFirst({ where: { cnic }, select: { mrNumber: true } }) : null;
+    if (duplicate) {
+      return NextResponse.json({ error: `A patient with this CNIC already exists (${duplicate.mrNumber}).` }, { status: 409 });
     }
+    const sameMobile = await patientsWithMobile(mobile);
+    const chosen = sameMobile.find((member) => member.id === familyPatientId);
+    if (sameMobile.length > 0 && !chosen) return NextResponse.json(mobileInUse(sameMobile), { status: 409 });
 
     const patient = await db.$transaction(async (transaction) => {
+      const familyId = chosen ? await joinFamily(transaction, chosen, sameMobile) : null;
       const created = await transaction.patient.create({
         data: {
           // Temporary value, replaced with the real MR number just below. Must fit mr_number (30 characters).
           mrNumber: `TMP-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
           name,
           fatherName,
+          guardianRelation,
+          familyId,
           cnic: cnic || null,
           mobile: mobile || "",
           gender,
@@ -199,7 +207,7 @@ export async function POST(request: Request) {
         entity: "Patient",
         entityId: String(patient.id),
         userId: user.id,
-        afterJson: JSON.stringify({ mrNumber: patient.mrNumber, name: patient.name, mobile: patient.mobile }),
+        afterJson: JSON.stringify({ mrNumber: patient.mrNumber, name: patient.name, mobile: patient.mobile, guardianRelation, familyId: patient.familyId }),
       },
     });
 

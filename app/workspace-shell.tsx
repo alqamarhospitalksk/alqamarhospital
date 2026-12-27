@@ -46,6 +46,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   // Lab
   { label: "Lab dashboard", icon: faGaugeHigh, href: "/lab", roles: ["LAB"], group: "Laboratory" },
   { label: "Upload tests", icon: faVial, href: "/lab/upload", roles: ["LAB"], group: "Laboratory" },
+  { label: "Lab inventory", icon: faBoxesStacked, href: "/lab/inventory", roles: ["LAB"], group: "Laboratory" },
   { label: "Test & Price Catalog", icon: faFlask, href: "/configuration", roles: ["LAB"], group: "Laboratory" },
   // Medical store
   { label: "Store dashboard", icon: faGaugeHigh, href: "/medical-store", roles: ["MEDICAL_STORE"], group: "Overview" },

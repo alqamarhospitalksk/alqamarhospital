@@ -1,3 +1,4 @@
+import { joinFamily, patientsWithMobile } from "../../../lib/patient-family";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../lib/auth";
 import { roleError } from "../../../lib/roles";
@@ -137,9 +138,11 @@ export async function POST(request: Request) {
       let patient;
       if (newbornData) {
         // Same MR number format as app/api/patients. The parent's mobile is deliberately not checked
-        // for duplicates: a newborn shares it with the mother's own record.
+        // for duplicates: a newborn shares it with the mother's own record, and joins that record's family.
+        const sameMobile = await patientsWithMobile(newbornData.mobile, 0, transaction);
+        const familyId = sameMobile.length ? await joinFamily(transaction, sameMobile[0], sameMobile) : null;
         const record = await transaction.patient.create({
-          data: { ...newbornData, mrNumber: `TMP-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`, createdById: user.id },
+          data: { ...newbornData, familyId, mrNumber: `TMP-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`, createdById: user.id },
         });
         patient = await transaction.patient.update({ where: { id: record.id }, data: { mrNumber: `MR-${new Date().getFullYear()}-${String(record.id).padStart(6, "0")}` } });
       } else {

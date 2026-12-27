@@ -1,0 +1,10 @@
+CBC Machine
+
+Model:          MQ-24
+
+Connection:     LAN / USB
+
+Local IP:       192.168.22.11
+Port:           1001
+Protocol Type:  HLM4, HLM7
+ACK Timeout:    15s

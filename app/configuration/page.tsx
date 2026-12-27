@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNumbers } from "../page-numbers";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Field, Flex, Grid, Heading, HStack, Input, Link, NativeSelect, Table, Text } from "@chakra-ui/react";
@@ -29,8 +30,13 @@ type CatalogItem = {
   price: string;
   active: boolean;
   defaultRemarks: string | null;
+  labInventory: { itemId: number; quantity: string }[];
   parameters: { kind: RowKind; name: string; unit: string | null; altUnit: string | null; altFactor: string | null; refLow: string | null; refHigh: string | null; refText: string | null }[];
 };
+
+// What one test uses up of the lab's stock; taken off by itself when the test's result is saved.
+type UsedRow = { itemId: string; quantity: string };
+type LabStockItem = { id: number; name: string; unit: string; active: boolean };
 
 const rowKindLabel: Record<RowKind, string> = {
   HEADING: "Section heading",
@@ -59,6 +65,8 @@ export default function ConfigurationPage() {
   const [price, setPrice] = useState("");
   const [remarks, setRemarks] = useState("");
   const [rows, setRows] = useState<TemplateRow[]>([]);
+  const [used, setUsed] = useState<UsedRow[]>([]);
+  const [labStock, setLabStock] = useState<LabStockItem[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -69,8 +77,10 @@ export default function ConfigurationPage() {
   async function loadItems() {
     const response = await fetch("/api/catalog");
     const data = await response.json();
-    if (response.ok) setItems(data.items);
-    else toast.error(data.error ?? "Unable to load catalog.");
+    if (response.ok) {
+      setItems(data.items);
+      setLabStock(data.labInventory ?? []);
+    } else toast.error(data.error ?? "Unable to load catalog.");
   }
 
   useEffect(() => {
@@ -86,6 +96,7 @@ export default function ConfigurationPage() {
     setPrice("");
     setRemarks("");
     setRows([]);
+    setUsed([]);
     setShowModal(true);
   }
 
@@ -96,6 +107,7 @@ export default function ConfigurationPage() {
     setPrice(item.price);
     setRemarks(item.defaultRemarks ?? "");
     setRows(templateRowsOf(item));
+    setUsed(item.labInventory.map((row) => ({ itemId: String(row.itemId), quantity: row.quantity })));
     setShowModal(true);
   }
 
@@ -124,6 +136,10 @@ export default function ConfigurationPage() {
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
 
+  function updateUsed(index: number, patch: Partial<UsedRow>) {
+    setUsed((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
+
   function moveRow(index: number, direction: -1 | 1) {
     setRows((prev) => {
       const target = index + direction;
@@ -147,7 +163,7 @@ export default function ConfigurationPage() {
           ...(editing ? {} : { module }),
           name,
           price,
-          ...(module === "LABORATORY" ? { defaultRemarks: remarks, parameters: rows } : {}),
+          ...(module === "LABORATORY" ? { defaultRemarks: remarks, parameters: rows, inventory: used } : {}),
         }),
       });
       const data = await response.json();
@@ -160,6 +176,7 @@ export default function ConfigurationPage() {
       setPrice("");
       setRemarks("");
       setRows([]);
+      setUsed([]);
       setEditing(null);
       setShowModal(false);
       await loadItems();
@@ -317,7 +334,17 @@ export default function ConfigurationPage() {
                 ) : (
                   pagedVisible.map((item) => (
                     <Table.Row key={item.id} _hover={{ bg: "#f9fbfa" }}>
-                      <Table.Cell fontWeight="700">{item.name}</Table.Cell>
+                      <Table.Cell fontWeight="700">
+                        {item.name}
+                        {item.labInventory.length > 0 && (
+                          <Text fontSize="xs" fontWeight="500" color="#77908b">
+                            Uses {item.labInventory.map((row) => {
+                              const stock = labStock.find((s) => s.id === row.itemId);
+                              return `${stock?.name ?? "item"} (${Number(row.quantity)} ${stock?.unit ?? ""})`;
+                            }).join(", ")}
+                          </Text>
+                        )}
+                      </Table.Cell>
                       <Table.Cell fontWeight="700" color="#126b68">
                         PKR {item.price}
                       </Table.Cell>
@@ -380,18 +407,7 @@ export default function ConfigurationPage() {
               <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
                 Previous
               </Button>
-              {Array.from({ length: pageCount }, (_, index) => index + 1).map((p) => (
-                <Button
-                  key={p}
-                  size="sm"
-                  variant={p === page ? "solid" : "outline"}
-                  bg={p === page ? "#123d3b" : undefined}
-                  color={p === page ? "white" : undefined}
-                  onClick={() => setPage(p)}
-                >
-                  {p}
-                </Button>
-              ))}
+              <PageNumbers page={page} pageCount={pageCount} onPageChange={setPage} />
               <Button size="sm" variant="outline" disabled={page === pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>
                 Next
               </Button>
@@ -631,6 +647,43 @@ export default function ConfigurationPage() {
                           onChange={(event) => setRemarks(event.target.value)}
                         />
                       </Field.Root>
+
+                      <Box mt="5" border="1px solid #e1e9e6" borderRadius="10px" p="4">
+                        <HStack justify="space-between" mb="1" flexWrap="wrap">
+                          <Text fontWeight="700">Inventory used by one test</Text>
+                          <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} disabled={!labStock.some((s) => s.active)} onClick={() => setUsed((prev) => [...prev, { itemId: "", quantity: "1" }])}>
+                            <FontAwesomeIcon icon={faPlus} />
+                            &nbsp; Add item
+                          </Button>
+                        </HStack>
+                        <Text fontSize="xs" color="#77908b" mb="3">
+                          {labStock.some((s) => s.active)
+                            ? "These quantities come off the lab inventory by themselves each time this test's result is entered."
+                            : "Add items on the Lab inventory page first, then choose here what this test uses."}
+                        </Text>
+                        {used.map((row, index) => {
+                          const stock = labStock.find((s) => String(s.id) === row.itemId);
+                          return (
+                            <HStack key={index} gap="2" mb="2">
+                              <NativeSelect.Root size="sm" flex="1">
+                                <NativeSelect.Field aria-label="Inventory item" value={row.itemId} onChange={(event) => updateUsed(index, { itemId: event.target.value })}>
+                                  <option value="">Select item</option>
+                                  {labStock
+                                    .filter((s) => (s.active || String(s.id) === row.itemId) && !used.some((other, i) => i !== index && other.itemId === String(s.id)))
+                                    .map((s) => (
+                                      <option key={s.id} value={s.id}>{s.name}{s.active ? "" : " (inactive)"}</option>
+                                    ))}
+                                </NativeSelect.Field>
+                              </NativeSelect.Root>
+                              <Input aria-label="Quantity per test" size="sm" w="100px" type="number" min="0.01" step="0.01" value={row.quantity} onChange={(event) => updateUsed(index, { quantity: event.target.value })} />
+                              <Text fontSize="sm" color="#556e68" w="80px" lineClamp={1}>{stock?.unit ?? ""}</Text>
+                              <Button size="xs" variant="ghost" color="#a34258" onClick={() => setUsed((prev) => prev.filter((_, i) => i !== index))} aria-label="Remove item">
+                                <FontAwesomeIcon icon={faTrash} />
+                              </Button>
+                            </HStack>
+                          );
+                        })}
+                      </Box>
                     </Box>
                   )}
                 </Grid>

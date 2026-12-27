@@ -1,3 +1,5 @@
+import { familyMemberSelect, joinFamily, mobileInUse, patientsWithMobile } from "../../../../lib/patient-family";
+import { isGuardianRelation } from "../../../../lib/guardian";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
@@ -68,7 +70,12 @@ export async function GET(
     return NextResponse.json({ error: "Patient not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ patient, opdVisits, testReports, auditLogs });
+  // The rest of the family the patient is linked to (same mobile number, lib/patient-family.ts).
+  const family = patient.familyId
+    ? await db.patient.findMany({ where: { familyId: patient.familyId, id: { not: patientId } }, orderBy: { id: "asc" }, take: 50, select: familyMemberSelect })
+    : [];
+
+  return NextResponse.json({ patient, opdVisits, testReports, auditLogs, family });
 }
 
 export async function PUT(
@@ -95,6 +102,8 @@ export async function PUT(
   const body = await request.json().catch(() => null);
   const name = clean(body?.name);
   const fatherName = clean(body?.fatherName);
+  const familyPatientId = Number(body?.familyPatientId ?? 0);
+  const guardianRelation = clean(body?.guardianRelation).toUpperCase() || existing.guardianRelation;
   const cnic = normalizeCnic(clean(body?.cnic));
   const rawMobile = clean(body?.mobile);
   const mobile = rawMobile ? normalizeMobile(rawMobile) : "";
@@ -105,9 +114,12 @@ export async function PUT(
 
   if (!name || !fatherName || !gender) {
     return NextResponse.json(
-      { error: "Name, father name, and gender are required." },
+      { error: "Name, father/husband/guardian name, and gender are required." },
       { status: 400 }
     );
+  }
+  if (!isGuardianRelation(guardianRelation)) {
+    return NextResponse.json({ error: "Select father, husband or guardian." }, { status: 400 });
   }
 
   if (!city) {
@@ -138,36 +150,23 @@ export async function PUT(
     return NextResponse.json({ error: "Enter a valid date of birth." }, { status: 400 });
   }
 
-  const duplicateConditions = [];
-  if (cnic) duplicateConditions.push({ cnic });
-  if (mobile) duplicateConditions.push({ mobile });
-
-  if (duplicateConditions.length > 0) {
-    const duplicate = await db.patient.findFirst({
-      where: {
-        id: { not: patientId },
-        OR: duplicateConditions,
-      },
-      select: { mrNumber: true, cnic: true },
-    });
-
-    if (duplicate) {
-      return NextResponse.json(
-        {
-          error: `Another patient with this ${
-            duplicate.cnic === cnic && cnic ? "CNIC" : "mobile number"
-          } already exists (${duplicate.mrNumber}).`,
-        },
-        { status: 409 }
-      );
-    }
+  const duplicate = cnic ? await db.patient.findFirst({ where: { id: { not: patientId }, cnic }, select: { mrNumber: true } }) : null;
+  if (duplicate) {
+    return NextResponse.json({ error: `Another patient with this CNIC already exists (${duplicate.mrNumber}).` }, { status: 409 });
   }
+  // The number is only questioned when it changes: a patient who already shares it (a newborn, a linked child) can be
+  // edited freely. A family is still joined when the desk picks one.
+  const sameMobile = await patientsWithMobile(mobile, patientId);
+  const chosen = sameMobile.find((member) => member.id === familyPatientId);
+  if (sameMobile.length > 0 && !chosen && mobile !== existing.mobile) return NextResponse.json(mobileInUse(sameMobile), { status: 409 });
 
-  const updatedPatient = await db.patient.update({
+  const updatedPatient = await db.$transaction(async (transaction) => transaction.patient.update({
     where: { id: patientId },
     data: {
+      ...(chosen ? { familyId: await joinFamily(transaction, chosen, sameMobile) } : {}),
       name,
       fatherName,
+      guardianRelation,
       cnic: cnic || null,
       mobile: mobile || "",
       gender,
@@ -175,7 +174,7 @@ export async function PUT(
       city,
       dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null,
     },
-  });
+  }));
 
   // Stamp Audit Log
   await db.auditLog.create({
@@ -187,6 +186,8 @@ export async function PUT(
       beforeJson: JSON.stringify({
         name: existing.name,
         fatherName: existing.fatherName,
+        guardianRelation: existing.guardianRelation,
+        familyId: existing.familyId,
         cnic: existing.cnic,
         mobile: existing.mobile,
         gender: existing.gender,
@@ -197,6 +198,8 @@ export async function PUT(
       afterJson: JSON.stringify({
         name: updatedPatient.name,
         fatherName: updatedPatient.fatherName,
+        guardianRelation: updatedPatient.guardianRelation,
+        familyId: updatedPatient.familyId,
         cnic: updatedPatient.cnic,
         mobile: updatedPatient.mobile,
         gender: updatedPatient.gender,

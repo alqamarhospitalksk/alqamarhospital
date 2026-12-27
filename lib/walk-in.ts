@@ -6,7 +6,7 @@ export const WALK_IN_NAME_MAX = 150;
 
 type ReceiptPatientSource = {
   walkInName?: string | null;
-  patient?: { name: string; mrNumber: string; gender?: string | null; fatherName?: string | null } | null;
+  patient?: { name: string; mrNumber: string; gender?: string | null; fatherName?: string | null; guardianRelation?: string | null } | null;
 };
 
 // The person a test receipt is for. A walk-in entered by name only has no patient record, so it has
@@ -18,7 +18,9 @@ export function receiptPatient(receipt: ReceiptPatientSource) {
       mrNumber: receipt.patient.mrNumber,
       gender: receipt.patient.gender ?? "",
       fatherName: receipt.patient.fatherName ?? "",
+      // Father, husband or guardian: the label printed before fatherName (lib/guardian.ts).
+      guardianRelation: receipt.patient.guardianRelation ?? "FATHER",
     };
   }
-  return { name: receipt.walkInName || "Walk-in", mrNumber: "", gender: "", fatherName: "" };
+  return { name: receipt.walkInName || "Walk-in", mrNumber: "", gender: "", fatherName: "", guardianRelation: "FATHER" };
 }
