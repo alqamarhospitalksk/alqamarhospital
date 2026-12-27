@@ -7,7 +7,7 @@ import { startClinicClock } from "./clinic-clock";
 import { usePathname, useRouter } from "next/navigation";
 import { Box, Button, Flex, HStack, Link, Stack, Text } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faCartShopping, faCashRegister, faChartLine, faClockRotateLeft, faCoins, faFileInvoiceDollar, faFlask, faGaugeHigh, faHandHoldingDollar, faHospital, faHospitalUser, faHourglassHalf, faKitMedical, faLandmark, faMicroscope, faVault, faNotesMedical, faPeopleGroup, faPrescriptionBottleMedical, faRightFromBracket, faRotateLeft, faShieldHalved, faTriangleExclamation, faTruckMedical, faUserDoctor, faUserTie, faVial, faWallet, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -46,6 +46,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   // Lab
   { label: "Lab dashboard", icon: faGaugeHigh, href: "/lab", roles: ["LAB"], group: "Laboratory" },
   { label: "Upload tests", icon: faVial, href: "/lab/upload", roles: ["LAB"], group: "Laboratory" },
+  { label: "CBC machine", icon: faMicroscope, href: "/lab/machine", roles: ["LAB"], group: "Laboratory" },
   { label: "Lab inventory", icon: faBoxesStacked, href: "/lab/inventory", roles: ["LAB"], group: "Laboratory" },
   { label: "Test & Price Catalog", icon: faFlask, href: "/configuration", roles: ["LAB"], group: "Laboratory" },
   // Medical store

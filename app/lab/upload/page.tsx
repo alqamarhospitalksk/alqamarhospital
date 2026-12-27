@@ -2,12 +2,14 @@
 import { LabResultsModal, printLabReport, type HospitalSettings, type ReportReceipt } from "../../lab-report";
 import { PageNumbers } from "../../page-numbers";
 import { DateInput } from "../../date-input";
+import { fillFromMachine, isBloodCount, machineKey, type MachineResult } from "../../../lib/cbc-machine";
+import { MachineResultPicker } from "../machine-result-picker";
 
 import { useEffect, useRef, useState } from "react";
 import { useResultsPolling } from "../../use-results-polling";
 import { Badge, Box, Button, Flex, Heading, HStack, Input, NativeSelect, Table, Text, Textarea, VStack } from "@chakra-ui/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faClipboardCheck, faEye, faPenToSquare, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faClipboardCheck, faEye, faMicroscope, faPenToSquare, faPrint, faVial, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../../refresh-button";
 import { ResultsRefreshSelect } from "../../results-refresh-interval";
@@ -54,8 +56,21 @@ type EntryReceipt = {
   items: EntryItem[];
 };
 // One draft per test: a value for each template row (keyed by row id), or free text for a test without a template.
-type Draft = { values: Record<number, string>; result: string; remarks: string };
+// machine: the CBC machine's result the values were filled from, and what the lab has to check itself.
+type Draft = { values: Record<number, string>; result: string; remarks: string; machine?: { id: number; label: string; notes: string[]; empty: string[] } };
 type Period = "today" | "yesterday" | "weekly" | "monthly" | "custom";
+
+const NO_CBC_TEMPLATE = "This receipt has no blood count test with a result template. Open Test & Price Catalog, edit the CBC test and choose the ready-made CBC template.";
+
+// The draft with the machine's values typed in. What was typed in rows the machine does not measure stays.
+function filledDraft(draft: Draft, item: EntryItem, result: MachineResult): Draft {
+  const { filled, notes, empty } = fillFromMachine(item.template, result.values);
+  // A row the machine measures but could not give this time must not keep an older sample's number.
+  const values = { ...draft.values };
+  for (const row of item.template) if (row.kind === "NUMERIC" && machineKey(row.name, row.unit ?? "")) delete values[row.id];
+  const label = [`sample ${result.sampleId ?? "without a number"}`, result.patientName && `"${result.patientName}"`, `${formatDate(result.measuredAt ?? result.receivedAt)} ${formatTime(result.measuredAt ?? result.receivedAt)}`].filter(Boolean).join(", ");
+  return { ...draft, values: { ...values, ...filled }, machine: { id: result.id, label, notes, empty: empty.filter((name) => !item.template.some((row) => row.name === name && values[row.id])) } };
+}
 
 export default function LabUploadPage() {
   const [receipts, setReceipts] = useState<ResultReceipt[]>([]);
@@ -69,6 +84,8 @@ export default function LabUploadPage() {
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [draftResults, setDraftResults] = useState<Record<number, Draft>>({});
   const [saving, setSaving] = useState(false);
+  // The test a CBC machine result is being chosen for.
+  const [pickingFor, setPickingFor] = useState<EntryItem | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   // "Today" is the clinic's day in Pakistan by internet time, and moves on by itself at midnight: the queue is
@@ -150,10 +167,11 @@ export default function LabUploadPage() {
   // Checks every 15s whether any result changed and only then reloads the list; pauses while the tab is hidden.
   useResultsPolling(() => load(true));
 
-  async function openEntryModal(r: ResultReceipt) {
-    setOpeningId(r.id);
+  // machineResultId: a result chosen on the CBC machine page, to fill in straight away.
+  async function openEntryModal(receiptId: number, machineResultId?: number) {
+    setOpeningId(receiptId);
     try {
-      const res = await fetch(`/api/diagnostics/${r.id}/results`);
+      const res = await fetch(`/api/diagnostics/${receiptId}/results`);
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? "Unable to open this receipt.");
@@ -166,6 +184,16 @@ export default function LabUploadPage() {
         item.values.forEach((v) => { if (v.parameterId !== null && v.value) values[v.parameterId] = v.value; });
         draft[item.id] = { values, result: item.result ?? "", remarks: item.remarks ?? item.defaultRemarks ?? "" };
       });
+      if (machineResultId) {
+        const machineRes = await fetch(`/api/lab-machine/results/${machineResultId}`);
+        const machineData = await machineRes.json();
+        // The first blood count still without a result, or else the first one.
+        const counts = receipt.items.filter((item) => isBloodCount(item.template));
+        const test = counts.find((item) => !item.done) ?? counts[0];
+        if (!machineRes.ok) toast.error(machineData.error ?? "Unable to load the CBC machine's result.");
+        else if (!test) toast.error(NO_CBC_TEMPLATE);
+        else draft[test.id] = filledDraft(draft[test.id], test, machineData.result);
+      }
       setDraftResults(draft);
       setEntryReceipt(receipt);
     } catch {
@@ -173,6 +201,23 @@ export default function LabUploadPage() {
     } finally {
       setOpeningId(null);
     }
+  }
+
+  // Opened from the CBC machine page: ?receipt=..&machineResult=..
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const receiptId = Number(params.get("receipt"));
+    const machineResultId = Number(params.get("machineResult"));
+    if (!receiptId || !machineResultId) return;
+    // Taken off the address, so a reload does not fill the form again.
+    window.history.replaceState(null, "", window.location.pathname);
+    void openEntryModal(receiptId, machineResultId);
+    // Once, when the page opens.
+  }, []);
+
+  function pickMachineResult(item: EntryItem, result: MachineResult) {
+    setDraftResults((prev) => ({ ...prev, [item.id]: filledDraft(prev[item.id], item, result) }));
+    setPickingFor(null);
   }
 
   function setValue(itemId: number, rowId: number, value: string) {
@@ -198,7 +243,7 @@ export default function LabUploadPage() {
           }
         }
         if (hasTemplate ? values.length === 0 : !draft.result.trim()) return null;
-        return { itemId: item.id, values, result: draft.result, remarks: draft.remarks };
+        return { itemId: item.id, values, result: draft.result, remarks: draft.remarks, machineResultId: draft.machine?.id };
       })
       .filter((entry) => entry !== null);
 
@@ -452,7 +497,7 @@ value={rangeEnd}
                             <FontAwesomeIcon icon={faPrint} />
                             &nbsp; Print
                           </Button>
-                          <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={openingId === r.id} onClick={() => void openEntryModal(r)}>
+                          <Button size="xs" bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={openingId === r.id} onClick={() => void openEntryModal(r.id)}>
                             <FontAwesomeIcon icon={faPenToSquare} />
                             &nbsp; {r.resultStatus === "DONE" ? "Edit Results" : "Enter Results"}
                           </Button>
@@ -543,10 +588,25 @@ value={rangeEnd}
                     <Box key={item.id}>
                       <HStack justify="space-between" mb="2">
                         <Text fontWeight="800" color="#123d3b">{item.name}</Text>
-                        <Badge colorPalette={item.done ? "green" : "orange"} borderRadius="full">
-                          {item.done ? "Result saved" : "Pending"}
-                        </Badge>
+                        <HStack gap="2">
+                          {isBloodCount(item.template) && (
+                            <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => setPickingFor(item)}>
+                              <FontAwesomeIcon icon={faMicroscope} />
+                              &nbsp; {draft.machine ? "Choose another machine result" : "Fill from CBC machine"}
+                            </Button>
+                          )}
+                          <Badge colorPalette={item.done ? "green" : "orange"} borderRadius="full">
+                            {item.done ? "Result saved" : "Pending"}
+                          </Badge>
+                        </HStack>
                       </HStack>
+                      {draft.machine && (
+                        <Box bg="#f3f9e4" border="1px solid #dce9b4" borderRadius="10px" px="3" py="2" mb="2" fontSize="xs" color="#3d5230">
+                          <Text fontWeight="700">Filled from the CBC machine: {draft.machine.label}. Check it is this patient&apos;s sample, then save.</Text>
+                          {draft.machine.empty.length > 0 && <Text mt="1">Not in the machine&apos;s result: {draft.machine.empty.join(", ")}. Type these yourself or leave them empty.</Text>}
+                          {draft.machine.notes.map((note) => <Text key={note} mt="1" color="#a34258" fontWeight="600">{note}</Text>)}
+                        </Box>
+                      )}
 
                       {hasTemplate ? (
                         <Box border="1px solid #e1e9e6" borderRadius="10px" overflow="hidden">
@@ -643,6 +703,14 @@ value={rangeEnd}
             </Flex>
           </Box>
         </Flex>
+      )}
+
+      {entryReceipt && pickingFor && (
+        <MachineResultPicker
+          patient={`${entryReceipt.patient.name} (${entryReceipt.receiptNumber})`}
+          onPick={(result) => pickMachineResult(pickingFor, result)}
+          onClose={() => setPickingFor(null)}
+        />
       )}
     </Box>
   );

@@ -106,6 +106,8 @@ model User {
   labSuppliesSent          LabInventorySupply[]      @relation("LabSupplySentBy")
   labSuppliesClosed        LabInventorySupply[]      @relation("LabSupplyClosedBy")
   labInventoryMovements    LabInventoryMovement[]
+  labMachines              LabMachine[]
+  labMachineResultsUsed    LabMachineResult[]
 
   @@map("users")
 }
@@ -346,6 +348,7 @@ model DiagnosticReceiptItem {
   resultUploadedBy   User?                 @relation(fields: [resultUploadedById], references: [id])
   resultValues       DiagnosticResultValue[]
   labInventoryUsed   LabInventoryMovement[]
+  machineResults     LabMachineResult[]
 
   @@map("diagnostic_receipt_items")
 }
@@ -1283,4 +1286,52 @@ model LabTestInventory {
   @@unique([catalogItemId, itemId])
   @@index([itemId])
   @@map("lab_test_inventory")
+}
+
+// A laboratory machine (the CBC analyser) whose results come in through the connector on the lab PC (lab-machine/).
+// The connector signs in with a key; only its sha256 is kept.
+model LabMachine {
+  id          Int                @id @default(autoincrement())
+  name        String             @db.VarChar(100)
+  keyHash     String             @unique @map("key_hash") @db.VarChar(64)
+  lastSeenAt  DateTime?          @map("last_seen_at")
+  // What the connector last said about the cable to the machine.
+  statusText  String?            @map("status_text") @db.VarChar(255)
+  createdById Int                @map("created_by_id")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  createdBy   User               @relation(fields: [createdById], references: [id])
+  results     LabMachineResult[]
+
+  @@index([createdById])
+  @@map("lab_machines")
+}
+
+// One message from a machine, exactly as received (raw) and as read (valuesJson). kind: RESULT | QC | UNREAD.
+// status: NEW -> USED (saved as the result of receiptItem) or IGNORED. See lib/cbc-machine.ts.
+model LabMachineResult {
+  id            Int                    @id @default(autoincrement())
+  machineId     Int                    @map("machine_id")
+  // Machine + content, so a message sent twice is kept once.
+  messageHash   String                 @unique @map("message_hash") @db.VarChar(64)
+  kind          String                 @db.VarChar(10)
+  status        String                 @default("NEW") @db.VarChar(10)
+  sampleId      String?                @map("sample_id") @db.VarChar(60)
+  patientName   String?                @map("patient_name") @db.VarChar(150)
+  // By the machine's own clock.
+  measuredAt    DateTime?              @map("measured_at")
+  valuesJson    String                 @map("values_json") @db.Text
+  raw           String                 @db.LongText
+  receivedAt    DateTime               @default(now()) @map("received_at")
+  receiptItemId Int?                   @map("receipt_item_id")
+  usedById      Int?                   @map("used_by_id")
+  usedAt        DateTime?              @map("used_at")
+  machine       LabMachine             @relation(fields: [machineId], references: [id])
+  receiptItem   DiagnosticReceiptItem? @relation(fields: [receiptItemId], references: [id])
+  usedBy        User?                  @relation(fields: [usedById], references: [id])
+
+  @@index([machineId])
+  @@index([status, receivedAt])
+  @@index([receiptItemId])
+  @@index([usedById])
+  @@map("lab_machine_results")
 }
