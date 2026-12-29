@@ -16,7 +16,7 @@ import { SearchBox, matchesSearch, searchFilterLabel } from "../../search-box";
 import { DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, formatNumber, ink, money, series, status } from "../../dashboard-ui";
 
 // The store counter's end of duty, the same as the front desk's: the cash in this login's drawer since their last
-// closing (lib/store-drawer.ts) is handed to management, who confirms it on the Cash received page. Some cash may
+// closing (lib/store-drawer.ts) is handed to the Store Admin (management while there is none), who confirms it on the Cash received page. Some cash may
 // be kept as change; it becomes the opening cash of the next period. The hand-over can't exceed the cash in hand.
 
 type Drawer = {
@@ -31,17 +31,19 @@ type Drawer = {
 };
 type SupplierPaymentRow = { id: number; supplierName: string; amount: number; method: string; note: string | null; createdAt: string };
 // Every figure of the handover slip comes with the row, so "Print slip" can print it again.
+type Receiver = "STORE_ADMIN" | "MANAGEMENT";
 type ClosingRow = HandoverSlipData & { countedCash: number; difference: number; status: string; receivedAt: string | null; receivedAmount: number | null };
 type LegacyClosing = { closingDate: string; expectedCash: number; countedCash: number; difference: number; note: string | null; closedBy: string };
-type PageData = { drawer: Drawer; supplierPayments: SupplierPaymentRow[]; closings: ClosingRow[]; legacy: LegacyClosing[] };
-type SavedClosing = Drawer & { id: number; operator: string; periodStart: string; closedAt: string; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
+type PageData = { drawer: Drawer; handoverTo: Receiver; supplierPayments: SupplierPaymentRow[]; closings: ClosingRow[]; legacy: LegacyClosing[] };
+type SavedClosing = Drawer & { id: number; handoverTo: Receiver; operator: string; periodStart: string; closedAt: string; countedCash: number; handedOver: number; keptCash: number; difference: number; note: string | null };
 
 const stamp = (value: string) => {
   const at = new Date(value);
   return `${at.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" })} ${at.toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}`;
 };
-// CANCELLED: management cancelled the handover and the cash came back into this drawer.
-const statusLabel = (status: string) => (status === "RECEIVED" ? "Received" : status === "CANCELLED" ? "Cancelled (cash back in drawer)" : "Waiting for management");
+// CANCELLED: the receiver cancelled the handover and the cash came back into this drawer.
+const receiverName = (to?: Receiver) => (to === "STORE_ADMIN" ? "the store admin" : "management");
+const statusLabel = (status: string, to?: Receiver) => (status === "RECEIVED" ? "Received" : status === "CANCELLED" ? "Cancelled (cash back in drawer)" : `Waiting for ${receiverName(to)}`);
 const methodLabel = (method: string) => (method === "CASH" ? "Cash · from drawer" : method.replaceAll("_", " ").toLowerCase());
 
 export default function StoreDayClosingPage() {
@@ -78,13 +80,14 @@ export default function StoreDayClosingPage() {
   }, []);
 
   const drawer = data?.drawer;
+  const receiver = receiverName(data?.handoverTo);
   // "My handovers" search: handover #, date/time, status, or an amount (typed with or without commas).
   const shownClosings = (data?.closings ?? []).filter((r) =>
     matchesSearch(handoverSearch, [
       r.id,
       `#${r.id}`,
       stamp(r.closedAt),
-      statusLabel(r.status),
+      statusLabel(r.status, r.handoverTo),
       ...[r.expectedCash, r.handedOver, r.keptCash, r.difference, r.receivedAmount].flatMap((v) => (v === null ? [] : [String(v), formatNumber(v)])),
     ])
   );
@@ -104,8 +107,8 @@ export default function StoreDayClosingPage() {
     const ok = await confirm({
       title: "Close my day?",
       message: keptValue > 0
-        ? `You are handing PKR ${formatNumber(handOverValue)} to management and keeping PKR ${formatNumber(keptValue)} in your drawer. Your next period starts with PKR ${formatNumber(keptValue)} cash in hand. This cannot be undone.`
-        : `You are handing PKR ${formatNumber(handOverValue)} to management. Your cash in hand becomes 0 and a new period starts. This cannot be undone.`,
+        ? `You are handing PKR ${formatNumber(handOverValue)} to ${receiver} and keeping PKR ${formatNumber(keptValue)} in your drawer. Your next period starts with PKR ${formatNumber(keptValue)} cash in hand. This cannot be undone.`
+        : `You are handing PKR ${formatNumber(handOverValue)} to ${receiver}. Your cash in hand becomes 0 and a new period starts. This cannot be undone.`,
       confirmLabel: "Close and hand over",
     });
     if (!ok) return;
@@ -123,7 +126,7 @@ export default function StoreDayClosingPage() {
         return;
       }
       const saved = body.closing as SavedClosing;
-      toast.success("Day closed. Hand the cash and the slip to management.");
+      toast.success(`Day closed. Hand the cash and the slip to ${receiverName(saved.handoverTo)}.`);
       setHandOver("");
       setNote("");
       await reload();
@@ -183,7 +186,7 @@ export default function StoreDayClosingPage() {
               )}
             </Box>
 
-            <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to management</Text>
+            <Text fontSize="sm" fontWeight="700" mb="1">Cash to hand over to {receiver}</Text>
             <Input
               type="number"
               min="0"
@@ -205,7 +208,7 @@ export default function StoreDayClosingPage() {
                     : "Leave empty to hand over everything. Enter less to keep change in your drawer."}
             </Text>
             <Text fontSize="sm" fontWeight="700" mb="1">Note (optional)</Text>
-            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. anything management should know" mb="4" bg="white" />
+            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder={`e.g. anything ${receiver} should know`} mb="4" bg="white" />
             <Button bg={status.good} color="white" _hover={{ bg: "#17703d" }} onClick={() => void closeDay()} disabled={closing || !drawer || handOverInvalid}>
               <FontAwesomeIcon icon={faVault} />
               &nbsp; {closing ? "Closing…" : "Close my day and hand over"}
@@ -251,7 +254,7 @@ export default function StoreDayClosingPage() {
                       { label: "Closings", value: String(rows.length) },
                       // A cancelled handover's cash came back into the drawer, so it is not added up.
                       { label: "Handed over", value: `PKR ${pdfMoney(rows.filter((r) => r.status !== "CANCELLED").reduce((sum, r) => sum + r.handedOver, 0))}` },
-                      { label: "Waiting for management", value: String(rows.filter((r) => r.status === "PENDING").length) },
+                      { label: `Waiting for ${receiver}`, value: String(rows.filter((r) => r.status === "PENDING").length) },
                     ],
                     sections: [{
                       columns: [pdfNum("#"), pdfCol("Closed at"), pdfNum("Expected"), pdfNum("Handed over"), pdfNum("Kept"), pdfNum("Difference"), pdfCol("Status")],
@@ -262,7 +265,7 @@ export default function StoreDayClosingPage() {
                         pdfMoney(r.handedOver),
                         r.keptCash ? pdfMoney(r.keptCash) : "",
                         pdfMoney(r.difference),
-                        r.status === "RECEIVED" ? `${statusLabel(r.status)}${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : statusLabel(r.status),
+                        r.status === "RECEIVED" ? `${statusLabel(r.status, r.handoverTo)}${r.receivedAmount !== null && Math.abs(r.receivedAmount - r.handedOver) > 0.005 ? ` (PKR ${pdfMoney(r.receivedAmount)})` : ""}` : statusLabel(r.status, r.handoverTo),
                       ]),
                       totals: ["", "Total", pdfMoney(rows.reduce((s, r) => s + r.expectedCash, 0)), pdfMoney(rows.filter((r) => r.status !== "CANCELLED").reduce((s, r) => s + r.handedOver, 0)), pdfMoney(rows.reduce((s, r) => s + r.keptCash, 0)), pdfMoney(rows.reduce((s, r) => s + r.difference, 0)), ""],
                     }],
@@ -313,11 +316,11 @@ export default function StoreDayClosingPage() {
                           borderRadius="full"
                           px="2"
                         >
-                          {statusLabel(row.status)}
+                          {statusLabel(row.status, row.handoverTo)}
                         </Badge>
                       </Table.Cell>
                       <Table.Cell textAlign="right" pr={{ base: "4", md: "5" }}>
-                        {/* A lost slip can be printed again, with what management received. */}
+                        {/* A lost slip can be printed again, with what the receiver did. */}
                         <Button size="xs" variant="outline" borderColor="#c8dad5" onClick={() => printHandoverSlip(clinicName, "STORE", row, true)}>
                           <FontAwesomeIcon icon={faPrint} />
                           &nbsp;Print slip

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser, hashPassword } from "../../../lib/auth";
 import { db } from "../../../lib/db";
 
-const roles = ["OPERATOR", "MANAGEMENT", "LAB", "MEDICAL_STORE"] as const;
+const roles = ["OPERATOR", "MANAGEMENT", "LAB", "MEDICAL_STORE", "STORE_ADMIN"] as const;
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 export async function GET() {

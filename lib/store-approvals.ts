@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { toDateColumnBoundary } from "./date-range";
 import { setLatestSalePrice } from "./medicine-sale-price";
+import { storeWalletBalance } from "./store-wallet";
 
 // Corrections to the medical store's own records that only take effect once management approves them
 // (Approvals page, "Store" tab). The store operator asks for the change on the Purchase, Purchase returns or
@@ -439,6 +440,11 @@ async function applySupplierPaymentEdit(tx: Tx, paymentId: number, before: Suppl
   const now = await supplierPaymentSnapshot(tx, paymentId);
   if (!now) throw new ApprovalError("The supplier payment no longer exists.");
   if (!paymentUnchanged(before, now)) throw new ApprovalError(STALE);
+  // A payment the Store Admin or management made came out of the store wallet, so a higher amount must still be covered by it.
+  const payer = await tx.supplierPayment.findUnique({ where: { id: paymentId }, select: { createdBy: { select: { role: true } } } });
+  if (payer && payer.createdBy.role !== "MEDICAL_STORE" && changes.amount - now.amount > (await storeWalletBalance(tx)) + 0.005) {
+    throw new ApprovalError("The store wallet does not have enough money for the higher amount.");
+  }
 
   // Same date handling as recording a payment (app/api/medical-store/supplier-payments).
   const paidOn = toDateColumnBoundary(new Date(`${changes.paidOn}T00:00:00`));

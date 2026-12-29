@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../../lib/auth";
+import { canUseStore } from "../../../../../../lib/roles";
 import { db } from "../../../../../../lib/db";
 import { withCumulativeFactors } from "../../../../../../lib/medical-store-packaging";
 import { batchSalePrice, perBaseUnit, setLatestSalePrice, unitsInLevel } from "../../../../../../lib/medicine-sale-price";
@@ -9,7 +10,7 @@ import { batchSalePrice, perBaseUnit, setLatestSalePrice, unitsInLevel } from ".
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (user.role !== "MEDICAL_STORE" && user.role !== "MANAGEMENT") return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const batchId = Number((await context.params).id);
   if (!Number.isInteger(batchId)) return NextResponse.json({ error: "Invalid batch." }, { status: 400 });

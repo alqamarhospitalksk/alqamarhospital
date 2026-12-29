@@ -3,12 +3,13 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { storeDrawerSummary } from "../../../../lib/store-drawer";
+import { storeHandoverReceiver } from "../../../../lib/store-wallet";
 import { closingHistoryRow, readHandoverForm } from "../../../../lib/drawer-closing";
 
 // The store counter's end of duty, the same as the front desk's: each store login hands the cash in their drawer
-// (since their own last closing) to management, keeping some as change if they like, never more than their cash
-// in hand. Management
-// confirms it on the Cash received page (/handovers), and only then does it go into the admin wallet. The closing
+// (since their own last closing) to the Store Admin (management while there is none), keeping some as change if they like, never more than their cash
+// in hand. The receiver confirms it on the Cash received page (/handovers), and only then does it go into the store
+// wallet, whoever received it. The closing
 // is an OperatorDayClosing row like the front desk's, with the suppliers paid in supplierCashPaid.
 // Nothing here is income or expense: the sales and supplier payments are already recorded.
 
@@ -19,8 +20,8 @@ export async function GET() {
   if (denied) return denied;
 
   const drawer = await storeDrawerSummary(user.id);
-  const [closings, supplierPayments, legacy] = await Promise.all([
-    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 30, include: { receivedBy: { select: { name: true, username: true } } } }),
+  const [closings, supplierPayments, legacy, handoverTo] = await Promise.all([
+    db.operatorDayClosing.findMany({ where: { operatorId: user.id }, orderBy: { closedAt: "desc" }, take: 30, include: { receivedBy: { select: { name: true, username: true, role: true } } } }),
     // Every supplier this login paid in the current period; only the cash ones came out of the drawer.
     db.supplierPayment.findMany({
       where: { createdById: user.id, createdAt: { gt: drawer.since, lte: drawer.until } },
@@ -29,13 +30,15 @@ export async function GET() {
     }),
     // Day closings from before the store handed cash to management (read only, for the record).
     db.medicineDayClosing.findMany({ orderBy: { closingDate: "desc" }, take: 30, include: { closedBy: { select: { username: true } } } }),
+    storeHandoverReceiver(),
   ]);
 
   return NextResponse.json({
     drawer,
+    handoverTo,
     supplierPayments: supplierPayments.map((p) => ({ id: p.id, supplierName: p.supplier.name, amount: Number(p.amount), method: p.method, note: p.note, createdAt: p.createdAt })),
     // With every figure of the slip, so a lost handover slip can be printed again.
-    closings: closings.map((row) => ({ ...closingHistoryRow(row), operator: user.name || user.username })),
+    closings: closings.map((row) => ({ ...closingHistoryRow(row), operator: user.name || user.username, handoverTo: row.receivedBy ? (row.receivedBy.role === "STORE_ADMIN" ? "STORE_ADMIN" : "MANAGEMENT") : handoverTo })),
     legacy: legacy.map((c) => ({
       closingDate: c.closingDate,
       expectedCash: Number(c.expectedCash),
@@ -91,6 +94,7 @@ export async function POST(request: Request) {
     closing: {
       id: closing.id,
       operator: user.name || user.username,
+      handoverTo: await storeHandoverReceiver(),
       periodStart: closing.periodStart,
       closedAt: closing.closedAt,
       openingCash: summary.openingCash,

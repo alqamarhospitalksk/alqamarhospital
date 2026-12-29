@@ -2,25 +2,30 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
 import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
+import { handoverScope } from "../../../../lib/store-wallet";
 
-// Management's list of cash the front desk and the medical store have handed over, newest first. `?status=PENDING` shows only
+// The cash handed over to the signed-in role, newest first: the front desk's to management, the medical store's to the
+// Store Admin (or to management while there is no Store Admin; lib/store-wallet.ts handoverScope). `?status=PENDING` shows only
 // what has not been confirmed yet.
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["MANAGEMENT"]);
+  const denied = roleError(user, ["MANAGEMENT", "STORE_ADMIN"]);
   if (denied) return denied;
 
   const status = new URL(request.url).searchParams.get("status");
+  const scope = await handoverScope(user.role);
   const rows = await db.operatorDayClosing.findMany({
-    where: status === "PENDING" || status === "RECEIVED" ? { status } : undefined,
+    where: { AND: [scope, status === "PENDING" || status === "RECEIVED" ? { status } : {}] },
     orderBy: { id: "desc" },
     take: 300,
     include: { operator: { select: { name: true, username: true, role: true } }, receivedBy: { select: { name: true, username: true } } },
   });
-  const pending = await db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } });
+  const pending = await db.operatorDayClosing.aggregate({ where: { AND: [scope, { status: "PENDING" }] }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } });
 
   return NextResponse.json({
+    // STORE: the viewer only receives the store's cash. (Store cash always goes into the store wallet.)
+    wallet: user.role === "STORE_ADMIN" ? "STORE" : "ADMIN",
     pendingCount: pending._count._all,
     // Cash still to come to management: what was counted, less what the operators kept in their drawers.
     pendingCash: Number(pending._sum.countedCash ?? 0) - Number(pending._sum.keptCash ?? 0),

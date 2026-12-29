@@ -1,17 +1,14 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
-
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   // Purchase / Purchase Return pickers only ever want active suppliers (you can't buy from
   // a deactivated one); the Suppliers admin page passes this to also see & reactivate inactive ones.
@@ -26,7 +23,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
   const name = text(body?.name);

@@ -82,7 +82,7 @@ type PayoutTransaction = {
 };
 
 const payoutCategories = ["DOCTOR_PAYOUT", "SALARY"];
-const roleLabels: Record<string, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store" };
+const roleLabels: Record<string, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store Operator", STORE_ADMIN: "Medical Store Admin" };
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour: "numeric", minute: "2-digit" });
 const emptyPayout = {
   category: "DOCTOR_PAYOUT",

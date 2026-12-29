@@ -10,8 +10,9 @@ import { usePolling } from "../use-polling";
 import { Segmented, DashboardBody, DashboardHeader, EmptyState, KpiTile, Money, Panel, ink, money, series, status } from "../dashboard-ui";
 import { TablePdfButton, pdfCol, pdfMoney, pdfNum } from "../table-pdf";
 
-// Management's side of the counters' day close (front desk and medical store): confirm that the cash handed over
-// was received. Only then does it go into the admin wallet (lib/admin-wallet.ts). Nothing here is income or
+// The receiver's side of the counters' day close: confirm that the cash handed over was received. Management receives
+// the front desk's, into the admin wallet (lib/admin-wallet.ts); the Store Admin the medical store's, into the store
+// wallet (lib/store-wallet.ts). Without a Store Admin, management receives the store's too (still into the store wallet). Nothing here is income or
 // expense: the money is already in the ledger as payments, doctor payouts and supplier payments.
 // A pending handover can be cancelled instead (with a reason): the cash goes back into the closer's drawer.
 
@@ -40,7 +41,7 @@ type Handover = {
   // For a CANCELLED handover the received* fields hold who cancelled it, when, and the reason.
   receivedNote: string | null;
 };
-type PageData = { pendingCount: number; pendingCash: number; handovers: Handover[] };
+type PageData = { wallet: "ADMIN" | "STORE"; pendingCount: number; pendingCash: number; handovers: Handover[] };
 
 const statusLabel = (value: string) => (value === "RECEIVED" ? "Received" : value === "CANCELLED" ? "Cancelled" : "Pending");
 
@@ -130,12 +131,16 @@ export default function HandoversPage() {
     }
   }
 
+  const forStore = data?.wallet === "STORE";
+
   return (
     <Box minH="100%" bg="#eef2f0" color={ink.primary}>
       <DashboardHeader
-        eyebrow="Finance"
+        eyebrow={forStore ? "Medical store" : "Finance"}
         title="Cash received"
-        subtitle="Cash the front desk and the medical store handed over at the end of duty. Confirm it when you receive it; it then goes into the admin wallet."
+        subtitle={forStore
+          ? "Cash the store operators handed over at the end of duty. Confirm it when you receive it; it then goes into the store wallet."
+          : "Cash handed over at the end of duty. Confirm it when you receive it; it then goes into the admin wallet. Medical store cash always goes into the store wallet, and the Store Admin receives it when there is one."}
         actions={<RefreshButton onRefresh={() => reload()} />}
       />
       <DashboardBody>
@@ -348,7 +353,7 @@ export default function HandoversPage() {
                 <Flex justify="space-between" fontSize="sm" mb="1"><Text color={ink.secondary}>Remaining in drawer</Text><Text fontWeight="700">{money(cancelling.keptCash)}</Text></Flex>
               )}
               <Text fontSize="sm" color={ink.secondary} mt="3" mb="4" lineHeight="1.6">
-                Nothing goes into the admin wallet. {cancelling.operator}&apos;s day stays open from {stamp(cancelling.periodStart)}, so this
+                Nothing goes into the {cancelling.counter === "STORE" ? "store" : "admin"} wallet. {cancelling.operator}&apos;s day stays open from {stamp(cancelling.periodStart)}, so this
                 cash is back in their hand and they close again later. Only their latest handover can be cancelled.
               </Text>
               <Text fontSize="sm" fontWeight="700" mb="1">Reason (required)</Text>

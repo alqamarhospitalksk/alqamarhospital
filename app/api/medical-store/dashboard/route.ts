@@ -1,17 +1,15 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { creditOwed, round2 } from "../../../../lib/admission";
 import { storeDrawerSummary } from "../../../../lib/store-drawer";
+import { storeOperatorBalances, storeWalletBalance } from "../../../../lib/store-wallet";
 import { resolveCounterPeriod } from "../../../../lib/dashboard-period";
-
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
 
 // The four money cards at the top are the store login's own, for the chosen period (?period=shift|today|yesterday|
 // week|custom&from=&to=, as on the front desk): what they collected, paid to suppliers and gave as discount, and the
-// cash in their drawer right now (lib/store-drawer.ts). Management looking at this page sees the whole store.
+// cash in their drawer right now (lib/store-drawer.ts). The Store Admin and management see the whole store.
 async function counterFigures(user: { id: number; role: string }, params: URLSearchParams, now: Date) {
   const ownOnly = user.role === "MEDICAL_STORE";
   const drawers = ownOnly
@@ -19,7 +17,7 @@ async function counterFigures(user: { id: number; role: string }, params: URLSea
     : await db.user
         .findMany({ where: { role: "MEDICAL_STORE", active: true }, select: { id: true } })
         .then((users) => Promise.all(users.map((u) => storeDrawerSummary(u.id, now))));
-  // Management has no drawer of its own, so its "this shift" is today.
+  // The Store Admin and management have no drawer of their own, so their "this shift" is today.
   const shiftStart = ownOnly ? drawers[0].since : new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const period = resolveCounterPeriod(params, now, shiftStart);
   if ("error" in period) return period;
@@ -51,7 +49,7 @@ async function counterFigures(user: { id: number; role: string }, params: URLSea
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const now = new Date();
   const counter = await counterFigures(user, new URL(request.url).searchParams, now);
@@ -166,7 +164,13 @@ export async function GET(request: Request) {
     { ok: 0, lowStock: 0, expiringSoon: 0, expired: 0 }
   );
 
+  // The Store Admin also sees the wallet and the cash each operator holds.
+  const storeAdmin = user.role === "STORE_ADMIN"
+    ? await Promise.all([storeWalletBalance(), storeOperatorBalances()]).then(([walletBalance, operators]) => ({ walletBalance, operators }))
+    : null;
+
   return NextResponse.json({
+    storeAdmin,
     counter,
     todayRevenue,
     todayRefunds,

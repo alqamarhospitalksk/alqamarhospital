@@ -16,7 +16,7 @@ export default async function Home() {
     redirect("/lab");
   }
 
-  if (user.role === "MEDICAL_STORE") {
+  if (user.role === "MEDICAL_STORE" || user.role === "STORE_ADMIN") {
     redirect("/medical-store");
   }
 

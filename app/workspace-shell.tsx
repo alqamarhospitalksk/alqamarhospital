@@ -11,7 +11,7 @@ import { faBars, faBed, faListCheck, faBedPulse, faBoxesStacked, faBuilding, faC
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
-type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE";
+type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE" | "STORE_ADMIN";
 
 // Grouped by task, in the order staff move through their day. `group` becomes the small section
 // title in the sidebar; a role sees only its own links and only the groups that hold them.
@@ -32,6 +32,7 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Payouts", icon: faFileInvoiceDollar, href: "/payouts", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Cash received", icon: faVault, href: "/handovers", roles: ["MANAGEMENT"], group: "Finance" },
   { label: "Admin wallet", icon: faWallet, href: "/admin-wallet", roles: ["MANAGEMENT"], group: "Finance" },
+  { label: "Store wallet", icon: faWallet, href: "/store-wallet", roles: ["MANAGEMENT"], group: "Finance" },
   // A store login cannot refund more cash than it holds; the customer is then sent to management, who takes
   // the return here and hands the cash back from the admin wallet.
   { label: "Medicine returns", icon: faRotateLeft, href: "/medical-store/returns/sale", roles: ["MANAGEMENT"], group: "Finance" },
@@ -50,26 +51,28 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Lab inventory", icon: faBoxesStacked, href: "/lab/inventory", roles: ["LAB"], group: "Laboratory" },
   { label: "Test & Price Catalog", icon: faFlask, href: "/configuration", roles: ["LAB"], group: "Laboratory" },
   // Medical store
-  { label: "Store dashboard", icon: faGaugeHigh, href: "/medical-store", roles: ["MEDICAL_STORE"], group: "Overview" },
+  { label: "Store dashboard", icon: faGaugeHigh, href: "/medical-store", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Overview" },
+  { label: "Store wallet", icon: faWallet, href: "/store-wallet", roles: ["STORE_ADMIN"], group: "Cash" },
+  { label: "Cash received", icon: faVault, href: "/handovers", roles: ["STORE_ADMIN"], group: "Cash" },
   { label: "Sell medicine", icon: faCashRegister, href: "/medical-store/sell", roles: ["MEDICAL_STORE"], group: "Sales" },
   { label: "Ward patients", icon: faBedPulse, href: "/medical-store/inpatients", roles: ["MEDICAL_STORE"], group: "Sales" },
   { label: "Sale returns", icon: faRotateLeft, href: "/medical-store/returns/sale", roles: ["MEDICAL_STORE"], group: "Sales" },
   { label: "Day closing", icon: faVault, href: "/medical-store/day-closing", roles: ["MEDICAL_STORE"], group: "Sales" },
-  { label: "Medicine catalog", icon: faPrescriptionBottleMedical, href: "/medical-store/catalog", roles: ["MEDICAL_STORE"], group: "Stock" },
+  { label: "Medicine catalog", icon: faPrescriptionBottleMedical, href: "/medical-store/catalog", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Stock" },
   { label: "Stock adjustments", icon: faTriangleExclamation, href: "/medical-store/adjustments", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Stock", icon: faClockRotateLeft, href: "/medical-store/stock", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Expiry tracker", icon: faHourglassHalf, href: "/medical-store/expiry", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Low stock", icon: faCartShopping, href: "/medical-store/reorder", roles: ["MEDICAL_STORE"], group: "Stock" },
-  { label: "Purchase (stock in)", icon: faBoxesStacked, href: "/medical-store/purchase", roles: ["MEDICAL_STORE"], group: "Purchasing" },
-  { label: "Suppliers", icon: faTruckMedical, href: "/medical-store/suppliers", roles: ["MEDICAL_STORE"], group: "Purchasing" },
-  { label: "Supplier payments", icon: faHandHoldingDollar, href: "/medical-store/supplier-payments", roles: ["MEDICAL_STORE"], group: "Purchasing" },
-  { label: "Purchase returns", icon: faRotateLeft, href: "/medical-store/returns/purchase", roles: ["MEDICAL_STORE"], group: "Purchasing" },
-  { label: "Reports", icon: faChartLine, href: "/medical-store/reports", roles: ["MEDICAL_STORE"], group: "Reports" },
+  { label: "Stock", icon: faClockRotateLeft, href: "/medical-store/stock", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Stock" },
+  { label: "Expiry tracker", icon: faHourglassHalf, href: "/medical-store/expiry", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Stock" },
+  { label: "Low stock", icon: faCartShopping, href: "/medical-store/reorder", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Stock" },
+  { label: "Purchase (stock in)", icon: faBoxesStacked, href: "/medical-store/purchase", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Purchasing" },
+  { label: "Suppliers", icon: faTruckMedical, href: "/medical-store/suppliers", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Purchasing" },
+  { label: "Supplier payments", icon: faHandHoldingDollar, href: "/medical-store/supplier-payments", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Purchasing" },
+  { label: "Purchase returns", icon: faRotateLeft, href: "/medical-store/returns/purchase", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Purchasing" },
+  { label: "Reports", icon: faChartLine, href: "/medical-store/reports", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Reports" },
 ];
 
-const roleLabels: Record<Role, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store" };
+const roleLabels: Record<Role, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store Operator", STORE_ADMIN: "Medical Store Admin" };
 // Shown under the hospital name, so each role sees which workspace it is in.
-const roleWorkspace: Record<Role, string> = { OPERATOR: "Front desk", MANAGEMENT: "Management suite", LAB: "Laboratory", MEDICAL_STORE: "Medical store" };
+const roleWorkspace: Record<Role, string> = { OPERATOR: "Front desk", MANAGEMENT: "Management suite", LAB: "Laboratory", MEDICAL_STORE: "Medical store", STORE_ADMIN: "Medical store" };
 
 type User = { id?: number; username: string; name?: string | null; role: Role; mustChangePassword?: boolean };
 type HospitalSettings = { name: string; logoDataUrl?: string | null };
@@ -187,12 +190,15 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   // (never on the login page, where `user` from an earlier session may not be cleared yet).
   usePolling(pollRecentResults, resultsRefreshMs, { enabled: isOperator && pathname !== "/login" });
 
-  // Management sees how many changes are waiting for approval next to the Approvals link.
+  // Management sees how many changes are waiting for approval next to the Approvals link, and how many requests for
+  // money wait next to Store wallet.
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingFunds, setPendingFunds] = useState(0);
   async function pollApprovals() {
     try {
-      const res = await fetch("/api/approvals?status=PENDING&take=1");
+      const [res, funds] = await Promise.all([fetch("/api/approvals?status=PENDING&take=1"), fetch("/api/store-wallet/funds")]);
       if (res.ok) setPendingApprovals((await res.json()).pending ?? 0);
+      if (funds.ok) setPendingFunds((await funds.json()).pending ?? 0);
     } catch { /* ignore */ }
   }
   usePolling(pollApprovals, 60000, { enabled: user?.role === "MANAGEMENT" && pathname !== "/login" });
@@ -370,6 +376,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <Stack gap="0.5">
                 {group.items.map((item) => {
                   const isActive = item.href === activeHref;
+                  const waiting = user?.role !== "MANAGEMENT" ? 0 : item.href === "/approvals" ? pendingApprovals : item.href === "/store-wallet" ? pendingFunds : 0;
                   return (
                     <Button
                       key={item.label}
@@ -396,9 +403,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                       <Text as="span" lineClamp={1} textAlign="left">
                         {item.label}
                       </Text>
-                      {item.href === "/approvals" && pendingApprovals > 0 && (
+                      {waiting > 0 && (
                         <Box as="span" ml="auto" minW="20px" h="20px" px="1.5" borderRadius="full" bg="#f0a63a" color="#1d2b29" fontSize="11px" fontWeight="800" display="inline-flex" alignItems="center" justifyContent="center">
-                          {pendingApprovals}
+                          {waiting}
                         </Box>
                       )}
                     </Button>

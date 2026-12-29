@@ -30,8 +30,10 @@ export default function SupplierPaymentsPage() {
   const [paidOn, setPaidOn] = useState(today);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
-  // The store login's cash in hand (null for management, who pays from the admin wallet): cash payments stop at it.
+  // The store login's cash in hand (null for everyone else): cash payments stop at it.
   const [cashInHand, setCashInHand] = useState<number | null>(null);
+  // The Store Admin and management pay from the store wallet instead, by any method (null for a store login).
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
   // A payment entered wrongly is corrected through management's approval, not changed here.
   const editRequests = useStoreEditRequests("SUPPLIER_PAYMENT_EDIT");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -50,6 +52,7 @@ export default function SupplierPaymentsPage() {
         setSuppliers(data.suppliers ?? []);
         setPayments(data.payments ?? []);
         setCashInHand(typeof data.cashInHand === "number" ? data.cashInHand : null);
+        setWalletBalance(typeof data.walletBalance === "number" ? data.walletBalance : null);
       } else toast.error(data.error ?? "Unable to load supplier balances.");
     } catch {
       toast.error("Unable to reach the clinic server.");
@@ -94,7 +97,10 @@ export default function SupplierPaymentsPage() {
     }
   }
 
-  const cashTooMuch = method === "CASH" && cashInHand !== null && Number(amount) > cashInHand + 0.005;
+  // What this payment may not exceed, and where the money comes from.
+  const available = walletBalance ?? (method === "CASH" ? cashInHand : null);
+  const availableLabel = walletBalance !== null ? "store wallet balance" : "cash in hand";
+  const cashTooMuch = available !== null && Number(amount) > available + 0.005;
   const totalOwed = suppliers.reduce((sum, s) => sum + Math.max(s.balance, 0), 0);
   const totalPaid = suppliers.reduce((sum, s) => sum + s.paid, 0);
   const selected = suppliers.find((s) => String(s.id) === supplierId);
@@ -135,10 +141,10 @@ export default function SupplierPaymentsPage() {
             </Box>
             <Box>
               <Text fontSize="sm" fontWeight="700" mb="2">Amount (PKR)</Text>
-              <Input type="number" min="0" max={method === "CASH" && cashInHand !== null ? cashInHand : undefined} value={amount} onChange={(e) => setAmount(e.target.value)} />
-              {method === "CASH" && cashInHand !== null && (
+              <Input type="number" min="0" max={available ?? undefined} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              {available !== null && (
                 <Text fontSize="xs" mt="1" color={cashTooMuch ? "#a34258" : "#607d76"} fontWeight={cashTooMuch ? "700" : "500"}>
-                  {cashTooMuch ? `More than your ${money(cashInHand)} cash in hand.` : `Cash in hand: ${money(cashInHand)}`}
+                  {cashTooMuch ? `More than your ${money(available)} ${availableLabel}.` : `${walletBalance !== null ? "Store wallet balance" : "Cash in hand"}: ${money(available)}`}
                 </Text>
               )}
             </Box>

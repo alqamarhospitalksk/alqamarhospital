@@ -12,7 +12,7 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["MANAGEMENT", "MEDICAL_STORE"]);
+  const denied = roleError(user, ["MANAGEMENT", "MEDICAL_STORE", "STORE_ADMIN"]);
   if (denied) return denied;
 
   const id = Number((await context.params).id);

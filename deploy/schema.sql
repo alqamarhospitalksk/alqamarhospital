@@ -4,7 +4,7 @@ CREATE TABLE `users` (
     `name` VARCHAR(150) NULL,
     `username` VARCHAR(80) NOT NULL,
     `password_hash` VARCHAR(255) NOT NULL,
-    `role` ENUM('OPERATOR', 'MANAGEMENT', 'LAB', 'MEDICAL_STORE') NOT NULL,
+    `role` ENUM('OPERATOR', 'MANAGEMENT', 'LAB', 'MEDICAL_STORE', 'STORE_ADMIN') NOT NULL,
     `active` BOOLEAN NOT NULL DEFAULT true,
     `must_change_password` BOOLEAN NOT NULL DEFAULT false,
     `failed_login_count` INTEGER NOT NULL DEFAULT 0,
@@ -966,6 +966,26 @@ CREATE TABLE `lab_test_inventory` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- CreateTable
+CREATE TABLE `store_wallet_funds` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `source` VARCHAR(10) NOT NULL,
+    `amount` DECIMAL(12, 2) NOT NULL,
+    `note` VARCHAR(255) NULL,
+    `status` VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+    `requested_by_id` INTEGER NOT NULL,
+    `requested_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `approved_at` DATETIME(3) NULL,
+    `reviewed_by_id` INTEGER NULL,
+    `reviewed_at` DATETIME(3) NULL,
+    `review_note` VARCHAR(255) NULL,
+
+    INDEX `store_wallet_funds_status_idx`(`status`),
+    INDEX `store_wallet_funds_requested_by_id_idx`(`requested_by_id`),
+    INDEX `store_wallet_funds_reviewed_by_id_idx`(`reviewed_by_id`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 -- AddForeignKey
 ALTER TABLE `patients` ADD CONSTRAINT `patients_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -1308,3 +1328,9 @@ ALTER TABLE `lab_machine_results` ADD CONSTRAINT `lab_machine_results_receipt_it
 
 -- AddForeignKey
 ALTER TABLE `lab_machine_results` ADD CONSTRAINT `lab_machine_results_used_by_id_fkey` FOREIGN KEY (`used_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `store_wallet_funds` ADD CONSTRAINT `store_wallet_funds_requested_by_id_fkey` FOREIGN KEY (`requested_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `store_wallet_funds` ADD CONSTRAINT `store_wallet_funds_reviewed_by_id_fkey` FOREIGN KEY (`reviewed_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;

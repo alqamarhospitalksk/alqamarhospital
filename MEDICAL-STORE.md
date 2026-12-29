@@ -65,7 +65,8 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 
 ### Day Closing — `/medical-store/day-closing`
 - Each store login has its own cash drawer, counted from their last closing (not by calendar day), like the front desk (`lib/store-drawer.ts`): opening cash (kept at the last closing) + cash taken (counter sales and in-patient bills marked paid) − cash handed back (sale returns, edited sales) − suppliers paid in cash + cash suppliers handed back for returned stock.
-- **Close my day**: hand the cash to management (or keep some as change for the next shift; it becomes the opening cash). There is no cash count: the amount handed over may not be more than the cash in hand, which the page and the server both check. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
+- **Who receives it**: the Medical Store Admin while there is an active one otherwise management. Either way it goes into the store wallet.
+- **Close my day**: hand over the cash (or keep some as change for the next shift; it becomes the opening cash). There is no cash count: the amount handed over may not be more than the cash in hand, which the page and the server both check. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
 - The suppliers this login paid in the period are listed; only CASH ones come out of the drawer.
 - **My handovers**: each row shows what management received and has **Print slip**, which prints the handover slip again (marked COPY, with received by/at, or the cancel reason) if the paper one is lost.
 - The drawer never pays out more than it holds: a CASH supplier payment (Supplier Payments page shows the cash in hand) or a cash sale return above the cash in hand is refused.
@@ -75,6 +76,12 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - The four cards on top are the store login's own, for a period (this shift, today, yesterday, this week, custom up to 31 days): gross collected, paid to suppliers, discount given, and cash in hand right now. Management sees the whole store there.
 - The next four cards (in-patients pending, low stock, expiring, expired) and the charts are the same for everyone.
 - The store's profit (gross collected before returns, net balance = the cash left after sale returns and suppliers, cost of medicines sold, profit, margin) is on the management dashboard, and the store's revenue and profit are part of the hospital's gross collected and net revenue there.
+
+### Store Wallet — `/store-wallet` (Medical Store Admin; management can see it)
+- Holds all the store's money, whoever received or paid it, also from before the wallet existed: cash received from operators on **Cash received**, plus money added from the owner (at once) or the admin (after management approves, or given by management directly).
+- Supplier payments by the Store Admin or management come out of it, by any method, and lower what the supplier is owed. They are refused above the balance.
+- **Give to admin**: spare money leaves the store wallet at once and enters the admin wallet when management confirms it.
+- **Balance with each operator**: the cash each store login holds now, and what they handed over that is not received yet.
 
 ### Purchase Returns — `/medical-store/returns/purchase`
 - Pick a supplier, see every batch with remaining stock from that supplier's purchases, enter a return quantity per batch and a reason.
@@ -147,5 +154,6 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 ## 4. Access Control
 
 Every Medical Store page and API route requires the signed-in user's role to be
-`MEDICAL_STORE` or `MANAGEMENT`. Any other role gets a 403 from the API, and the
-Medical Store section is hidden from their navigation entirely.
+`MEDICAL_STORE` (operator), `STORE_ADMIN` or `MANAGEMENT`. Any other role gets a 403 from the API, and the
+Medical Store section is hidden from their navigation entirely. The Store Admin has the stock, purchasing,
+supplier and report side only: selling, returns from customers, stock adjustments and day closing are refused.

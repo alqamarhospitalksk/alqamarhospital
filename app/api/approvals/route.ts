@@ -14,7 +14,7 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["MANAGEMENT", "MEDICAL_STORE"]);
+  const denied = roleError(user, ["MANAGEMENT", "MEDICAL_STORE", "STORE_ADMIN"]);
   if (denied) return denied;
 
   const params = new URL(request.url).searchParams;
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["MEDICAL_STORE", "MANAGEMENT"]);
+  const denied = roleError(user, ["MEDICAL_STORE", "STORE_ADMIN", "MANAGEMENT"]);
   if (denied) return denied;
 
   const body = await request.json().catch(() => null);

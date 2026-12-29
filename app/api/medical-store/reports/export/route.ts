@@ -4,6 +4,7 @@ import { formatDate } from "../../../../../lib/format-date";
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { getCurrentUser } from "../../../../../lib/auth";
+import { canUseStore } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
 import { buildMedicalStoreReport, parseReportRange } from "../../../../../lib/medical-store-report";
 
@@ -17,10 +18,6 @@ const BORDER: Partial<ExcelJS.Borders> = {
   right: { style: "thin", color: { argb: "FFE1E9E6" } },
 };
 const MONEY_FMT = "#,##0.00";
-
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -83,7 +80,7 @@ function addTable(
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const range = parseReportRange(new URL(request.url));
   if (!range) return NextResponse.json({ error: "Enter a valid date range." }, { status: 400 });

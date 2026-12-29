@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../../lib/auth";
 import { roleError } from "../../../../../../lib/roles";
 import { db } from "../../../../../../lib/db";
+import { canReceiveHandover } from "../../../../../../lib/store-wallet";
 
-// Management cancels a handover it has not received (front desk or medical store). The closing stays on record as
+// Management (or the Store Admin, for the store's) cancels a handover it has not received (front desk or medical store). The closing stays on record as
 // CANCELLED and the drawer skips it (lib/operator-drawer.ts drawerOpening), so the closer's period goes on from
 // where it began and all the cash that closing handed over and kept is in their hand again.
 // Only the closer's latest closing can be cancelled: a later closing already started its period from this one, so
@@ -11,7 +12,7 @@ import { db } from "../../../../../../lib/db";
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const denied = roleError(user, ["MANAGEMENT"]);
+  const denied = roleError(user, ["MANAGEMENT", "STORE_ADMIN"]);
   if (denied) return denied;
 
   const { id } = await context.params;
@@ -23,8 +24,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!reason) return NextResponse.json({ error: "Write the reason for cancelling this handover." }, { status: 400 });
   if (reason.length > 500) return NextResponse.json({ error: "The reason can be at most 500 characters." }, { status: 400 });
 
-  const closing = await db.operatorDayClosing.findUnique({ where: { id: closingId }, include: { operator: { select: { name: true, username: true } } } });
+  const closing = await db.operatorDayClosing.findUnique({ where: { id: closingId }, include: { operator: { select: { name: true, username: true, role: true } } } });
   if (!closing) return NextResponse.json({ error: "Handover not found." }, { status: 404 });
+  if (!(await canReceiveHandover(user.role, closing.operator.role))) {
+    return NextResponse.json({ error: closing.operator.role === "MEDICAL_STORE" ? "This store handover is received by the store admin." : "This handover is received by management." }, { status: 403 });
+  }
   if (closing.status !== "PENDING") return NextResponse.json({ error: "Only a handover that has not been received can be cancelled." }, { status: 409 });
 
   const later = await db.operatorDayClosing.findFirst({

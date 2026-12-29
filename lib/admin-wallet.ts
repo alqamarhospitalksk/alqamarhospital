@@ -1,24 +1,28 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { fromPaisa, toPaisa } from "./fixed-assets";
-import { FRONT_DESK_KINDS, STORE_KINDS, counterCashEvents, type CashKind } from "./counter-cash";
+import { buildLedger, type WalletEvent } from "./wallet-ledger";
+import { FRONT_DESK_KINDS, counterCashEvents, type CashKind } from "./counter-cash";
 
 // The admin wallet: the money management holds. Every movement that goes through management's hands is in it,
 // and its balance is simply the sum of these movements (walletEvents), so the Admin wallet page and every check
 // that the wallet can cover a payment always agree.
 //
 // In (credit):
-//  - cash an operator or the store handed over at their day close, once management confirms it (the amount
-//    actually received on the Cash received page);
-//  - cash management itself takes at a counter (OPD, tests, OT, emergency, admissions, the store's sales and
-//    "Mark paid"), and cash a supplier hands management back for returned stock (lib/counter-cash.ts);
+//  - cash the front desk handed over at their day close, once management confirms it (the amount actually
+//    received on the Cash received page);
+//  - cash management itself takes at a counter (OPD, tests, OT, emergency, admissions;
+//    lib/counter-cash.ts);
+//  - spare money the Store Admin hands over, once management confirms it (lib/store-wallet.ts);
 //  - inventory sold (a negative INVENTORY_SALE expense), and money back when an expense is corrected down.
 // Out (debit):
 //  - every expense management records, whatever the method: the Expenses page, doctor and salary payouts
 //    (Payouts, Employees), inventory purchases; and an expense corrected up;
-//  - payments management makes to suppliers, cash management hands back at a counter (slip returns, test
-//    refunds/cancels, medicine returns, sale edits, excess advances), and owner payouts.
-// Not in it: what the front desk or the store pay from their own drawers (doctor payouts at the desk, supplier
+//  - cash management hands back at a counter (slip returns, test refunds/cancels, excess advances), and owner
+//    payouts;
+//  - money given to the store wallet, by management itself or when it approves the Store Admin's request.
+// Not in it: all the medical store's money, also what management itself received or paid for the store before there
+// was a Store Admin. It belongs to the store wallet (lib/store-wallet.ts). Nor what the front desk or the store pay from their own drawers (doctor payouts at the desk, supplier
 // payments by the store), which already makes the cash they hand over smaller; card/bank/online money taken at
 // a counter, which never reaches management's hand; and stock write-offs (no money moves).
 //
@@ -30,15 +34,15 @@ import { FRONT_DESK_KINDS, STORE_KINDS, counterCashEvents, type CashKind } from 
 
 // Expense rows the store's work writes (and their corrections by approvals): the store's drawer, or no money.
 const STORE_EXPENSE_CATEGORIES = ["SUPPLIER_PAYMENT", "SUPPLIER_REFUND", "MEDICAL_STORE_WASTAGE"];
-// Management's own counter work. Its doctor payouts are expenses (below), so the desk-drawer payout kind is left out.
-const MANAGEMENT_COUNTER_KINDS: CashKind[] = [...FRONT_DESK_KINDS.filter((k) => k !== "DOCTOR_PAYOUT"), ...STORE_KINDS];
+// Management's own front desk work (its store work is in the store wallet). Its doctor payouts are expenses (below), so the desk-drawer payout kind is left out.
+const MANAGEMENT_COUNTER_KINDS: CashKind[] = FRONT_DESK_KINDS.filter((k) => k !== "DOCTOR_PAYOUT");
 
 type Client = Prisma.TransactionClient | typeof db;
 
 export type WalletKind =
-  | "HANDOVER" | "COUNTER_CASH" | "COUNTER_REFUND" | "SUPPLIER_PAYMENT" | "SUPPLIER_REFUND"
-  | "OWNER_PAYOUT" | "EXPENSE" | "DOCTOR_PAYOUT" | "SALARY" | "INVENTORY" | "INVENTORY_SALE" | "CORRECTION";
-type Event = { id: string; at: Date; kind: WalletKind; description: string; paisa: number; by: string | null };
+  | "HANDOVER" | "COUNTER_CASH" | "COUNTER_REFUND"
+  | "STORE_FUND" | "FROM_STORE" | "OWNER_PAYOUT" | "EXPENSE" | "DOCTOR_PAYOUT" | "SALARY" | "INVENTORY" | "INVENTORY_SALE" | "CORRECTION";
+type Event = WalletEvent<WalletKind>;
 
 // When the wallet started: the period start of the first day closing (null while no counter has closed yet).
 export async function walletStart(client: Client = db) {
@@ -69,10 +73,10 @@ async function walletEvents(client: Client, until?: Date): Promise<Event[]> {
   const managerIds = managers.map((m) => m.id);
   const managerName = new Map(managers.map((m) => [m.id, m.name || m.username]));
 
-  const [closings, ownerPayouts, expenses, olderExpenses, audits, counter, supplierOther] = await Promise.all([
+  const [closings, ownerPayouts, expenses, olderExpenses, audits, counter, storeFunds] = await Promise.all([
     client.operatorDayClosing.findMany({
-      where: { status: "RECEIVED", ...(before ? { receivedAt: before } : {}) },
-      select: { id: true, receivedAt: true, closedAt: true, receivedAmount: true, operator: { select: { name: true, username: true, role: true } }, receivedBy: { select: { name: true, username: true } } },
+      where: { status: "RECEIVED", operator: { is: { role: { not: "MEDICAL_STORE" } } }, ...(before ? { receivedAt: before } : {}) },
+      select: { id: true, receivedAt: true, closedAt: true, receivedAmount: true, operator: { select: { name: true, username: true } }, receivedBy: { select: { name: true, username: true } } },
     }),
     client.ownerPayout.findMany({ where: before ? { createdAt: before } : {}, select: { id: true, amount: true, note: true, createdAt: true, createdById: true } }),
     // The wallet's expenses: flagged ones, and management's own (not the store's) since the wallet started.
@@ -94,10 +98,7 @@ async function walletEvents(client: Client, until?: Date): Promise<Event[]> {
     client.auditLog.findMany({ where: { entity: "Expense", action: "UPDATE", ...(before ? { createdAt: before } : {}) }, select: { id: true, entityId: true, beforeJson: true, afterJson: true, reason: true, createdAt: true, userId: true }, orderBy: { id: "asc" } }),
     // Management's own counter cash since the wallet started.
     start ? counterCashEvents({ client, userIds: managerIds, since: new Date(start.getTime() - 1), until: until ? new Date(until.getTime() - 1) : null, kinds: MANAGEMENT_COUNTER_KINDS, describe: true }) : Promise.resolve([]),
-    // Supplier payments management makes by card/bank/online also leave the wallet (cash ones are counter events).
-    start
-      ? client.supplierPayment.findMany({ where: { createdById: { in: managerIds }, method: { not: "CASH" }, createdAt: { gte: start, ...(before ?? {}) } }, select: { id: true, amount: true, method: true, createdAt: true, createdById: true, supplier: { select: { name: true } } } })
-      : Promise.resolve([]),
+    client.storeWalletFund.findMany({ where: { source: { in: ["ADMIN", "TO_ADMIN"] }, status: "APPROVED", ...(before ? { approvedAt: before } : {}) }, select: { id: true, source: true, amount: true, note: true, requestedAt: true, approvedAt: true, requestedBy: { select: { name: true, username: true } }, reviewedBy: { select: { name: true, username: true } } } }),
   ]);
 
   const corrections = audits
@@ -114,15 +115,18 @@ async function walletEvents(client: Client, until?: Date): Promise<Event[]> {
 
   const events: Event[] = [];
   for (const c of closings) {
-    const counterName = c.operator.role === "MEDICAL_STORE" ? "medical store" : "front desk";
-    events.push({ id: `H${c.id}`, at: c.receivedAt ?? c.closedAt, kind: "HANDOVER", description: `Cash received from ${nameOf(c.operator)} (${counterName}), closing #${c.id}`, paisa: toPaisa(c.receivedAmount ?? 0), by: nameOf(c.receivedBy) });
+    events.push({ id: `H${c.id}`, at: c.receivedAt ?? c.closedAt, kind: "HANDOVER", description: `Cash received from ${nameOf(c.operator)} (front desk), closing #${c.id}`, paisa: toPaisa(c.receivedAmount ?? 0), by: nameOf(c.receivedBy) });
   }
   for (const e of counter) {
-    const kind: WalletKind = e.kind === "SUPPLIER_PAID" ? "SUPPLIER_PAYMENT" : e.kind === "SUPPLIER_BACK" ? "SUPPLIER_REFUND" : e.paisa >= 0 ? "COUNTER_CASH" : "COUNTER_REFUND";
+    const kind: WalletKind = e.paisa >= 0 ? "COUNTER_CASH" : "COUNTER_REFUND";
     events.push({ id: `K${e.kind}${e.id}`, at: e.at, kind, description: `${e.label} (cash, by management at the counter)`, paisa: e.paisa, by: managerName.get(e.userId) ?? null });
   }
-  for (const s of supplierOther) {
-    events.push({ id: `SPX${s.id}`, at: s.createdAt, kind: "SUPPLIER_PAYMENT", description: `Paid to supplier ${s.supplier.name} (${s.method.toLowerCase().replaceAll("_", " ")})`, paisa: -toPaisa(s.amount), by: managerName.get(s.createdById) ?? null });
+  for (const f of storeFunds) {
+    if (f.source === "TO_ADMIN") {
+      events.push({ id: `SF${f.id}`, at: f.approvedAt ?? f.requestedAt, kind: "FROM_STORE", description: `Received from the store wallet, given by ${nameOf(f.requestedBy)} (#${f.id})${f.note ? `: ${f.note}` : ""}`, paisa: toPaisa(f.amount), by: nameOf(f.reviewedBy) });
+      continue;
+    }
+    events.push({ id: `SF${f.id}`, at: f.approvedAt ?? f.requestedAt, kind: "STORE_FUND", description: `Given to the store wallet (#${f.id})${f.note ? `: ${f.note}` : ""}`, paisa: -toPaisa(f.amount), by: nameOf(f.reviewedBy) });
   }
   for (const p of ownerPayouts) {
     events.push({ id: `O${p.id}`, at: p.createdAt, kind: "OWNER_PAYOUT", description: `Paid to owner${p.note ? `: ${p.note}` : ""}`, paisa: -toPaisa(p.amount), by: p.createdById ? managerName.get(p.createdById) ?? null : null });
@@ -162,8 +166,10 @@ export async function adminWallet(client: Client = db) {
   return {
     // Cash handed over by the counters and received.
     received: fromPaisa(sumKinds(events, ["HANDOVER"])),
-    // Management's own counter cash, less what it handed back or paid suppliers.
-    counterNet: fromPaisa(sumKinds(events, ["COUNTER_CASH", "COUNTER_REFUND", "SUPPLIER_PAYMENT", "SUPPLIER_REFUND"])),
+    // Management's own counter cash, less what it handed back.
+    counterNet: fromPaisa(sumKinds(events, ["COUNTER_CASH", "COUNTER_REFUND"])),
+    // Given to the store wallet, less what the Store Admin gave back.
+    givenToStore: fromPaisa(-sumKinds(events, ["STORE_FUND", "FROM_STORE"])),
     paidToOwner: fromPaisa(-sumKinds(events, ["OWNER_PAYOUT"])),
     // Inventory bought less inventory sold.
     inventoryNet: fromPaisa(-sumKinds(events, ["INVENTORY", "INVENTORY_SALE"])),
@@ -177,38 +183,5 @@ export async function adminWallet(client: Client = db) {
 // balance before the first, and the totals in and out.
 export async function walletLedger(since: Date, until: Date) {
   const [events, wallet] = await Promise.all([walletEvents(db, until), adminWallet()]);
-  let running = 0;
-  let opening = 0;
-  let creditPaisa = 0;
-  let debitPaisa = 0;
-  const rows: { id: string; at: Date; kind: WalletKind; description: string; credit: number; debit: number; balance: number; by: string | null }[] = [];
-  for (const event of events) {
-    running += event.paisa;
-    if (event.at < since) {
-      opening = running;
-      continue;
-    }
-    if (event.paisa === 0) continue;
-    if (event.paisa > 0) creditPaisa += event.paisa;
-    else debitPaisa -= event.paisa;
-    rows.push({
-      id: event.id,
-      at: event.at,
-      kind: event.kind,
-      description: event.description,
-      credit: event.paisa > 0 ? fromPaisa(event.paisa) : 0,
-      debit: event.paisa < 0 ? fromPaisa(-event.paisa) : 0,
-      balance: fromPaisa(running),
-      by: event.by,
-    });
-  }
-  return {
-    opening: fromPaisa(opening),
-    totalCredit: fromPaisa(creditPaisa),
-    totalDebit: fromPaisa(debitPaisa),
-    closing: fromPaisa(running),
-    // The wallet right now (the same figure as the dashboard card), whatever range is shown.
-    currentBalance: wallet.balance,
-    rows,
-  };
+  return buildLedger(events, since, wallet.balance);
 }

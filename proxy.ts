@@ -27,5 +27,6 @@ export const config = {
     "/users/:path*",
     "/approvals/:path*",
     "/admin-wallet/:path*",
+    "/store-wallet/:path*",
   ],
 };

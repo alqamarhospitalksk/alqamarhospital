@@ -45,6 +45,7 @@ function matches(batch: Batch, filter: Filter) {
 export default function ExpiryTrackerPage() {
   const router = useRouter();
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [canWriteOff, setCanWriteOff] = useState(false);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("30");
   const [search, setSearch] = useState("");
@@ -56,8 +57,10 @@ export default function ExpiryTrackerPage() {
     try {
       const res = await fetch("/api/medical-store/expiry");
       const data = await res.json();
-      if (res.ok) setBatches(data.batches ?? []);
-      else toast.error(data.error ?? "Unable to load expiry data.");
+      if (res.ok) {
+        setBatches(data.batches ?? []);
+        setCanWriteOff(Boolean(data.canWriteOff));
+      } else toast.error(data.error ?? "Unable to load expiry data.");
     } catch {
       toast.error("Unable to reach the clinic server.");
     } finally {
@@ -231,9 +234,11 @@ export default function ExpiryTrackerPage() {
                           <Button size="xs" variant="outline" borderColor="#c8dad5" color="#126b68" onClick={() => router.push(`/medical-store/returns/purchase?supplierId=${b.supplierId}`)}>
                             Return to supplier
                           </Button>
-                          <Button size="xs" bg="#a34258" color="white" _hover={{ bg: "#8a3549" }} loading={writingOffId === b.batchId} onClick={() => confirmWriteOff(b)}>
-                            Write off
-                          </Button>
+                          {canWriteOff && (
+                            <Button size="xs" bg="#a34258" color="white" _hover={{ bg: "#8a3549" }} loading={writingOffId === b.batchId} onClick={() => confirmWriteOff(b)}>
+                              Write off
+                            </Button>
+                          )}
                         </HStack>
                       </Table.Cell>
                     </Table.Row>

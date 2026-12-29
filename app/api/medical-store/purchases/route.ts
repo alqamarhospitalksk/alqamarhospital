@@ -1,16 +1,13 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
 import { withCumulativeFactors } from "../../../../lib/medical-store-packaging";
 import { batchSalePrice, perBaseUnit, setLatestSalePrice, unitsInLevel } from "../../../../lib/medicine-sale-price";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
-
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
 
 type PurchaseLine = {
   lineTotalCost: number;
@@ -29,7 +26,7 @@ type PurchaseLine = {
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   // Recent Purchases search: purchase number, supplier, or a medicine (brand or generic) or batch number on it.
   // It looks through every purchase, not only the latest 50. MySQL's collation makes it case-insensitive.
@@ -82,7 +79,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
   const supplierId = Number(body?.supplierId);

@@ -6,10 +6,10 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faKey, faUser } from "@fortawesome/free-solid-svg-icons";
 import { toast } from "react-toastify";
 
-type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE";
+type Role = "OPERATOR" | "MANAGEMENT" | "LAB" | "MEDICAL_STORE" | "STORE_ADMIN";
 type Me = { id: number; username: string; name: string | null; role: Role };
 
-const roleLabels: Record<Role, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store" };
+const roleLabels: Record<Role, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store Operator", STORE_ADMIN: "Medical Store Admin" };
 
 export default function ProfilePage() {
   const [me, setMe] = useState<Me | null>(null);

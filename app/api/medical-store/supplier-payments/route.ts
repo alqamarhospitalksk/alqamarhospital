@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { toDateColumnBoundary } from "../../../../lib/date-range";
 import { pkr, storeCashInHand } from "../../../../lib/store-drawer";
+import { storeWalletBalance } from "../../../../lib/store-wallet";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const methods = ["CASH", "CARD", "BANK_TRANSFER", "ONLINE"];
 
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
-
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
-  const [suppliers, payments, cashInHand] = await Promise.all([
+  const [suppliers, payments, cashInHand, walletBalance] = await Promise.all([
     db.supplier.findMany({
       orderBy: { name: "asc" },
       include: {
@@ -30,12 +28,14 @@ export async function GET() {
       take: 100,
       include: { supplier: { select: { name: true } }, createdBy: { select: { username: true } } },
     }),
-    // Only a store login pays from a drawer; management pays from the admin wallet (null = no drawer limit).
+    // Only a store login pays from a drawer; the Store Admin and management pay from the store wallet.
     user.role === "MEDICAL_STORE" ? storeCashInHand(user.id) : Promise.resolve(null),
+    user.role === "MEDICAL_STORE" ? Promise.resolve(null) : storeWalletBalance(),
   ]);
 
   return NextResponse.json({
     cashInHand,
+    walletBalance,
     suppliers: suppliers.map((s) => {
       const purchased = s.purchases.reduce((sum, p) => sum + Number(p.totalCost), 0);
       const paid = s.payments.reduce((sum, p) => sum + Number(p.amount), 0);
@@ -67,7 +67,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
   const supplierId = Number(body?.supplierId);
@@ -85,11 +85,12 @@ export async function POST(request: Request) {
   const paidOn = toDateColumnBoundary(paidOnLocal);
 
   // A store login pays cash out of its own drawer, so it cannot pay more than it holds. Card/bank/online
-  // payments don't touch the drawer; management pays from the admin wallet.
+  // payments don't touch the drawer; the Store Admin and management pay from the store wallet
+  // (checked below).
   if (method === "CASH" && user.role === "MEDICAL_STORE") {
     const cashInHand = await storeCashInHand(user.id);
     if (amount > cashInHand + 0.005) {
-      return NextResponse.json({ error: `You have only ${pkr(cashInHand)} cash in hand, so you cannot pay ${pkr(amount)} in cash. Pay less, use another method, or ask management to pay.` }, { status: 400 });
+      return NextResponse.json({ error: `You have only ${pkr(cashInHand)} cash in hand, so you cannot pay ${pkr(amount)} in cash. Pay less, use another method, or ask the store admin or management to pay.` }, { status: 400 });
     }
   }
 
@@ -97,6 +98,10 @@ export async function POST(request: Request) {
     const payment = await db.$transaction(async (transaction) => {
       const supplier = await transaction.supplier.findUnique({ where: { id: supplierId } });
       if (!supplier) throw new Error("Supplier not found.");
+      if (user.role !== "MEDICAL_STORE") {
+        const balance = await storeWalletBalance(transaction);
+        if (amount > balance + 0.005) throw new Error(`The store wallet has only ${pkr(balance)}, so you cannot pay ${pkr(amount)}. Add money from the owner or admin first.`);
+      }
       const created = await transaction.supplierPayment.create({
         data: { supplierId, amount, method: method as "CASH", paidOn, note, createdById: user.id },
       });

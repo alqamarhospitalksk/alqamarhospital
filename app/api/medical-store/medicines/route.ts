@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { MEDICINE_BASE_UNITS, MEDICINE_CATEGORIES, baseUnitAllowed, packagingNameProblem, parsePackagingLevels, withCumulativeFactors } from "../../../../lib/medical-store-packaging";
 import { customMedicineOptions } from "../../../../lib/medicine-options";
@@ -7,14 +8,10 @@ import { batchSalePrice } from "../../../../lib/medicine-sale-price";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
-
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const items = await db.medicineItem.findMany({
     where: { active: true },
@@ -79,7 +76,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
   const name = text(body?.name);

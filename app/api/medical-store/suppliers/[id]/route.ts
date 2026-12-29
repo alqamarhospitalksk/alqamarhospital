@@ -1,17 +1,14 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
+import { canUseStore } from "../../../../../lib/roles";
 import { db } from "../../../../../lib/db";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
-
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const supplierId = Number((await context.params).id);
   if (!Number.isInteger(supplierId)) return NextResponse.json({ error: "Invalid supplier ID." }, { status: 400 });

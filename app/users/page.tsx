@@ -24,6 +24,8 @@ type User = {
 
 const emptyForm = { name: "", username: "", password: "", role: "OPERATOR" };
 
+const roleLabels: Record<string, string> = { OPERATOR: "Operator", MANAGEMENT: "Management", LAB: "Lab", MEDICAL_STORE: "Medical Store Operator", STORE_ADMIN: "Medical Store Admin" };
+
 export default function UsersPage() {
   const router = useRouter();
   const [users, setUsers] = useState<User[]>([]);
@@ -265,8 +267,8 @@ export default function UsersPage() {
                         </HStack>
                       </Table.Cell>
                       <Table.Cell>
-                        <Badge colorPalette={user.role === "MANAGEMENT" ? "purple" : user.role === "LAB" ? "teal" : user.role === "MEDICAL_STORE" ? "orange" : "blue"} borderRadius="full">
-                          {user.role}
+                        <Badge colorPalette={user.role === "MANAGEMENT" ? "purple" : user.role === "LAB" ? "teal" : user.role === "MEDICAL_STORE" || user.role === "STORE_ADMIN" ? "orange" : "blue"} borderRadius="full">
+                          {roleLabels[user.role] ?? user.role}
                         </Badge>
                       </Table.Cell>
                       <Table.Cell fontSize="sm">{formatDate(user.createdAt)}</Table.Cell>
@@ -454,7 +456,8 @@ export default function UsersPage() {
                       >
                         <option value="OPERATOR">Operator (Counter operations)</option>
                         <option value="LAB">Lab (View & upload test results)</option>
-                        <option value="MEDICAL_STORE">Medical Store (Manage pharmacy stock & sales)</option>
+                        <option value="MEDICAL_STORE">Medical Store Operator (Sales counter & stock)</option>
+                        <option value="STORE_ADMIN">Medical Store Admin (Store wallet, suppliers & stock)</option>
                         <option value="MANAGEMENT">Management (Full access & reports)</option>
                       </NativeSelect.Field>
                     </NativeSelect.Root>

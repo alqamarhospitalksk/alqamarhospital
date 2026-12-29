@@ -130,7 +130,7 @@ export async function POST(request: Request) {
       // the patient owes; no cash is handed back. After settlement it is a normal cash refund.
       const refundMode = sale.creditStatus === "UNSETTLED" ? "CREDIT" : "CASH";
       // Any store login may take the return, but the cash comes out of their own drawer: they cannot hand back
-      // more than they hold. When short, management takes the return and pays from the admin wallet.
+      // more than they hold. When short, management takes the return and pays from the store's money (store wallet).
       if (refundMode === "CASH" && user.role === "MEDICAL_STORE" && totalRefund > 0.005) {
         const cashInHand = await storeCashInHand(user.id);
         if (totalRefund > cashInHand + 0.005) {

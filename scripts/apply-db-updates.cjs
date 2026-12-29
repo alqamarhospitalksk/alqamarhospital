@@ -34,6 +34,9 @@ const constraintExists = async (conn, table, name) =>
 const indexExists = async (conn, table, name) =>
   (await conn.query("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?", [table, name])).length > 0;
 
+const hasStoreAdminRole = async (conn) =>
+  (await conn.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'role' AND column_type LIKE '%STORE_ADMIN%'")).length > 0;
+
 // Foreign keys are added one by one; a database engine without foreign keys simply skips them.
 async function addLinks(conn, links) {
   for (const [table, name, definition] of links) {
@@ -795,6 +798,38 @@ const updates = [
         ["lab_machine_results", "lab_machine_results_machine_id_fkey", "FOREIGN KEY (`machine_id`) REFERENCES `lab_machines`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
         ["lab_machine_results", "lab_machine_results_receipt_item_id_fkey", "FOREIGN KEY (`receipt_item_id`) REFERENCES `diagnostic_receipt_items`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
         ["lab_machine_results", "lab_machine_results_used_by_id_fkey", "FOREIGN KEY (`used_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
+      ]);
+    },
+  },
+  // Same statements as prisma/migrations/20261229120000_store_admin/migration.sql.
+  // The Store Admin role and the money added to the store wallet (lib/store-wallet.ts). Existing users keep their role.
+  {
+    name: "store admin role and wallet",
+    needed: async (conn) => !(await hasStoreAdminRole(conn)) || !(await tableExists(conn, "store_wallet_funds")),
+    run: async (conn) => {
+      if (!(await hasStoreAdminRole(conn))) await conn.query("ALTER TABLE `users` MODIFY `role` ENUM('OPERATOR', 'MANAGEMENT', 'LAB', 'MEDICAL_STORE', 'STORE_ADMIN') NOT NULL");
+      if (!(await tableExists(conn, "store_wallet_funds"))) {
+        await conn.query(`CREATE TABLE \`store_wallet_funds\` (
+          \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+          \`source\` VARCHAR(10) NOT NULL,
+          \`amount\` DECIMAL(12, 2) NOT NULL,
+          \`note\` VARCHAR(255) NULL,
+          \`status\` VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+          \`requested_by_id\` INTEGER NOT NULL,
+          \`requested_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          \`approved_at\` DATETIME(3) NULL,
+          \`reviewed_by_id\` INTEGER NULL,
+          \`reviewed_at\` DATETIME(3) NULL,
+          \`review_note\` VARCHAR(255) NULL,
+          INDEX \`store_wallet_funds_status_idx\`(\`status\`),
+          INDEX \`store_wallet_funds_requested_by_id_idx\`(\`requested_by_id\`),
+          INDEX \`store_wallet_funds_reviewed_by_id_idx\`(\`reviewed_by_id\`),
+          PRIMARY KEY (\`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      }
+      await addLinks(conn, [
+        ["store_wallet_funds", "store_wallet_funds_requested_by_id_fkey", "FOREIGN KEY (`requested_by_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE"],
+        ["store_wallet_funds", "store_wallet_funds_reviewed_by_id_fkey", "FOREIGN KEY (`reviewed_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE"],
       ]);
     },
   },

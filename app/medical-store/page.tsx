@@ -4,12 +4,13 @@ import { DateInput } from "../date-input";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePolling } from "../use-polling";
 import { Box, Button, Flex, Grid, Heading, HStack, NativeSelect, Text, VStack } from "@chakra-ui/react";
-import { faCashRegister, faHospitalUser, faHourglassHalf, faPercent, faSkullCrossbones, faTriangleExclamation, faTruck, faVault } from "@fortawesome/free-solid-svg-icons";
+import { faCashRegister, faHospitalUser, faHourglassHalf, faPercent, faSkullCrossbones, faTriangleExclamation, faTruck, faVault, faWallet } from "@fortawesome/free-solid-svg-icons";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ACCENT, ChartCard, DonutWithLegend, EmptyChart, Headline, OTHER_COLOR, RankedBars, SERIES_COLORS, SimpleBars, TrendArea, money } from "./store-charts";
 import { toast } from "react-toastify";
 import { RefreshButton } from "../refresh-button";
 import { StatCard } from "../stat-card";
+import { OperatorBalances, type OperatorBalance } from "../store-wallet/operator-balances";
 import { useClinicToday } from "../clinic-clock";
 import { addDaysToDate, clinicDateOf, clinicToday, labelForDate, monthKeyBack } from "../../lib/clinic-date";
 
@@ -41,6 +42,8 @@ type CounterFigures = {
   drawerSince: string | null;
 };
 type DashboardData = {
+  // Only for the Store Admin.
+  storeAdmin: { walletBalance: number; operators: OperatorBalance[] } | null;
   counter: CounterFigures;
   todayRevenue: number;
   todaySalesCount: number;
@@ -196,8 +199,12 @@ export default function MedicalStoreDashboardPage() {
   ];
 
   // The store's profit is management's figure now (on the management dashboard); this counter sees its own money.
-  const periodLabel = periodNames[period];
+  // Without a drawer of its own (Store Admin, management) there is no shift: the server answers with today.
+  const wholeStore = counter?.ownOnly === false;
+  const shownPeriod = wholeStore && period === "shift" ? "today" : period;
+  const periodLabel = periodNames[shownPeriod];
   const counterStats: { label: string; value: string; icon: typeof faVault; color: string; footnote?: string }[] = [
+    ...(data?.storeAdmin ? [{ label: "Store wallet", value: money(data.storeAdmin.walletBalance), icon: faWallet, color: "#6d5bd0", footnote: "In your wallet now" }] : []),
     {
       label: `Gross collected · ${periodLabel}`,
       value: counter ? money(counter.collected) : "…",
@@ -412,17 +419,17 @@ export default function MedicalStoreDashboardPage() {
           </Text>
           <VStack align="flex-end" gap="3">
             <HStack gap="2" flexWrap="wrap" justify="flex-end">
-              {periodOptions.map((option) => (
+              {periodOptions.filter((option) => !(wholeStore && option.value === "shift")).map((option) => (
                 <Button
                   key={option.value}
                   size="sm"
-                  variant={period === option.value ? "solid" : "outline"}
-                  bg={period === option.value ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
-                  color={period === option.value ? "white" : "#3e5e58"}
-                  borderColor={period === option.value ? "transparent" : "#c8dad5"}
+                  variant={shownPeriod === option.value ? "solid" : "outline"}
+                  bg={shownPeriod === option.value ? "linear-gradient(135deg, #1a8070 0%, #0f5a52 100%)" : "white"}
+                  color={shownPeriod === option.value ? "white" : "#3e5e58"}
+                  borderColor={shownPeriod === option.value ? "transparent" : "#c8dad5"}
                   borderRadius="8px"
                   fontWeight="700"
-                  boxShadow={period === option.value ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
+                  boxShadow={shownPeriod === option.value ? "0 2px 8px rgba(26,128,112,0.25)" : "none"}
                   onClick={() => choosePeriod(option.value)}
                 >
                   {option.label}
@@ -449,6 +456,8 @@ export default function MedicalStoreDashboardPage() {
             <StatCard key={stat.label} label={stat.label} value={loading ? "…" : stat.value} icon={stat.icon} color={stat.color} />
           ))}
         </Grid>
+
+        {data?.storeAdmin && <Box mb="8"><OperatorBalances operators={data.storeAdmin.operators} /></Box>}
 
         <Grid templateColumns={{ base: "1fr", xl: "2fr 1fr" }} gap="6" mb="6">
           <ChartCard

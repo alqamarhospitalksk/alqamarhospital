@@ -7,6 +7,7 @@ import { doctorBalancesLifetime, doctorShareByDay, doctorShareForPeriod } from "
 import { STORE_EXPENSE_CATEGORIES } from "../../../lib/store-separation";
 import { drawerSummary } from "../../../lib/operator-drawer";
 import { storeCashTotals, storeDrawerSummary } from "../../../lib/store-drawer";
+import { handoverScope } from "../../../lib/store-wallet";
 import { adminWallet } from "../../../lib/admin-wallet";
 import { storeProfitTotals } from "../../../lib/medical-store-report";
 import { describePaymentParty, paymentInclude, paymentSource, serviceKeys, serviceLabels } from "../../../lib/payment-source";
@@ -126,6 +127,8 @@ export async function GET(request: Request) {
     db.admission.count({ where: { status: { in: ["ADMITTED", "INVOICED"] } } }),
   ]);
 
+  // The store's handovers go to the Store Admin when there is one, so only those for management are counted below.
+  const handoversToUs = await handoverScope("MANAGEMENT");
   const [expenseDays, shareByDay, nicuNow, otCasesInPeriod, emergencyVisits, operatorCash, store, pendingHandovers, wallet, storeCash] = await Promise.all([
     db.expense.groupBy({ by: ["expenseDate"], where: { expenseDate: { gte: toDateColumnBoundary(yearAgo) }, category: { notIn: ["DOCTOR_PAYOUT", ...STORE_EXPENSE_CATEGORIES] } }, _sum: { amount: true } }),
     doctorShareByDay(yearAgo),
@@ -153,7 +156,7 @@ export async function GET(request: Request) {
     storeProfitTotals(start, new Date(end.getTime() - 1)),
     // Cash a counter has handed over that management has not confirmed yet: it is no longer in their drawer
     // and only goes into the admin wallet once received on the Cash received page.
-    db.operatorDayClosing.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } }),
+    db.operatorDayClosing.aggregate({ where: { AND: [handoversToUs, { status: "PENDING" }] }, _count: { _all: true }, _sum: { countedCash: true, keptCash: true } }),
     adminWallet(),
     // What the store collected in the period and the cash left of it (Net balance).
     storeCashTotals(start, end),

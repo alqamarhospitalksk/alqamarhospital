@@ -45,6 +45,8 @@ const stamp = (value: string) => {
 export type HandoverSlipData = {
   id: number;
   operator: string;
+  // Who receives (or received) it; management when left out, as at the front desk.
+  handoverTo?: "STORE_ADMIN" | "MANAGEMENT";
   periodStart: string;
   closedAt: string;
   openingCash: number;
@@ -75,6 +77,7 @@ export type HandoverSlipData = {
 export function printHandoverSlip(clinicName: string, counter: "FRONT_DESK" | "STORE", slip: HandoverSlipData, reprint = false) {
   const optional = (show: boolean, row: [string, string]) => (show ? [row] : []);
   const store = counter === "STORE";
+  const receiver = slip.handoverTo === "STORE_ADMIN" ? "store admin" : "management";
   const supplierRows: [string, string][] = slip.supplierPaid !== undefined
     ? [["Paid to suppliers", pkr(slip.supplierPaid)], ...optional((slip.supplierCashBack ?? 0) > 0, ["Cash back from suppliers", pkr(slip.supplierCashBack ?? 0)])]
     : [["Paid to suppliers (net)", pkr(slip.supplierCashPaid ?? 0)]];
@@ -99,12 +102,12 @@ export function printHandoverSlip(clinicName: string, counter: "FRONT_DESK" | "S
       const received = slip.receivedAmount ?? 0;
       const short = Math.round((slip.handedOver - received) * 100) / 100;
       rows.push(
-        ["Status", "Received by management"],
+        ["Status", `Received by ${receiver}`],
         ["Received", pkr(received)],
         ...optional(short > 0.005, ["Short received", pkr(short)]),
         ...optional(Boolean(slip.receivedBy), ["Received by", slip.receivedBy ?? ""]),
         ...optional(Boolean(slip.receivedAt), ["Received at", slip.receivedAt ? stamp(slip.receivedAt) : ""]),
-        ...optional(Boolean(slip.receivedNote), ["Management note", slip.receivedNote ?? ""]),
+        ...optional(Boolean(slip.receivedNote), ["Receiver's note", slip.receivedNote ?? ""]),
       );
     } else if (slip.status === "CANCELLED") {
       rows.push(
@@ -114,9 +117,9 @@ export function printHandoverSlip(clinicName: string, counter: "FRONT_DESK" | "S
         ...optional(Boolean(slip.receivedNote), ["Reason", slip.receivedNote ?? ""]),
       );
     } else {
-      rows.push(["Status", "Waiting for management"]);
+      rows.push(["Status", `Waiting for ${receiver}`]);
     }
   }
   const title = `${store ? "Store cash handover" : "Cash handover"} #${slip.id}${reprint ? " (copy)" : ""}`;
-  printSlip(title, clinicName, rows, [store ? "Store staff signature" : "Operator's signature", "Received by (management)"]);
+  printSlip(title, clinicName, rows, [store ? "Store staff signature" : "Operator's signature", `Received by (${receiver})`]);
 }

@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../lib/auth";
+import { canUseStore } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
-
-function canAccess(role: string) {
-  return role === "MEDICAL_STORE" || role === "MANAGEMENT";
-}
 
 // Whole calendar days between today and a `@db.Date` expiry (stored as UTC midnight), so the
 // count never rounds a day off. Negative = already expired.
@@ -18,7 +15,7 @@ function daysUntil(expiry: Date) {
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!canAccess(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
+  if (!canUseStore(user.role)) return NextResponse.json({ error: "Medical store access is required." }, { status: 403 });
 
   const batches = await db.medicineBatch.findMany({
     where: { quantityRemaining: { gt: 0 } },
@@ -27,6 +24,8 @@ export async function GET() {
   });
 
   return NextResponse.json({
+    // Writing stock off is counter work (app/api/medical-store/adjustments), not the Store Admin's.
+    canWriteOff: user.role !== "STORE_ADMIN",
     batches: batches.map((b) => ({
       batchId: b.id,
       medicineName: b.medicineItem.name,
