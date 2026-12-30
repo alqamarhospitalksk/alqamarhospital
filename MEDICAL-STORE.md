@@ -65,7 +65,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - Add-only — there's currently no edit/delete for suppliers.
 
 ### Day Closing — `/medical-store/day-closing`
-- Each store login has its own cash drawer, counted from their last closing (not by calendar day), like the front desk (`lib/store-drawer.ts`): opening cash (kept at the last closing) + cash taken (counter sales and in-patient bills marked paid) − cash handed back (sale returns, edited sales) − suppliers paid in cash + cash suppliers handed back for returned stock.
+- Each store login has its own cash drawer, counted from their last closing (not by calendar day), like the front desk (`lib/store-drawer.ts`): opening cash (kept at the last closing) + cash taken (counter sales and in-patient bills marked paid) − cash handed back (sale returns; an edited sale counts once, at its corrected amount, so only money really given back for it is here) − suppliers paid in cash + cash suppliers handed back for returned stock.
 - **Who receives it**: the Medical Store Admin while there is an active one otherwise management. Either way it goes into the store wallet.
 - **Close my day**: hand over the cash (or keep some as change for the next shift; it becomes the opening cash). There is no cash count: the amount handed over may not be more than the cash in hand, which the page and the server both check. A slip is printed. The closing waits on management's **Cash received** page (`/handovers`); once management confirms it, the cash is in the admin wallet.
 - The suppliers this login paid in the period are listed; only CASH ones come out of the drawer.

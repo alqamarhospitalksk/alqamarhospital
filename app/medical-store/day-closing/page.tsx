@@ -142,7 +142,7 @@ export default function StoreDayClosingPage() {
     ? [
         ...((drawer.openingCash > 0 ? [["Opening cash (kept at last closing)", drawer.openingCash, "+"]] : []) as [string, number, string][]),
         ["Cash collected (sales and in-patient bills)", drawer.cashCollected, "+"],
-        ["Cash handed back (returns, edited sales)", drawer.cashRefunds, "−"],
+        ["Cash handed back", drawer.cashRefunds, "−"],
         ["Paid to suppliers in cash", drawer.supplierPaid, "−"],
         ...((drawer.supplierCashBack > 0 ? [["Cash back from suppliers (returned stock)", drawer.supplierCashBack, "+"]] : []) as [string, number, string][]),
       ]

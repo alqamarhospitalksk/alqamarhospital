@@ -23,7 +23,9 @@ export type CashKind = "TAKEN" | "OPD_RETURN" | "RECEIPT_REFUND" | "DOCTOR_PAYOU
 export const FRONT_DESK_KINDS: CashKind[] = ["TAKEN", "OPD_RETURN", "RECEIPT_REFUND", "DOCTOR_PAYOUT"];
 export const STORE_KINDS: CashKind[] = ["STORE_TAKEN", "STORE_RETURN", "STORE_EDIT", "SUPPLIER_PAID", "SUPPLIER_BACK"];
 
-export type CashEvent = { kind: CashKind; id: string; at: Date; paisa: number; userId: number; label: string };
+// `saleId` (store events) is the sale the cash was for, and `oldSaleId` the sale an edit replaced, so the drawer can
+// show an edited sale once (lib/store-drawer.ts).
+export type CashEvent = { kind: CashKind; id: string; at: Date; paisa: number; userId: number; label: string; saleId?: number | null; oldSaleId?: number | null };
 
 type Client = Prisma.TransactionClient | typeof db;
 const paisa = (value: { toString(): string } | null | undefined) => Math.round(Number(value?.toString() ?? 0) * 100);
@@ -73,7 +75,7 @@ export async function counterCashEvents(options: { userIds: number[]; since: Dat
     want("STORE_EDIT")
       ? client.medicineSale.findMany({
           where: { createdById: by, editedFromSaleId: { not: null }, createdAt: period },
-          select: { id: true, saleNumber: true, createdAt: true, createdById: true, editedFrom: { select: { saleNumber: true, payments: { where: { method: "CASH" }, select: { amount: true } } } } },
+          select: { id: true, saleNumber: true, createdAt: true, createdById: true, editedFromSaleId: true, editedFrom: { select: { saleNumber: true, payments: { where: { method: "CASH" }, select: { amount: true } } } } },
         })
       : [],
     want("SUPPLIER_PAID")
@@ -95,7 +97,7 @@ export async function counterCashEvents(options: { userIds: number[]; since: Dat
 
   const events: CashEvent[] = [];
   for (const p of taken) events.push({ kind: "TAKEN", id: `P${p.id}`, at: p.createdAt, paisa: paisa(p.amount), userId: p.createdById, label: label(p) });
-  for (const p of storeTaken) events.push({ kind: "STORE_TAKEN", id: `P${p.id}`, at: p.createdAt, paisa: paisa(p.amount), userId: p.createdById, label: label(p) });
+  for (const p of storeTaken) events.push({ kind: "STORE_TAKEN", id: `P${p.id}`, at: p.createdAt, paisa: paisa(p.amount), userId: p.createdById, label: label(p), saleId: p.medicineSaleId });
   for (const v of returnedVisits) {
     const out = v.payments.reduce((sum, p) => sum + paisa(p.amount), 0);
     if (out && v.returnedAt && v.returnedById) events.push({ kind: "OPD_RETURN", id: `V${v.id}`, at: v.returnedAt, paisa: -out, userId: v.returnedById, label: `OPD slip ${v.opdNumber} returned: ${v.patient.name}` });
@@ -113,7 +115,7 @@ export async function counterCashEvents(options: { userIds: number[]; since: Dat
   for (const r of storeReturns) events.push({ kind: "STORE_RETURN", id: `SR${r.id}`, at: r.createdAt, paisa: -paisa(r.totalRefund), userId: r.createdById, label: `Medicine returned ${r.returnNumber}` });
   for (const s of storeEdits) {
     const out = (s.editedFrom?.payments ?? []).reduce((sum, p) => sum + paisa(p.amount), 0);
-    if (out) events.push({ kind: "STORE_EDIT", id: `SE${s.id}`, at: s.createdAt, paisa: -out, userId: s.createdById, label: `Sale ${s.editedFrom?.saleNumber ?? ""} edited (old amount handed back)` });
+    if (out) events.push({ kind: "STORE_EDIT", id: `SE${s.id}`, at: s.createdAt, paisa: -out, userId: s.createdById, label: `Sale ${s.editedFrom?.saleNumber ?? ""} edited (old amount handed back)`, saleId: s.id, oldSaleId: s.editedFromSaleId });
   }
   for (const s of supplierPaid) events.push({ kind: "SUPPLIER_PAID", id: `SP${s.id}`, at: s.createdAt, paisa: -paisa(s.amount), userId: s.createdById, label: `Paid to supplier ${s.supplier.name}` });
   for (const r of supplierBack) events.push({ kind: "SUPPLIER_BACK", id: `PR${r.id}`, at: r.createdAt, paisa: paisa(r.totalAmount), userId: r.createdById, label: `Cash back from supplier ${r.supplier.name} (return ${r.returnNumber})` });
