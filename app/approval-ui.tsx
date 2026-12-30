@@ -3,7 +3,7 @@
 import { Badge, Box, Table, Text } from "@chakra-ui/react";
 import { formatDate, formatTime } from "../lib/format-date";
 
-// Shared by the Approvals page (management) and the store pages that ask for changes.
+// Shared by the Approvals page (management, Store Admin) and the store pages that ask for changes.
 
 export type ChangeRow = { what: string; from: string; to: string };
 export type ApprovalView = {
@@ -22,6 +22,8 @@ export type ApprovalView = {
   reviewedBy: string | null;
   reviewedAt: string | null;
   reviewNote: string | null;
+  // Which sale a return or sale edit is about; null for the other kinds.
+  detail?: string | null;
   changeRows: ChangeRow[];
 };
 
@@ -39,8 +41,10 @@ export function ApprovalStatusBadge({ status }: { status: ApprovalView["status"]
 
 export const stamp = (value: string | null) => (value ? `${formatDate(value)} ${formatTime(value)}` : "");
 
-// Before -> after, one row per value that changes.
-export function ChangeRowsTable({ rows }: { rows: ChangeRow[] }) {
+// Before -> after, one row per value that changes. A sale return changes nothing on the sale: it shows what was sold
+// next to what comes back.
+export function ChangeRowsTable({ rows, kind }: { rows: ChangeRow[]; kind?: string }) {
+  const isReturn = kind === "SALE_RETURN";
   if (rows.length === 0) return <Text fontSize="xs" color="#77908b">No detail available for this request.</Text>;
   return (
     <Box overflowX="auto" border="1px solid #edf2f0" borderRadius="8px">
@@ -48,15 +52,15 @@ export function ChangeRowsTable({ rows }: { rows: ChangeRow[] }) {
         <Table.Header>
           <Table.Row bg="#fafcfb">
             <Table.ColumnHeader fontSize="xs">What</Table.ColumnHeader>
-            <Table.ColumnHeader fontSize="xs">Was</Table.ColumnHeader>
-            <Table.ColumnHeader fontSize="xs">Change to</Table.ColumnHeader>
+            <Table.ColumnHeader fontSize="xs">{isReturn ? "Sold" : "Was"}</Table.ColumnHeader>
+            <Table.ColumnHeader fontSize="xs">{isReturn ? "To return" : "Change to"}</Table.ColumnHeader>
           </Table.Row>
         </Table.Header>
         <Table.Body>
           {rows.map((row, index) => (
             <Table.Row key={index}>
               <Table.Cell fontSize="xs" fontWeight="700" color="#123d3b">{row.what}</Table.Cell>
-              <Table.Cell fontSize="xs" color="#a34258" textDecoration="line-through">{row.from}</Table.Cell>
+              <Table.Cell fontSize="xs" color={isReturn ? "#556e68" : "#a34258"} textDecoration={isReturn ? undefined : "line-through"}>{row.from}</Table.Cell>
               <Table.Cell fontSize="xs" color="#22633e" fontWeight="700">{row.to}</Table.Cell>
             </Table.Row>
           ))}

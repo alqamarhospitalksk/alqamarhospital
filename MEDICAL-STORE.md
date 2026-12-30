@@ -40,6 +40,7 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 - "Complete Sale" posts the transaction and opens a printable 80mm receipt with a daily token number.
 - Recent Sales table with a re-print button. In-patient credit sales show their admission number and whether they are paid yet.
 - **Edit sale** (button on today's plain counter sales in Recent Sales): fixes a mistake (wrong medicine, quantity, discount, payment method). The form opens filled in (choose the discount again) with a required reason. On save, in one transaction: the old sale's medicine goes back into the exact batches it came from (a `SALE_RETURN` stock movement noted "edited"), the old sale and its payment become CANCELLED (so day closing and the reports never count them), and the corrected sale is saved as a new sale with a new number (`editedFromSaleId` points back). The old sale stays in the list as "Edited → new number". Not allowed: a sale from another day, after today's day closing, with a return against it, already edited, or charged to an in-patient bill. A cancelled sale cannot be returned (return the new one). Code: `lib/medical-store-sale.ts` (shared with a new sale), `POST /api/medical-store/sales/[id]/edit`.
+- **Edit sale and approval**: an edit that lowers the bill, or changes cash to another payment method, is sent to the Store Admin with the reason ("Send for approval") and shows as "Waiting for approval". The old bill stays as it is until the Store Admin approves. Any other edit is saved at once.
 
 ### In-patients — `/medical-store/inpatients`
 - **Admitted and OT patients**: every patient currently admitted (Admissions page) and every open OT case (OT page), with what the store has issued so far. **Issue medicine** opens the Sell page in in-patient mode (`/medical-store/sell?admissionId=…` or `?otCaseId=…`):
@@ -90,6 +91,9 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 ### Sale Returns — `/medical-store/returns/sale`
 - Find a past sale, see its line items with how much of each is still returnable.
 - Enter a return quantity per item, choose **Return to Sellable Stock** or **Quarantine/Damaged**, and a reason.
+- **Every return by a store operator needs the Store Admin's approval** (Approvals page of the Store Admin; not management's). Until then nothing changes: no refund, no stock, no cash. The request shows under "Return requests" as waiting, approved or rejected (with the note), and the operator can withdraw it. The customer gets the money after approval, out of the cash of the operator who asked.
+- While a return or edit waits: the same sale can't be returned, edited or marked paid, and the operator can't close the day. There must be an active Store Admin login.
+- A return management takes ("Medicine returns") is saved at once.
 - Refunds at the original sale price; only restocks the batch if "Return to Sellable Stock" was chosen.
 - Any store login can take a return, but a cash refund comes out of that login's own drawer. When it holds less than the refund, the return is refused and the customer goes to management, who opens the same page as **Medicine returns** (Finance menu) and hands the cash back from the admin wallet.
 
@@ -156,4 +160,5 @@ route in this module (enforced per-route server-side, not just hidden in the nav
 Every Medical Store page and API route requires the signed-in user's role to be
 `MEDICAL_STORE` (operator), `STORE_ADMIN` or `MANAGEMENT`. Any other role gets a 403 from the API, and the
 Medical Store section is hidden from their navigation entirely. The Store Admin has the stock, purchasing,
-supplier and report side only: selling, returns from customers, stock adjustments and day closing are refused.
+supplier and report side only: selling, returns from customers, stock adjustments and day closing are refused. It approves or
+rejects the operators' sale returns and sale edits on its Approvals page; it does not make them itself.

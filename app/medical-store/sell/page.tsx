@@ -12,6 +12,7 @@ import { clinicDateOf, clinicNow, clinicToday } from "../../../lib/clinic-date";
 import { formatDate, formatTime } from "../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../table-pdf";
 import { SearchBox, searchFilterLabel } from "../../search-box";
+import { StoreEditRequestsCard, useStoreSaleRequests } from "../store-edit-request";
 
 type Patient = { id: number; mrNumber: string; name: string; fatherName?: string; guardianRelation?: string; cnic?: string | null };
 type PackagingLevel = { level: number; name: string; unitsInLevel: number; cumulativeUnits: number };
@@ -180,6 +181,9 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const [discountReason, setDiscountReason] = useState("");
   // Set while a saved sale is being corrected: saving then replaces it instead of making an extra sale.
   const [editingSale, setEditingSale] = useState<SaleHistoryItem | null>(null);
+  const [editReason, setEditReason] = useState("");
+  // An operator's edit that lowers the bill or the cash is only saved once the Store Admin approves it.
+  const saleRequests = useStoreSaleRequests(() => void load());
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
   const [inPatient, setInPatient] = useState<InPatient | null>(null);
@@ -405,10 +409,13 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
   const discount = Math.round(lines.reduce((sum, l) => sum + lineDiscount(l, medicines.find((m) => String(m.id) === l.medicineItemId)).amount, 0) * 100) / 100;
   const total = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
 
+  // The server decides this (lib/store-sale-approvals.ts); here it only sets the button and the note.
+  const editNeedsApproval = Boolean(editingSale) && saleRequests.isOperator && (total < Number(editingSale?.total) - 0.005 || (editingSale?.paymentMethod === "CASH" && paymentMethod !== "CASH"));
+
   function resetForm() {
     setPatientId(""); setWalkInName(""); setUseWalkIn(false);
     setLines([{ ...emptyLine }]);
-    setDiscountReason(""); setPaymentMethod("CASH");
+    setDiscountReason(""); setPaymentMethod("CASH"); setEditReason("");
     setPatientSearch(""); setSelectedPatient(null); setPatientResults([]); setPatientHistory(null);
   }
 
@@ -496,12 +503,19 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                 discount,
                 discountReason,
                 paymentMethod,
+                ...(editingSale ? { reason: editReason.trim() } : {}),
               }
         ),
       });
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? "Unable to record sale.");
+        return;
+      }
+      if (data.request) {
+        toast.success(`The edit of ${data.request.saleNumber} was sent to the Store Admin (request #${data.request.id}). The old bill stays until it is approved.`, { autoClose: 8000 });
+        cancelEdit();
+        await saleRequests.reload();
         return;
       }
       toast.success(inPatient ? `${data.sale.saleNumber} issued to ${inPatient.number} — PKR ${data.sale.total} added to the bill.` : editingSale ? `${editingSale.saleNumber} replaced by ${data.sale.saleNumber} — PKR ${data.sale.total}.` : `Sale ${data.sale.saleNumber} recorded — PKR ${data.sale.total}.`);
@@ -999,11 +1013,23 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
           </HStack>
           )}
 
+          {editingSale && (
+            <Box mb="5" maxW="560px">
+              <Text fontSize="sm" fontWeight="700" mb="1">Reason for the edit{editNeedsApproval ? " (required)" : ""}</Text>
+              <Input value={editReason} maxLength={300} onChange={(e) => setEditReason(e.target.value)} placeholder="e.g. Typed 10 tablets, customer took 6" />
+              {editNeedsApproval && (
+                <Text mt="2" fontSize="sm" color="#8a5a12">
+                  This edit lowers the bill or the cash, so the Store Admin has to approve it. The old bill stays as it is until then: do not hand back any money yet.
+                </Text>
+              )}
+            </Box>
+          )}
+
           <Flex justify="space-between" align="center" bg="#f5f7f8" p="4" borderRadius="8px">
             <Text fontWeight="800" fontSize="lg" color="#123d3b">Total: PKR {(inPatientMode ? subtotal : total).toFixed(2)}</Text>
             <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={submitSale} disabled={inPatientMode && (!inPatient || !inPatient.canIssue)}>
               <FontAwesomeIcon icon={faCashRegister} />
-              &nbsp; {inPatientMode ? "Issue on patient's bill" : editingSale ? "Save edited sale" : "Complete Sale"}
+              &nbsp; {inPatientMode ? "Issue on patient's bill" : editingSale ? (editNeedsApproval ? "Send for approval" : "Save edited sale") : "Complete Sale"}
             </Button>
           </Flex>
         </Box>
@@ -1113,7 +1139,10 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
                             <FontAwesomeIcon icon={faPrint} />
                             &nbsp; Print
                           </Button>
-                          {!inPatientMode && canEditSale(s) && (
+                          {saleRequests.pendingFor(s.id) && (
+                            <Badge colorPalette="orange" borderRadius="full" title={`Request #${saleRequests.pendingFor(s.id)?.id} is waiting for the Store Admin`}>Waiting for approval</Badge>
+                          )}
+                          {!inPatientMode && canEditSale(s) && !saleRequests.pendingFor(s.id) && (
                             <Button size="xs" variant="outline" borderColor="#fcd9a8" color="#b45309" onClick={() => startEdit(s)}>
                               <FontAwesomeIcon icon={faPen} />
                               &nbsp; Edit
@@ -1165,6 +1194,14 @@ export default function SellMedicinePage({ searchParams }: { searchParams: Searc
             </HStack>
           </Flex>
         </Box>
+
+        <StoreEditRequestsCard
+          requests={saleRequests.requests.filter((r) => r.kind === "SALE_EDIT")}
+          myId={saleRequests.myId}
+          onChanged={() => void saleRequests.reload()}
+          title="Sale edit requests"
+          subtitle="Edits sent to the Store Admin, and what was decided. Hand back any money only once an edit is approved."
+        />
       </Box>
 
       {showSlipModal && sale && (

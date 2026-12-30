@@ -65,6 +65,46 @@ export function useStoreEditRequests(kind: StoreEditKind) {
   return { requests, reload, pendingFor, myId };
 }
 
+// Sale returns and sale edits waiting for the Store Admin (lib/store-sale-approvals.ts). Both kinds together, because
+// either one holds the sale. Only store operators send them, so for management the lists stay empty.
+export function useStoreSaleRequests(onDecided?: () => void) {
+  const [requests, setRequests] = useState<ApprovalView[]>([]);
+  const [me, setMe] = useState<{ id: number; role: string } | null>(null);
+  const waitingIds = useRef<number[]>([]);
+  const isOperator = me?.role === "MEDICAL_STORE";
+
+  async function reload() {
+    try {
+      const res = await fetch("/api/approvals?section=STORE_SALES&take=200");
+      const data = await res.json();
+      if (!res.ok) return;
+      const next: ApprovalView[] = data.requests ?? [];
+      // The customer is waiting at the counter: say so as soon as the Store Admin has decided.
+      const decided = next.filter((r) => waitingIds.current.includes(r.id) && r.requestedById === me?.id && (r.status === "APPROVED" || r.status === "REJECTED"));
+      for (const r of decided) {
+        if (r.status === "APPROVED") toast.success(`${r.kindLabel} on ${r.entityLabel} was approved.`);
+        else toast.error(`${r.kindLabel} on ${r.entityLabel} was rejected${r.reviewNote ? `: ${r.reviewNote}` : "."}`);
+      }
+      waitingIds.current = next.filter((r) => r.status === "PENDING").map((r) => r.id);
+      setRequests(next);
+      if (decided.length > 0) onDecided?.();
+    } catch {
+      // The page's own list still works; the markers appear on the next refresh.
+    }
+  }
+
+  const waiting = requests.some((r) => r.status === "PENDING");
+  usePolling(reload, waiting ? 10000 : 60000, { enabled: isOperator });
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then(async (res) => (res.ok ? setMe((await res.json()).user ?? null) : undefined))
+      .catch(() => undefined);
+  }, []);
+
+  const pendingFor = (saleId: number) => requests.find((r) => r.entityId === saleId && r.status === "PENDING") ?? null;
+  return { requests, reload, pendingFor, myId: me?.id ?? null, isOperator };
+}
+
 // The button shown on each row: "Request edit", or "Edit waiting" when one is already with management.
 export function EditRequestButton({ pending, onClick }: { pending: ApprovalView | null; onClick: () => void }) {
   if (pending) {
@@ -349,7 +389,7 @@ export function StoreEditRequestDialog({ kind, entityId, onClose, onSent }: { ki
 }
 
 // The store's own view of its requests of one kind: what is waiting, what was approved or rejected and why.
-export function StoreEditRequestsCard({ requests, myId, onChanged }: { requests: ApprovalView[]; myId: number | null; onChanged: () => void }) {
+export function StoreEditRequestsCard({ requests, myId, onChanged, title = "Edit requests", subtitle = "Corrections sent to management, and what was decided." }: { requests: ApprovalView[]; myId: number | null; onChanged: () => void; title?: string; subtitle?: string }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [confirm, confirmDialog] = useConfirm();
@@ -376,8 +416,8 @@ export function StoreEditRequestsCard({ requests, myId, onChanged }: { requests:
     <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" mt="6" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">
       {confirmDialog}
       <Box p="5" borderBottom="1px solid #edf2f0">
-        <Heading size="sm">Edit requests</Heading>
-        <Text fontSize="xs" color="#77908b">Corrections sent to management, and what was decided.</Text>
+        <Heading size="sm">{title}</Heading>
+        <Text fontSize="xs" color="#77908b">{subtitle}</Text>
       </Box>
       <Stack gap="0">
         {visible.map((r) => (
@@ -402,7 +442,7 @@ export function StoreEditRequestsCard({ requests, myId, onChanged }: { requests:
                 <Button size="xs" variant="outline" borderColor="#e3c4cc" color="#a34258" onClick={() => void withdraw(r)}>Withdraw</Button>
               )}
             </Flex>
-            <ChangeRowsTable rows={r.changeRows} />
+            <ChangeRowsTable rows={r.changeRows} kind={r.kind} />
           </Box>
         ))}
       </Stack>

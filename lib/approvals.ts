@@ -1,12 +1,21 @@
 import type { ApprovalRequest } from "@prisma/client";
+import type { AppRole } from "./roles";
 import { STORE_EDIT_KINDS, STORE_SECTION, describeChanges, isStoreEditKind } from "./store-approvals";
+import { STORE_SALES_SECTION, STORE_SALE_KINDS, describeSale, describeSaleRequest, isStoreSaleKind } from "./store-sale-approvals";
 
-// The Approvals page (management) has one tab per section. Store record corrections are the first; a new
-// section adds its kinds here and its own "apply" step next to lib/store-approvals.ts.
-export const APPROVAL_SECTIONS = [{ key: STORE_SECTION, label: "Store modifications" }] as const;
+// The Approvals page has one section per kind of decision, and each section has one role that decides it:
+//  - STORE (management): corrections to purchases, purchase returns and supplier payments, lib/store-approvals.ts.
+//  - STORE_SALES (Store Admin only, management neither sees nor decides it): sale returns and sale edits by store
+//    operators, lib/store-sale-approvals.ts.
+// `viewers` can list a section's requests. A new section adds its line here, its kinds, and its own "apply" step.
+export const APPROVAL_SECTIONS: Record<string, { decider: AppRole; deciderLabel: string; viewers: AppRole[] }> = {
+  [STORE_SECTION]: { decider: "MANAGEMENT", deciderLabel: "management", viewers: ["MANAGEMENT", "MEDICAL_STORE", "STORE_ADMIN"] },
+  [STORE_SALES_SECTION]: { decider: "STORE_ADMIN", deciderLabel: "the Store Admin", viewers: ["STORE_ADMIN", "MEDICAL_STORE"] },
+};
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED", "CANCELLED"] as const;
 
 export function approvalKindLabel(kind: string) {
+  if (isStoreSaleKind(kind)) return STORE_SALE_KINDS[kind].label;
   return isStoreEditKind(kind) ? STORE_EDIT_KINDS[kind].label : kind.replaceAll("_", " ").toLowerCase();
 }
 
@@ -42,7 +51,9 @@ export function serializeApproval(request: WithUsers) {
     reviewedBy: who(request.reviewedBy),
     reviewedAt: request.reviewedAt,
     reviewNote: request.reviewNote,
-    changeRows: describeChanges(request.kind, request.beforeJson, request.changesJson),
+    // A sale return or edit also says which sale it is about.
+    detail: isStoreSaleKind(request.kind) ? describeSale(request.beforeJson) : null,
+    changeRows: isStoreSaleKind(request.kind) ? describeSaleRequest(request.kind, request.beforeJson, request.changesJson) : describeChanges(request.kind, request.beforeJson, request.changesJson),
     before,
     changes,
   };

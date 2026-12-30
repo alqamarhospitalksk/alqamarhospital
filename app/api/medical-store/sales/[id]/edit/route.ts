@@ -2,17 +2,23 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../../lib/auth";
 import { db } from "../../../../../../lib/db";
 import { runTransaction } from "../../../../../../lib/transaction";
-import { toDateColumnBoundary } from "../../../../../../lib/date-range";
-import { SALE_PAYMENT_METHODS, parseSaleLines, recordSale, serializeSavedSale } from "../../../../../../lib/medical-store-sale";
+import { SALE_PAYMENT_METHODS, parseSaleLines, serializeSavedSale } from "../../../../../../lib/medical-store-sale";
+import { assertNoWaitingRequest, lockSale } from "../../../../../../lib/medical-store-return";
+import { replaceSale, type ReplacedSale, type SaleEditInput } from "../../../../../../lib/medical-store-sale-edit";
+import { editNeedsApproval, requestSaleEdit } from "../../../../../../lib/store-sale-approvals";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-// "Edit sale": fixes a counter sale made by mistake (wrong medicine, quantity, discount or payment method).
-// In ONE transaction it puts the old sale's medicine back into the batches it came from, cancels the old
-// sale and its payment (so neither the day's cash nor the revenue ever counted it), and saves the corrected
-// sale as a new one, with a new number, through the same code as a normal sale. The old sale is kept for the
-// record, marked as replaced. Only a counter sale made today, before the store's day was closed, and with
-// no return against it: anything older or already returned would change money that was already counted.
+// The edit was worked out and is being rolled back, because the Store Admin has to approve it first.
+class NeedsApproval extends Error {
+  constructor(public replaced: ReplacedSale) {
+    super("Needs approval");
+  }
+}
+
+// "Edit sale" (what it does: lib/medical-store-sale-edit.ts). A store operator's edit that lowers the bill or takes
+// cash out of the drawer is only sent to the Store Admin (202, lib/store-sale-approvals.ts); any other edit, and
+// management's, is saved at once (201).
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -38,52 +44,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ error: "A valid discount amount and reason are required for a discount." }, { status: 400 });
   }
 
+  const input: SaleEditInput = { patientId, customerName, discount, discountReason, paymentMethod, lines };
   try {
     const { sale, old } = await runTransaction(async (transaction) => {
-      const old = await transaction.medicineSale.findUnique({
-        where: { id: saleId },
-        include: { items: true, payments: true, replacedBy: { select: { saleNumber: true }, take: 1 }, _count: { select: { returns: true } } },
-      });
-      if (!old) throw new Error("Sale not found.");
-      if (old.admissionId || old.otCaseId || old.creditStatus) throw new Error("A sale charged to an in-patient bill cannot be edited here. Change it from the Ward patients page.");
-      if (old.status !== "PAID") throw new Error(`${old.saleNumber} is ${old.status.toLowerCase()}, so it cannot be edited.`);
-      if (old.replacedBy.length > 0) throw new Error(`${old.saleNumber} was already edited; its replacement is ${old.replacedBy[0].saleNumber}. Edit that one instead.`);
-      if (old._count.returns > 0) throw new Error(`${old.saleNumber} already has a return against it, so it cannot be edited. Use Sale Returns instead.`);
-
-      // Today's date as the clinic keeps it (a @db.Date column is compared as UTC midnight).
-      const now = new Date();
-      const today = toDateColumnBoundary(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
-      if (old.saleDate.getTime() !== today.getTime()) throw new Error("Only a sale made today can be edited. For an older sale, use Sale Returns.");
-      // No check for a closed shift: the store drawer (lib/store-drawer.ts) books an edit as the editor handing
-      // back the old cash and taking the new, so a sale from a shift already handed over is still counted right.
-
-      // 1. Put the medicine back into the exact batches it came from.
-      for (const item of old.items) {
-        const batch = await transaction.medicineBatch.findUnique({ where: { id: item.batchId } });
-        if (!batch) throw new Error("A batch of this sale no longer exists, so it cannot be edited.");
-        const beforeQuantity = Number(batch.quantityRemaining);
-        await transaction.medicineBatch.update({ where: { id: item.batchId }, data: { quantityRemaining: { increment: Number(item.quantity) } } });
-        await transaction.medicineStockTransaction.create({
-          data: {
-            medicineItemId: batch.medicineItemId,
-            batchId: item.batchId,
-            type: "SALE_RETURN",
-            quantity: Number(item.quantity),
-            beforeQuantity,
-            afterQuantity: beforeQuantity + Number(item.quantity),
-            referenceType: "MedicineSale",
-            referenceId: old.id,
-            notes: `Sale ${old.saleNumber} edited — stock put back`,
-            createdById: user.id,
-          },
-        });
-      }
-      // 2. The old sale never counts: cancelled, with its payment.
-      await transaction.medicineSale.update({ where: { id: old.id }, data: { status: "CANCELLED" } });
-      await transaction.payment.updateMany({ where: { medicineSaleId: old.id }, data: { status: "CANCELLED" } });
-      // 3. The corrected sale, by the normal rules (FEFO stock, batch prices, discount limit).
-      const sale = await recordSale(transaction, user.id, { patientId, customerName, discount, discountReason, paymentMethod, credit: null, lines, editedFromSaleId: old.id });
-      return { sale, old };
+      await lockSale(transaction, saleId);
+      await assertNoWaitingRequest(transaction, saleId);
+      const replaced = await replaceSale(transaction, saleId, user.id, input);
+      if (user.role === "MEDICAL_STORE" && editNeedsApproval(replaced, paymentMethod)) throw new NeedsApproval(replaced);
+      return replaced;
     });
 
     await db.auditLog.create({
@@ -98,6 +66,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     });
     return NextResponse.json({ sale: serializeSavedSale(sale, paymentMethod), replaced: old.saleNumber }, { status: 201 });
   } catch (error) {
+    if (error instanceof NeedsApproval) return askStoreAdmin(error.replaced, input, text(body?.reason), user.id);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to edit the sale." }, { status: 409 });
+  }
+}
+
+async function askStoreAdmin(replaced: ReplacedSale, input: SaleEditInput, reason: string, userId: number) {
+  // The Store Admin decides on this reason, so a filled-in default will not do.
+  if (!reason) return NextResponse.json({ error: "This edit lowers the bill or the cash, so the Store Admin has to approve it. Enter the reason for the edit." }, { status: 400 });
+  try {
+    const asked = await runTransaction((transaction) => requestSaleEdit(transaction, replaced, input, reason, userId));
+    await db.auditLog.create({ data: { action: "CREATE", entity: "ApprovalRequest", entityId: String(asked.id), userId, reason, afterJson: JSON.stringify({ kind: asked.kind, sale: asked.entityLabel, changes: JSON.parse(asked.changesJson) }) } });
+    return NextResponse.json({ request: { id: asked.id, saleNumber: asked.entityLabel } }, { status: 202 });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to send the edit for approval." }, { status: 409 });
   }
 }

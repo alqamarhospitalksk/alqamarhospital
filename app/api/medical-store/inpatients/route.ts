@@ -163,6 +163,9 @@ export async function POST(request: Request) {
       if (!reference) throw new Error("Patient bill not found.");
       const sales = await transaction.medicineSale.findMany({ where, include: { returns: { select: { totalRefund: true, refundMode: true } } } });
       if (sales.length === 0) throw new Error("Nothing is owed to the store for this patient.");
+      // A return still with the Store Admin would lower this bill: take the money only once it is decided.
+      const waiting = await transaction.approvalRequest.findFirst({ where: { entityType: "MedicineSale", entityId: { in: sales.map((s) => s.id) }, status: "PENDING" }, select: { id: true, entityLabel: true } });
+      if (waiting) throw new Error(`A return on ${waiting.entityLabel} is waiting for the Store Admin (request #${waiting.id}). Mark the bill paid after it is approved, rejected or withdrawn.`);
       const now = new Date();
       let total = 0;
       for (const sale of sales) {

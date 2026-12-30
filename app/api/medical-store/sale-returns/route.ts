@@ -3,7 +3,8 @@ import type { Prisma } from "@prisma/client";
 import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { runTransaction } from "../../../../lib/transaction";
-import { pkr, storeCashInHand } from "../../../../lib/store-drawer";
+import { assertNoWaitingRequest, lockSale, parseReturnLines, planSaleReturn, recordSaleReturn } from "../../../../lib/medical-store-return";
+import { requestSaleReturn } from "../../../../lib/store-sale-approvals";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
@@ -56,6 +57,8 @@ export async function GET(request: Request) {
   });
 }
 
+// A store operator's return is only a request (202): nothing is refunded or restocked until the Store Admin approves
+// it (lib/store-sale-approvals.ts). Management's own return is saved at once (201).
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -63,112 +66,27 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => null);
   const saleId = Number(body?.saleId);
-  const reason = text(body?.reason);
+  const reason = text(body?.reason).slice(0, 500);
   const restock = Boolean(body?.restock);
-  const rawItems = Array.isArray(body?.items) ? body.items : [];
-
-  const items: { saleItemId: number; quantity: number }[] = [];
-  for (const raw of rawItems) {
-    const record = raw as Record<string, unknown>;
-    const saleItemId = Number(record?.saleItemId);
-    const quantity = Number(record?.quantity);
-    if (Number.isInteger(saleItemId) && Number.isFinite(quantity) && quantity > 0) items.push({ saleItemId, quantity });
-  }
+  const items = parseReturnLines(body?.items);
 
   if (!Number.isInteger(saleId) || !reason || items.length === 0) {
     return NextResponse.json({ error: "Select a sale, at least one item with a quantity, and enter a reason." }, { status: 400 });
   }
 
   try {
+    if (user.role === "MEDICAL_STORE") {
+      const asked = await runTransaction((transaction) => requestSaleReturn(transaction, { saleId, items, restock, reason, userId: user.id }));
+      await db.auditLog.create({ data: { action: "CREATE", entity: "ApprovalRequest", entityId: String(asked.id), userId: user.id, reason, afterJson: JSON.stringify({ kind: asked.kind, sale: asked.entityLabel, changes: JSON.parse(asked.changesJson) }) } });
+      return NextResponse.json({ request: { id: asked.id, saleNumber: asked.entityLabel } }, { status: 202 });
+    }
+
     const result = await runTransaction(async (transaction) => {
-      const sale = await transaction.medicineSale.findUnique({ where: { id: saleId }, include: { items: true } });
-      if (!sale) throw new Error("Sale not found.");
-      // An edited sale's medicine and payment were already put back when it was replaced.
-      if (sale.status === "CANCELLED") throw new Error(`${sale.saleNumber} was edited and replaced, so nothing can be returned on it. Return the new sale instead.`);
-
-      const alreadyReturned = await transaction.medicineSaleReturnItem.groupBy({
-        by: ["saleItemId"],
-        where: { saleItem: { saleId } },
-        _sum: { quantity: true },
-      });
-      const returnedMap = new Map(alreadyReturned.map((r) => [r.saleItemId, Number(r._sum.quantity ?? 0)]));
-
-      const now = new Date();
-      const dateKey = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-      const sequenceKey = `SALERETURN:${dateKey}`;
-      const sequence = await transaction.dailySequence.upsert({ where: { sequenceKey }, create: { sequenceKey, nextValue: 2 }, update: { nextValue: { increment: 1 } } });
-      const returnNumber = `SRET-${dateKey}-${String(sequence.nextValue - 1).padStart(4, "0")}`;
-
-      const returnItemsData: { saleItemId: number; batchId: number; quantity: number; unitPrice: number; total: number }[] = [];
-      let totalRefund = 0;
-      // The customer paid sale.total, not the sum of list prices: if there was a discount, each
-      // returned item is refunded its share of what was really paid (e.g. paid 900 on 1,000 -> 90%).
-      const paidRatio = Number(sale.subtotal) > 0 ? Number(sale.total) / Number(sale.subtotal) : 1;
-      const refundedBefore = (await transaction.medicineSaleReturn.findMany({ where: { saleId }, select: { totalRefund: true } })).reduce((sum, r) => sum + Number(r.totalRefund), 0);
-
-      for (const item of items) {
-        const saleItem = sale.items.find((si) => si.id === item.saleItemId);
-        if (!saleItem) throw new Error("One of the selected sale items does not belong to this sale.");
-        const alreadyReturnedQty = returnedMap.get(item.saleItemId) ?? 0;
-        const remainingReturnable = Number(saleItem.quantity) - alreadyReturnedQty;
-        if (item.quantity > remainingReturnable) {
-          throw new Error(`Cannot return ${item.quantity} — only ${remainingReturnable} of this item is still returnable.`);
-        }
-        const total = Math.round(item.quantity * Number(saleItem.unitPrice) * paidRatio * 100) / 100;
-        totalRefund += total;
-        returnItemsData.push({ saleItemId: saleItem.id, batchId: saleItem.batchId, quantity: item.quantity, unitPrice: Number(saleItem.unitPrice), total });
-      }
-      // Rounding across several partial returns must never refund more than was paid in total.
-      if (refundedBefore + totalRefund > Number(sale.total) + 0.005) {
-        const allowed = Math.max(0, Math.round((Number(sale.total) - refundedBefore) * 100) / 100);
-        const scale = totalRefund > 0 ? allowed / totalRefund : 0;
-        totalRefund = allowed;
-        for (const row of returnItemsData) row.total = Math.round(row.total * scale * 100) / 100;
-      }
-
-      // Medicine coming back on an in-patient credit sale that hasn't been paid yet only lowers what
-      // the patient owes; no cash is handed back. After settlement it is a normal cash refund.
-      const refundMode = sale.creditStatus === "UNSETTLED" ? "CREDIT" : "CASH";
-      // Any store login may take the return, but the cash comes out of their own drawer: they cannot hand back
-      // more than they hold. When short, management takes the return and pays from the store's money (store wallet).
-      if (refundMode === "CASH" && user.role === "MEDICAL_STORE" && totalRefund > 0.005) {
-        const cashInHand = await storeCashInHand(user.id);
-        if (totalRefund > cashInHand + 0.005) {
-          throw new Error(`This return refunds ${pkr(totalRefund)} but you have only ${pkr(cashInHand)} cash in hand. Send the customer to management, who can take the return and hand back the cash.`);
-        }
-      }
-      const saleReturn = await transaction.medicineSaleReturn.create({
-        data: { returnNumber, saleId, reason, restock, totalRefund, refundMode, createdById: user.id, items: { create: returnItemsData } },
-        include: { items: true },
-      });
-
-      for (const item of returnItemsData) {
-        const batch = await transaction.medicineBatch.findUnique({ where: { id: item.batchId } });
-        if (!batch) continue;
-        const beforeQuantity = Number(batch.quantityRemaining);
-        const afterQuantity = restock ? beforeQuantity + item.quantity : beforeQuantity;
-        if (restock) {
-          await transaction.medicineBatch.update({ where: { id: item.batchId }, data: { quantityRemaining: { increment: item.quantity } } });
-        }
-        await transaction.medicineStockTransaction.create({
-          data: {
-            medicineItemId: batch.medicineItemId,
-            batchId: item.batchId,
-            type: "SALE_RETURN",
-            quantity: item.quantity,
-            beforeQuantity,
-            afterQuantity,
-            referenceType: "MedicineSaleReturn",
-            referenceId: saleReturn.id,
-            notes: restock ? "Returned to sellable stock" : "Quarantined / not restocked",
-            createdById: user.id,
-          },
-        });
-      }
-
-      return saleReturn;
+      await lockSale(transaction, saleId);
+      await assertNoWaitingRequest(transaction, saleId);
+      const plan = await planSaleReturn(transaction, saleId, items);
+      return recordSaleReturn(transaction, plan, { userId: user.id, reason, restock });
     });
-
     await db.auditLog.create({ data: { action: "REFUND", entity: "MedicineSaleReturn", entityId: String(result.id), userId: user.id, reason, afterJson: JSON.stringify({ returnNumber: result.returnNumber, restock, totalRefund: result.totalRefund.toString(), refundMode: result.refundMode }) } });
     return NextResponse.json({ return: { id: result.id, returnNumber: result.returnNumber, totalRefund: result.totalRefund.toString(), refundMode: result.refundMode } }, { status: 201 });
   } catch (error) {

@@ -4,6 +4,7 @@ import { roleError } from "../../../../lib/roles";
 import { db } from "../../../../lib/db";
 import { storeDrawerSummary } from "../../../../lib/store-drawer";
 import { storeHandoverReceiver } from "../../../../lib/store-wallet";
+import { STORE_SALES_SECTION } from "../../../../lib/store-sale-approvals";
 import { closingHistoryRow, readHandoverForm } from "../../../../lib/drawer-closing";
 
 // The store counter's end of duty, the same as the front desk's: each store login hands the cash in their drawer
@@ -55,6 +56,12 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   const denied = roleError(user, ["MEDICAL_STORE"]);
   if (denied) return denied;
+
+  // A return or edit still waiting would take its cash out of the next period, after this cash was handed over.
+  const waiting = await db.approvalRequest.findMany({ where: { section: STORE_SALES_SECTION, status: "PENDING", requestedById: user.id }, select: { entityLabel: true }, take: 5 });
+  if (waiting.length > 0) {
+    return NextResponse.json({ error: `You have returns or edits waiting for the Store Admin (${waiting.map((w) => w.entityLabel).join(", ")}). Close your day after they are decided, or withdraw them.` }, { status: 409 });
+  }
 
   const body = await request.json().catch(() => null);
   // Worked out here at the moment of closing, never trusted from the screen.

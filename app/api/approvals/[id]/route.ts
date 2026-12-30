@@ -3,12 +3,13 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { db } from "../../../../lib/db";
 import { roleError } from "../../../../lib/roles";
 import { runTransaction } from "../../../../lib/transaction";
-import { approvalUsers, serializeApproval } from "../../../../lib/approvals";
+import { APPROVAL_SECTIONS, approvalUsers, serializeApproval } from "../../../../lib/approvals";
 import { ApprovalError, STORE_SECTION, applyStoreEdit } from "../../../../lib/store-approvals";
+import { STORE_SALES_SECTION, applySaleRequest } from "../../../../lib/store-sale-approvals";
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
-// approve / reject: management decides. cancel: whoever asked withdraws a request that is still waiting.
+// approve / reject: only the role that decides the request's section (APPROVAL_SECTIONS). cancel: whoever asked withdraws a request that is still waiting.
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -21,7 +22,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const action = text(body?.action).toLowerCase();
   const note = text(body?.note).slice(0, 500) || null;
   if (!["approve", "reject", "cancel"].includes(action)) return NextResponse.json({ error: "Choose approve, reject or cancel." }, { status: 400 });
-  if (action !== "cancel" && user.role !== "MANAGEMENT") return NextResponse.json({ error: "Only management can approve or reject a change." }, { status: 403 });
+  const target = await db.approvalRequest.findUnique({ where: { id }, select: { section: true, requestedById: true } });
+  if (!target) return NextResponse.json({ error: "Request not found." }, { status: 404 });
+  const rule = APPROVAL_SECTIONS[target.section];
+  if (action !== "cancel" && user.role !== rule?.decider) return NextResponse.json({ error: `Only ${rule?.deciderLabel ?? "management"} can approve or reject this request.` }, { status: 403 });
+  // An operator made Store Admin later still can't approve their own return.
+  if (action === "approve" && target.section === STORE_SALES_SECTION && target.requestedById === user.id) return NextResponse.json({ error: "You asked for this yourself, so another Store Admin has to approve it." }, { status: 403 });
   if (action === "reject" && !note) return NextResponse.json({ error: "Enter why the change is rejected, so the store knows what to fix." }, { status: 400 });
 
   try {
@@ -41,8 +47,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
       let applied: unknown = null;
       if (action === "approve") {
-        if (current.section !== STORE_SECTION) throw new ApprovalError("This kind of request can't be approved yet.");
-        applied = await applyStoreEdit(tx, current, user.id);
+        if (current.section === STORE_SECTION) applied = await applyStoreEdit(tx, current, user.id);
+        else if (current.section === STORE_SALES_SECTION) applied = await applySaleRequest(tx, current);
+        else throw new ApprovalError("This kind of request can't be approved yet.");
       }
       const saved = await tx.approvalRequest.findUniqueOrThrow({ where: { id }, include: approvalUsers });
       return { saved, applied, current };

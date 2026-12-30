@@ -10,6 +10,7 @@ import { formatDate, formatTime } from "../../../../lib/format-date";
 import { TablePdfButton, pdfCol, pdfFilter, pdfMoney, pdfNum } from "../../../table-pdf";
 import { TablePagination } from "../../../table-pagination";
 import { SearchBox, searchFilterLabel } from "../../../search-box";
+import { StoreEditRequestsCard, useStoreSaleRequests } from "../../store-edit-request";
 
 type SaleItem = { id: number; batchId: number; name: string; quantity: string; unitPrice: string; total: string; returnedQuantity?: string };
 type Sale = {
@@ -62,6 +63,12 @@ export default function SaleReturnPage() {
   const [saving, setSaving] = useState(false);
   // Only the newest search may fill the list: an older, slower reply must not overwrite it.
   const searchSeq = useRef(0);
+  // An operator's return is only a request until the Store Admin approves it; management's is saved at once.
+  const saleRequests = useStoreSaleRequests(() => {
+    setSearchVersion((v) => v + 1);
+    void loadHistory();
+  });
+  const needsApproval = saleRequests.isOperator;
 
   async function loadHistory() {
     try {
@@ -107,6 +114,10 @@ export default function SaleReturnPage() {
   }, [saleQuery, medicineQuery, searchVersion]);
 
   function selectSale(s: Sale) {
+    if (saleRequests.pendingFor(s.id)) {
+      toast.info(`A return or edit of ${s.saleNumber} is already waiting for the Store Admin.`);
+      return;
+    }
     setSale(s);
     setQuantities({});
   }
@@ -153,6 +164,12 @@ export default function SaleReturnPage() {
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? "Unable to record the return.");
+        return;
+      }
+      if (data.request) {
+        toast.success(`Return on ${data.request.saleNumber} sent to the Store Admin (request #${data.request.id}). Give the money back only after it is approved.`, { autoClose: 8000 });
+        clearSale();
+        await saleRequests.reload();
         return;
       }
       toast.success(
@@ -312,9 +329,13 @@ export default function SaleReturnPage() {
                             </Table.Cell>
                             <Table.Cell fontSize="sm" whiteSpace="nowrap">PKR {s.total}</Table.Cell>
                             <Table.Cell>
-                              <Button size="xs" bg="#126b68" color="white" _hover={{ bg: "#0d5850" }} onClick={(e) => { e.stopPropagation(); selectSale(s); }}>
-                                Select
-                              </Button>
+                              {saleRequests.pendingFor(s.id) ? (
+                                <Badge colorPalette="orange" borderRadius="full" whiteSpace="nowrap" title={`Request #${saleRequests.pendingFor(s.id)?.id} is waiting for the Store Admin`}>Waiting for approval</Badge>
+                              ) : (
+                                <Button size="xs" bg="#126b68" color="white" _hover={{ bg: "#0d5850" }} onClick={(e) => { e.stopPropagation(); selectSale(s); }}>
+                                  Select
+                                </Button>
+                              )}
                             </Table.Cell>
                           </Table.Row>
                         ))
@@ -400,11 +421,26 @@ export default function SaleReturnPage() {
                 <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Patient did not need the full course" rows={2} />
               </Field.Root>
 
+              {needsApproval && (
+                <Text mb="3" fontSize="sm" color="#8a5a12">
+                  The Store Admin has to approve this return first. Stock and cash stay as they are until then, so do not hand back the money yet.
+                </Text>
+              )}
               <Button bg="#11695e" color="white" _hover={{ bg: "#0d5850" }} loading={saving} onClick={submit}>
-                Record Return
+                {needsApproval ? "Send for approval" : "Record Return"}
               </Button>
             </>
           )}
+        </Box>
+
+        <Box mb="8">
+          <StoreEditRequestsCard
+            requests={saleRequests.requests.filter((r) => r.kind === "SALE_RETURN")}
+            myId={saleRequests.myId}
+            onChanged={() => void saleRequests.reload()}
+            title="Return requests"
+            subtitle="Returns sent to the Store Admin, and what was decided. Hand back the cash once a return is approved."
+          />
         </Box>
 
         <Box bg="white" border="1px solid #e1e9e6" borderRadius="14px" overflow="hidden" boxShadow="0 1px 2px rgba(14,36,32,0.04), 0 2px 12px rgba(14,36,32,0.035)">

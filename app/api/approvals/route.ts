@@ -4,13 +4,13 @@ import { getCurrentUser } from "../../../lib/auth";
 import { db } from "../../../lib/db";
 import { roleError } from "../../../lib/roles";
 import { runTransaction } from "../../../lib/transaction";
-import { APPROVAL_STATUSES, approvalUsers, serializeApproval } from "../../../lib/approvals";
+import { APPROVAL_SECTIONS, APPROVAL_STATUSES, approvalUsers, serializeApproval } from "../../../lib/approvals";
 import { ApprovalError, STORE_EDIT_KINDS, STORE_SECTION, entityLabelOf, isStoreEditKind, readChanges, snapshotFor } from "../../../lib/store-approvals";
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
-// Lists approval requests. Management sees every section; the store sees the store's requests, so its pages can
-// mark records with an edit waiting and show what happened to earlier ones.
+// Lists one section's approval requests, for the roles that may see it (APPROVAL_SECTIONS): the one that decides,
+// and the store, so its pages can mark records with a request waiting and show what happened to earlier ones.
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   const status = text(params.get("status")).toUpperCase();
   const kind = text(params.get("kind")).toUpperCase();
   const take = Math.min(500, Math.max(1, Number(params.get("take")) || 200));
-  if (user.role !== "MANAGEMENT" && section !== STORE_SECTION) return NextResponse.json({ error: "You do not have access to this." }, { status: 403 });
+  if (!APPROVAL_SECTIONS[section]?.viewers.some((role) => role === user.role)) return NextResponse.json({ error: "You do not have access to this." }, { status: 403 });
 
   const where: Prisma.ApprovalRequestWhereInput = { section };
   // "DONE" = everything already decided (the history list).

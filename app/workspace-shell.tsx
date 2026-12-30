@@ -52,6 +52,8 @@ const navigation: { label: string; icon: typeof faGaugeHigh; href: string; roles
   { label: "Test & Price Catalog", icon: faFlask, href: "/configuration", roles: ["LAB"], group: "Laboratory" },
   // Medical store
   { label: "Store dashboard", icon: faGaugeHigh, href: "/medical-store", roles: ["MEDICAL_STORE", "STORE_ADMIN"], group: "Overview" },
+  // Sale returns and sale edits by store operators: only the Store Admin decides them.
+  { label: "Approvals", icon: faListCheck, href: "/approvals", roles: ["STORE_ADMIN"], group: "Overview" },
   { label: "Store wallet", icon: faWallet, href: "/store-wallet", roles: ["STORE_ADMIN"], group: "Cash" },
   { label: "Cash received", icon: faVault, href: "/handovers", roles: ["STORE_ADMIN"], group: "Cash" },
   { label: "Sell medicine", icon: faCashRegister, href: "/medical-store/sell", roles: ["MEDICAL_STORE"], group: "Sales" },
@@ -191,17 +193,24 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   usePolling(pollRecentResults, resultsRefreshMs, { enabled: isOperator && pathname !== "/login" });
 
   // Management sees how many changes are waiting for approval next to the Approvals link, and how many requests for
-  // money wait next to Store wallet.
+  // money wait next to Store wallet. The Store Admin sees the sale returns and edits waiting, checked more often
+  // because the customer is standing at the counter.
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [pendingFunds, setPendingFunds] = useState(0);
+  const isStoreAdmin = user?.role === "STORE_ADMIN";
   async function pollApprovals() {
     try {
+      if (isStoreAdmin) {
+        const res = await fetch("/api/approvals?section=STORE_SALES&status=PENDING&take=1");
+        if (res.ok) setPendingApprovals((await res.json()).pending ?? 0);
+        return;
+      }
       const [res, funds] = await Promise.all([fetch("/api/approvals?status=PENDING&take=1"), fetch("/api/store-wallet/funds")]);
       if (res.ok) setPendingApprovals((await res.json()).pending ?? 0);
       if (funds.ok) setPendingFunds((await funds.json()).pending ?? 0);
     } catch { /* ignore */ }
   }
-  usePolling(pollApprovals, 60000, { enabled: user?.role === "MANAGEMENT" && pathname !== "/login" });
+  usePolling(pollApprovals, isStoreAdmin ? 15000 : 60000, { enabled: (user?.role === "MANAGEMENT" || isStoreAdmin) && pathname !== "/login" });
 
   // A tab left open across an update keeps running the old screens until it is reloaded. Ask the server
   // which build it runs; when it is newer, show a Reload bar, and reload by itself at the next page change
@@ -376,7 +385,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <Stack gap="0.5">
                 {group.items.map((item) => {
                   const isActive = item.href === activeHref;
-                  const waiting = user?.role !== "MANAGEMENT" ? 0 : item.href === "/approvals" ? pendingApprovals : item.href === "/store-wallet" ? pendingFunds : 0;
+                  const waiting = item.href === "/approvals" ? pendingApprovals : item.href === "/store-wallet" && user?.role === "MANAGEMENT" ? pendingFunds : 0;
                   return (
                     <Button
                       key={item.label}
